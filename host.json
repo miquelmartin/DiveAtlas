@@ -1,0 +1,16 @@
+{
+  "version": "2.0",
+  "extensions": {
+    "http": {
+      "routePrefix": "",
+      "maxOutstandingRequests": 100,
+      "maxConcurrentRequests": 20
+    }
+  },
+  "logging": {
+    "logLevel": {
+      "default": "Warning",
+      "Function": "Information"
+    }
+  }
+}

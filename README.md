@@ -15,20 +15,20 @@ DiveAtlas is a static, privacy-focused dive log for Shearwater-style UDDF 3.2 ex
 
 ## Run locally
 
-The application uses browser modules and service workers, so serve it over HTTP rather than opening `index.html` directly:
+The application uses browser modules and service workers. For static-shell development, serve it over HTTP rather than opening `index.html` directly:
 
 ```sh
 npx serve .
 ```
 
-Then open the printed local URL. No build step is required. To run the release checks:
+Then open the printed local URL. The cloud library requires the same-origin Functions API and configured Microsoft identity; authenticated local development and deployment are documented in [Azure Functions operations](infra/README.md). To run the release checks:
 
 ```sh
 npm ci
 npm run check
 ```
 
-`npm run check` includes focused Vitest coverage plus real Chrome picker/drop import flows through the strict CSP and service worker. Node.js 22 is used in CI. Current Chromium, Firefox, and Safari releases with IndexedDB, Web Crypto, Web Workers, DOMParser, SVG, and ES module support are targeted. Persistent-storage behavior and install prompts vary by browser.
+`npm run check` includes focused Vitest and server coverage plus real Chrome picker/drop import flows through the strict CSP and service worker. Node.js 24 is used for Azure and CI. Current Chromium, Firefox, and Safari releases with IndexedDB, Web Crypto, Web Workers, DOMParser, SVG, and ES module support are targeted. Persistent-storage behavior and install prompts vary by browser.
 
 ## Import workflow
 
@@ -83,11 +83,11 @@ GitHub Pages may log ordinary request information including IP addresses. GoatCo
 
 The application shell and locally vendored Leaflet, clustering, and country-coder assets are cached by a service worker. Imported data remains in IndexedDB. Previously cached map tiles are not managed by DiveAtlas, so the map can require network access even while the rest of the shell works offline.
 
-## GitHub Pages deployment
+## Azure Functions deployment
 
-`.github/workflows/pages.yml` tests the repository and deploys the static root on pushes to `main`. All application and service-worker paths are relative, so the same files work at `/DiveAtlas/`, on localhost, or on a future custom domain.
+The website and protected cloud API are hosted together on Linux Azure Functions Flex Consumption at `dive.miquelmartin.org`. [Azure Functions operations](infra/README.md) covers provisioning, explicit owner configuration, Microsoft app registration, private storage, manual DNS prerequisites and the frontend API.
 
-After merging the first deployment, a repository administrator may need to choose **GitHub Actions** under **Settings → Pages → Build and deployment → Source** once. No Pages base-path configuration or build output directory is required.
+`.github/workflows/verify.yml` verifies changes; `.github/workflows/deploy.yml` deploys only when manually requested from `main`, through the protected `production` environment and Azure OIDC. No automatic GitHub Pages publication remains. Hosting creation alone does not configure sign-in, publish the integrated application, or bind the custom domain.
 
 ## UDDF support and limitations
 

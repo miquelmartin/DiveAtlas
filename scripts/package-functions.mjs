@@ -1,0 +1,26 @@
+import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+
+const output = resolve("dist-functions");
+await mkdir(output, { recursive: false });
+for (const name of ["host.json", "package.json", "package-lock.json"]) {
+  await cp(name, resolve(output, name));
+}
+await mkdir(resolve(output, "server"));
+for (const file of await readdir("server")) {
+  if (file.endsWith(".js")) await cp(resolve("server", file), resolve(output, "server", file));
+}
+await mkdir(resolve(output, "src"));
+for (const file of ["backup.js", "config.js", "db.js", "utils.js"]) {
+  await cp(resolve("src", file), resolve(output, "src", file));
+}
+await mkdir(resolve(output, "public"));
+for (const name of ["index.html", "styles.css", "sw.js", "manifest.webmanifest", "src", "vendor", "icons", "images", "samples"]) {
+  await cp(name, resolve(output, "public", name), { recursive: true });
+}
+const manifestPath = resolve(output, "package.json");
+const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+delete manifest.devDependencies;
+delete manifest.scripts;
+await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+console.log("Prepared dist-functions (run npm ci --omit=dev inside it before deploying)");

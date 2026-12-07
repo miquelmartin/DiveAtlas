@@ -1,0 +1,180 @@
+# Azure Functions operations
+
+DiveAtlas serves its static shell and private API from one Linux Azure Functions
+Flex Consumption app (FC1, Node 24, 2048 MiB, zero always-ready instances).
+The only persistent service is a Standard LRS StorageV2 account. All containers
+are private, shared-key authentication is disabled, and the Function's
+user-assigned managed identity has blob data access. No DNS records, hostname
+bindings, certificates, app registrations or GitHub permissions are changed by
+the template.
+
+## Provision hosting
+
+Sign in to the intended personal Azure account. Never rely on the current CLI
+default subscription. Confirm the subscription and region with the owner before
+running:
+
+```powershell
+az group create --subscription <subscription-id> --name DiveAtlas --location uksouth
+az deployment group create --subscription <subscription-id> --resource-group DiveAtlas --template-file infra\main.bicep --name hosting
+```
+
+The deployment returns the **actual** `defaultHostName` and
+`customDomainVerificationId`. For a subdomain such as `dive.miquelmartin.org`,
+the domain owner manually adds a `CNAME` named `dive` targeting that hostname
+and a `TXT` named `asuid.dive` containing that verification ID. Do not copy
+Elsewhere's values or guess an `azurewebsites.net` hostname. Custom-hostname
+binding and the site-scoped managed certificate are a separate operation after
+DNS resolves correctly; they are not prerequisites for creating the app.
+
+Reapplying the hosting template manages the base app settings. Configure the
+identity secrets **after** infrastructure deployment and before code deployment;
+do not rerun it over a configured production app without preserving/reapplying
+the additional settings.
+
+`runtime-settings.bicep` reapplies the complete runtime settings after hosting
+deployment, using secure parameters for the client credential and session key.
+Pass those values from an approved secret store or in-memory shell variables;
+never write real parameter files into the repository or paste credentials into
+chat, workflow logs, or command output.
+
+## Identity and required settings
+
+Create a dedicated Microsoft Entra **Web** application registration with
+`AzureADandPersonalMicrosoftAccount` supported accounts. Register exactly
+`https://dive.miquelmartin.org/api/auth/callback` as its Web redirect URI.
+The server uses authorization code + PKCE, `openid profile`, tenant-specific
+issuer and ID-token audience verification, nonce, and an eight-hour signed
+HttpOnly/Secure/SameSite=Lax application session. It does not store Microsoft
+access/refresh tokens. This differs deliberately from Elsewhere's browser MSAL
+bearer transport: the browser needs no Microsoft token persistence.
+
+Add these Function app settings using the Azure portal or another approved
+secret-management path:
+
+| Setting | Value |
+| --- | --- |
+| `APP_ORIGIN` | Exact HTTPS origin, normally `https://dive.miquelmartin.org` |
+| `MICROSOFT_CLIENT_ID` | Dedicated app registration's application/client ID |
+| `MICROSOFT_CLIENT_SECRET` | Web app credential; use a Key Vault reference if available |
+| `SESSION_SECRET` | At least 32 cryptographically random bytes encoded as base64url |
+| `OWNER_TENANT_ID` | Owner's explicitly verified Microsoft tenant ID |
+| `OWNER_OBJECT_ID` | Owner's explicitly verified object ID in that tenant |
+
+The template supplies `LIBRARY_STORAGE_URL`, `AZURE_CLIENT_ID`, and the
+identity-based `AzureWebJobsStorage__*` settings. Never commit credentials or
+put real settings in `local.settings.json` under version control. Missing owner
+or identity configuration fails closed with API 503; first login, email address,
+display name, CLI account and token-supplied roles never establish ownership.
+Only the configured verified tenant/object pair is the owner.
+
+Sessions are signed, not encrypted. They contain only verified account ID,
+display name and CSRF material, not library content or Microsoft tokens.
+Rotate `SESSION_SECRET` to invalidate all sessions. Rotate Microsoft app
+credentials before expiry. All API errors and identity configuration failures
+avoid logging tokens, cookies, secrets or dive contents.
+
+## Frontend API contract
+
+All API responses are `Cache-Control: no-store`; no CORS origins are enabled.
+Every cookie-authenticated mutation requires an exact matching `Origin` and
+`X-CSRF-Token` obtained from the session endpoint.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/auth/login` | Redirect to Microsoft; fixed callback, no arbitrary return URL |
+| `POST /api/auth/logout` | Expire local app session; `{status:"unauthenticated"}` |
+| `GET /api/session` | `{status,user,csrfToken}`; status is `unauthenticated`, `uninvited`, `approved`, `owner` or `denied`; user is `null` or `{id,name}` |
+| `POST /api/access/redeem` | `{token}`; consume one owner-issued, seven-day invitation and return `{status:"approved"}` |
+| `GET /api/admin/access` | Owner only: `{users,invitations}`; invitation secrets are never returned |
+| `POST /api/admin/invitations` | Owner only, `{}`; return `{token,expiresAt}` once |
+| `POST /api/admin/access` | Owner only, `{userId,status:"denied"}`; revoke an admitted user |
+| `GET /api/library` | Approved/owner only: `{backup,revision}` and `ETag` |
+| `PUT /api/library` | Approved/owner only: `{backup}`, exact prior `If-Match`; return `{revision}` and `ETag` |
+
+There is **no** self-service signup, request-access endpoint or approval queue.
+Microsoft sign-in alone never writes an admission record. An owner-issued
+invitation is the approval. Send its token in a URL fragment, not a query string,
+and remove that fragment before analytics run. Tokens are random 32-byte values,
+only SHA-256 hashes are stored, and concurrent acceptance can admit exactly one
+verified identity. The registry caps unexpired invitations at 100 and accounts
+at 1,000 to bound storage and abuse. Revocation is checked on every subsequent
+protected request, even with an otherwise valid signed session. Re-admission
+requires another invitation; neither user nor owner can change the configured
+owner through the API.
+
+Libraries are addressed exclusively by a hash of the verified session
+tenant/object identity, never a request-supplied account selector. A complete
+v1 backup contains `dives`, `profiles`, `mappings`, `imports`, and `settings`.
+The server shares existing backup validation and identity canonicalization,
+checks dependent profiles/import references, source uniqueness and mapping
+keys, then writes one blob atomically. Browser code stages existing
+import/merge/replace/delete operations in an isolated database and commits this
+snapshot; there is no second server implementation of merge/import semantics.
+
+New libraries have revision `"0"`. Subsequent revisions are opaque Azure ETags
+(including their quotes): echo them **exactly**, without adding/removing quotes.
+Missing `If-Match` is 428; stale/concurrent writes are 412 and must prompt a
+reload/reconciliation, never blind retry. Limits are 64 MiB per library write.
+401 means sign in, 403 means invitation/revocation/CSRF failure, 400 means invalid
+input, 413 means too large, and 503 means unavailable/unconfirmed. Errors are
+`{error:{code,message}}`; failed writes must not replace the account cache.
+
+## Code deployment
+
+The GitHub Pages publishing workflow is replaced by verification and a manual,
+main-only Azure deployment workflow. Configure a protected `production`
+environment with required reviewers and these variables:
+
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+`AZURE_RESOURCE_GROUP`, `AZURE_FUNCTION_APP_NAME`, `APP_ORIGIN`.
+
+Here `AZURE_CLIENT_ID` is the **GitHub deployment principal**, not the runtime's
+managed identity or the Microsoft sign-in registration. Establish its GitHub
+OIDC federated credential for `repo:miquelmartin/DiveAtlas:environment:production`
+and grant only the target app/resource-group deployment permissions needed by
+`Azure/functions-action`. The workflow never provisions infrastructure,
+changes DNS, creates identities, or silently selects another subscription.
+
+After integrating browser and server changes on main, manually run
+**Deploy Azure Functions**. It verifies all tests, builds an explicit public
+asset allowlist and server package, installs production dependencies, signs in
+using GitHub OIDC, deploys to Flex, then verifies anonymous `/api/session`.
+No development tests, samples containing private data, source checkouts,
+`.env`, local settings, or deployment credentials are included by the packager;
+the repository's synthetic public sample dives remain in the public shell.
+
+The initial provisioned resources are in resource group `DiveAtlas`, UK South:
+Function `diveatlas-gnm6ukl4xmvkk`, storage `divegnm6ukl4xmvkk`, with public
+hostname `diveatlas-gnm6ukl4xmvkk.azurewebsites.net`. These are resource
+identifiers, not credentials. The app code must still be deployed and identity
+configured; a responding Azure welcome page is not a working application.
+
+To prepare the same package locally:
+
+```powershell
+npm ci --prefer-offline
+npm run test:server
+npm run package:functions
+Push-Location dist-functions
+npm ci --omit=dev --prefer-offline
+Pop-Location
+```
+
+The packager refuses to overwrite an existing `dist-functions` directory.
+Remove that exact generated directory before rebuilding. For local authenticated
+development, install Azure Functions Core Tools v4, put an ignored
+`local.settings.json` in `dist-functions`, set `APP_ORIGIN` to the exact local
+HTTPS origin and register its callback, sign in to the correct Azure tenant,
+then run `func start --script-root dist-functions --useHttps`. Browser trust of
+the local HTTPS certificate is required for Secure cookies.
+
+## Data lifecycle
+
+The latest complete library snapshot and admission registry are private blobs.
+No application blob versioning or soft-delete retention is enabled by this
+template: a successful library clear replaces its snapshot with empty arrays.
+Keep user-downloaded backups for recovery; this initial backend is not an
+independent disaster-recovery backup service. Azure's normal service-side
+storage encryption still applies; the browser cache has no application-level
+encryption requirement.
