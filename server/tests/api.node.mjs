@@ -1,7 +1,7 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { createApi } from "../api.js";
-import { emptyBackup, HttpError } from "../library.js";
+import { emptyBackup, HttpError, normalizeBackup } from "../library.js";
 
 const origin = "https://dive.example.test";
 let handler;
@@ -130,6 +130,18 @@ test("owner can revoke access, but even owner cannot approve without invitation;
   assert.equal((await call("admin/access", { user: "owner", method: "POST", body: { userId: "alice", status: "denied" } })).status, 200);
   assert.equal((await call("library", { user: "alice" })).status, 403);
   assert.equal((await call("admin/access", { user: "owner", method: "POST", body: { userId: "owner", status: "denied" } })).status, 400);
+});
+
+test("repeated cloud saves preserve already-normalized conflict identities and migration history exactly", () => {
+  const backup = emptyBackup();
+  for (const [id, depth] of [["legacy-1", 1], ["legacy-2", 2]]) {
+    backup.data.dives.push({ id, number: 7, location: "Place", site: "Site", computer: {}, decompression: {}, contentHash: id });
+    backup.data.profiles.push({ diveId: id, samples: [{ time: 0, depth }] });
+  }
+  const migrated = normalizeBackup(backup);
+  assert.equal(migrated.data.dives.length, 2);
+  assert.equal(migrated.data.settings[0].value.length, 1);
+  assert.deepEqual(normalizeBackup(migrated), migrated);
 });
 
 test("invitations are hashed and can only be redeemed once", async () => {
