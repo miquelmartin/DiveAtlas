@@ -1,4 +1,4 @@
-const CACHE_NAME = "diveatlas-shell-v36";
+const CACHE_NAME = "diveatlas-shell-v37";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -23,6 +23,8 @@ const APP_SHELL = [
   "./vendor/images/marker-shadow.png",
   "./src/app.js",
   "./src/backup.js",
+  "./src/cloud-cache.js",
+  "./src/cloud-library.js",
   "./src/config.js",
   "./src/country.js",
   "./src/db.js",
@@ -56,6 +58,9 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Never cache auth, API responses, or arbitrary protected routes.
+  const shellUrls = APP_SHELL.map((asset) => new URL(asset, self.location.href).href);
+  if (url.search || !shellUrls.includes(url.href)) return;
   event.respondWith(
     caches.match(event.request).then(
       (cached) =>

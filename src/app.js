@@ -1,13 +1,11 @@
 import {
-  applyMappings,
   clearLibrary,
   getAll,
-  getRecord,
-  openDatabase,
   removeDives,
   removeMappings,
 } from "./db.js";
 import { createBackup, restoreBackup } from "./backup.js";
+import { CloudLibrary } from "./cloud-library.js";
 import { importSources } from "./importer.js";
 import { enrichMappingCountry, UNASSIGNED_COUNTRY } from "./country.js";
 import { initializeMap, renderMap, updateMapSelection } from "./map.js";
@@ -39,10 +37,29 @@ const state = {
   dateValues: [],
   sortField: "number",
   sortDirection: "desc",
+  accountEpoch: 0,
 };
+
+const cloud = new CloudLibrary({ onChange: () => {
+  renderAccount();
+  void refreshLibrary().catch(showCloudError);
+} });
 
 const elements = Object.fromEntries(
   [
+    "account-status",
+    "cloud-status",
+    "sign-in",
+    "sign-out",
+    "refresh-cloud",
+    "redeem-invitation",
+    "invitation-token",
+    "owner-access",
+    "access-users",
+    "create-invitation",
+    "created-invitation",
+    "legacy-migration",
+    "download-legacy",
     "dive-files",
     "dive-drop-zone",
     "dive-selection-status",
@@ -227,12 +244,17 @@ function registerDropZone(zone, onFiles) {
 }
 
 async function handleDiveImport() {
+  if (!cloud.writable) {
+    elements["dive-import-results"].textContent = "Connect and refresh your approved cloud library before importing.";
+    return;
+  }
   if (state.diveImporting) {
     elements["dive-selection-status"].textContent =
       "A dive import is already running. Drop these files again when it completes.";
     return;
   }
   const files = [...state.pendingDiveFiles];
+  const accountEpoch = cloud.epoch;
   if (!files.length) {
     elements["dive-import-results"].textContent = "Choose at least one .uddf dive file.";
     return;
@@ -240,13 +262,14 @@ async function handleDiveImport() {
   state.cancelled = false;
   state.diveImporting = true;
   updateClearAllDataButton();
-  setDiveFiles(files);
+  setDiveFiles(cloud.epoch === accountEpoch ? files : []);
   elements["dive-files"].disabled = true;
   elements["cancel-dive-import"].disabled = false;
   elements["dive-progress-wrap"].hidden = false;
   elements["dive-import-progress"].max = files.length;
   try {
-    const outcome = await importSources(files, {
+    const outcome = await cloud.mutate((databasePromise) => importSources(files, {
+      databasePromise,
       isCancelled: () => state.cancelled,
       onProgress: (index, name, status = {}) => {
         elements["dive-import-progress"].value = index;
@@ -256,10 +279,11 @@ async function handleDiveImport() {
         elements["dive-import-status"].textContent = name
           ? `Processing ${name}`
           : status.cancelled
-            ? "Dive import cancelled"
-            : "Dive import complete";
+            ? "Parsing cancelled; saving completed files..."
+            : "Parsing complete; saving to cloud...";
       },
-    });
+    }));
+    elements["dive-import-status"].textContent = outcome.cancelled ? "Dive import cancelled" : "Dive import complete";
     renderImportResults(elements["dive-import-results"], outcome.results);
     await refreshLibrary();
   } catch (error) {
@@ -268,32 +292,38 @@ async function handleDiveImport() {
   } finally {
     state.diveImporting = false;
     updateClearAllDataButton();
-    elements["dive-files"].disabled = false;
+    elements["dive-files"].disabled = !cloud.writable;
     elements["cancel-dive-import"].disabled = true;
     setDiveFiles(files);
   }
 }
 
 async function handleCoordinateImport() {
+  if (!cloud.writable) {
+    elements["coordinate-import-results"].textContent = "Connect and refresh your approved cloud library before importing.";
+    return;
+  }
   if (state.coordinateImporting) {
     elements["coordinate-selection-status"].textContent =
       "A coordinate import is already running. Choose the file again when it completes.";
     return;
   }
   const file = state.pendingCoordinateFile;
+  const accountEpoch = cloud.epoch;
   if (!file) {
     elements["coordinate-import-results"].textContent = "Choose one coordinate CSV file.";
     return;
   }
   state.coordinateImporting = true;
   updateClearAllDataButton();
-  setCoordinateFiles([file]);
+  setCoordinateFiles(cloud.epoch === accountEpoch ? [file] : []);
   elements["coordinate-file"].disabled = true;
   elements["coordinate-selection-status"].textContent = `Importing ${file.name}…`;
   try {
-    const outcome = await importSources([file], {
+    const outcome = await cloud.mutate((databasePromise) => importSources([file], {
+      databasePromise,
       mappingMode: "merge",
-    });
+    }));
     renderImportResults(elements["coordinate-import-results"], outcome.results);
     await refreshLibrary();
   } catch (error) {
@@ -302,7 +332,7 @@ async function handleCoordinateImport() {
   } finally {
     state.coordinateImporting = false;
     updateClearAllDataButton();
-    elements["coordinate-file"].disabled = false;
+    elements["coordinate-file"].disabled = !cloud.writable;
     setCoordinateFiles([file]);
   }
 }
@@ -636,7 +666,7 @@ async function renderSelectedDiveDetails() {
       number: dive.number,
       location: dive.location,
       site: dive.site,
-      samples: (await getRecord("profiles", dive.id))?.samples ?? [],
+      samples: cloud.backup.data.profiles.find((profile) => profile.diveId === dive.id)?.samples ?? [],
     })),
   );
   if (renderVersion !== state.profileRenderVersion) return;
@@ -828,12 +858,12 @@ function updateDateRangeLabel() {
 }
 
 function updateRemovalButtons() {
-  elements["remove-dives"].disabled = state.selectedDives.size === 0;
-  elements["remove-mappings"].disabled = state.selectedMappings.size === 0;
+  elements["remove-dives"].disabled = !cloud.writable || state.selectedDives.size === 0;
+  elements["remove-mappings"].disabled = !cloud.writable || state.selectedMappings.size === 0;
 }
 
 function updateClearAllDataButton() {
-  elements["clear-all-data"].disabled = state.diveImporting || state.coordinateImporting;
+  elements["clear-all-data"].disabled = !cloud.writable || state.diveImporting || state.coordinateImporting;
 }
 
 async function updateStorageStatus() {
@@ -851,11 +881,9 @@ async function updateStorageStatus() {
 }
 
 async function refreshLibrary() {
-  const [dives, mappings] = await Promise.all([getAll("dives"), getAll("mappings")]);
+  const { dives, mappings } = cloud.backup.data;
   const enrichedMappings = mappings.map(enrichMappingCountry);
-  const missingCountries = enrichedMappings.filter((mapping, index) => !mappings[index].country);
-  if (missingCountries.length) await applyMappings(missingCountries, "merge");
-  state.dives = dives;
+  state.dives = [...dives];
   state.mappings = enrichedMappings;
   state.dives.sort((a, b) => (b.dateTime || "").localeCompare(a.dateTime || ""));
   state.mappings.sort((a, b) =>
@@ -876,7 +904,94 @@ async function refreshLibrary() {
   await updateStorageStatus();
 }
 
+function showCloudError(error) {
+  elements["cloud-status"].textContent = error.message;
+}
+
+function renderAccount() {
+  if (state.accountEpoch !== cloud.epoch) {
+    state.accountEpoch = cloud.epoch;
+    state.cancelled = true;
+    state.selectedDives.clear();
+    state.selectedMappings.clear();
+    state.selectedViewDives.clear();
+    state.pendingDiveFiles = [];
+    state.pendingCoordinateFile = null;
+    elements["backup-file"].value = "";
+    elements["invitation-token"].value = "";
+    elements["dive-import-results"].replaceChildren();
+    elements["coordinate-import-results"].replaceChildren();
+    elements["backup-status"].textContent = "";
+    elements["dive-progress-wrap"].hidden = true;
+    setDiveFiles([]);
+    setCoordinateFiles([]);
+  }
+  const { status, user } = cloud.session;
+  elements["account-status"].textContent = user
+    ? `${user.name} - ${status}${cloud.online ? "" : " (connection not verified)"}`
+    : "Not signed in (identity not verified)";
+  elements["cloud-status"].textContent = cloud.message;
+  elements["sign-in"].hidden = Boolean(user);
+  elements["sign-out"].hidden = !user && !cloud.revision;
+  elements["redeem-invitation"].hidden = !["uninvited", "denied"].includes(status);
+  elements["owner-access"].hidden = status !== "owner" || !cloud.online;
+  if (elements["owner-access"].hidden) {
+    elements["access-users"].replaceChildren();
+    elements["created-invitation"].textContent = "";
+  }
+  elements["dive-files"].disabled = !cloud.writable || state.diveImporting;
+  elements["coordinate-file"].disabled = !cloud.writable || state.coordinateImporting;
+  elements["backup-file"].disabled = !cloud.writable;
+  elements["restore-backup"].disabled = !cloud.writable || !elements["backup-file"].files.length;
+  elements["download-backup"].disabled = cloud.revision === null;
+  elements["refresh-cloud"].disabled = cloud.busy;
+  updateRemovalButtons();
+  updateClearAllDataButton();
+}
+
+async function renderAccessUsers() {
+  const epoch = cloud.epoch;
+  const userId = cloud.session.user?.id;
+  const data = await cloud.request("/api/admin/access");
+  if (cloud.epoch !== epoch || cloud.session.user?.id !== userId || cloud.session.status !== "owner" || !cloud.online) return;
+  elements["access-users"].replaceChildren();
+  for (const user of data.users) {
+    const row = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = `${user.name} - ${user.status}`;
+    row.append(label);
+    if (user.status !== "owner") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Revoke access";
+      button.addEventListener("click", () => void (async () => {
+        await cloud.access("/api/admin/access", { userId: user.id, status: "denied" });
+        await renderAccessUsers();
+      })().catch(showCloudError));
+      row.append(button);
+    }
+    elements["access-users"].append(row);
+  }
+}
+
 function registerEvents() {
+  elements["sign-out"].addEventListener("click", () => void cloud.signOut().catch(showCloudError));
+  elements["refresh-cloud"].addEventListener("click", () => void (async () => {
+    await cloud.refresh();
+    if (cloud.session.status === "owner" && cloud.online) await renderAccessUsers();
+  })().catch(showCloudError));
+  elements["redeem-invitation"].addEventListener("submit", (event) => {
+    event.preventDefault();
+    void (async () => {
+      await cloud.access("/api/access/redeem", { token: elements["invitation-token"].value.trim() });
+      elements["invitation-token"].value = "";
+      await cloud.refresh();
+    })().catch(showCloudError);
+  });
+  elements["create-invitation"].addEventListener("click", () => void (async () => {
+    const invitation = await cloud.access("/api/admin/invitations", {});
+    elements["created-invitation"].textContent = `Share this single-use token privately: ${invitation.token} (expires ${invitation.expiresAt}).`;
+  })().catch(showCloudError));
   const updateThemeButtons = (preference) => {
     document.querySelectorAll("[data-theme-choice]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.themeChoice === preference));
@@ -971,48 +1086,59 @@ function registerEvents() {
   });
   elements["remove-dives"].addEventListener("click", async () => {
     if (!confirm(`Remove ${state.selectedDives.size} selected dive(s) and profile samples?`)) return;
-    await removeDives([...state.selectedDives]);
-    state.selectedDives.clear();
-    await refreshLibrary();
+    try {
+      await cloud.mutate((database) => removeDives([...state.selectedDives], database));
+      state.selectedDives.clear();
+      await refreshLibrary();
+    } catch (error) { showCloudError(error); }
   });
   elements["remove-mappings"].addEventListener("click", async () => {
     if (!confirm(`Remove ${state.selectedMappings.size} selected mapping(s)?`)) return;
-    await removeMappings([...state.selectedMappings]);
-    state.selectedMappings.clear();
-    await refreshLibrary();
+    try {
+      await cloud.mutate((database) => removeMappings([...state.selectedMappings], database));
+      state.selectedMappings.clear();
+      await refreshLibrary();
+    } catch (error) { showCloudError(error); }
   });
   elements["clear-all-data"].addEventListener("click", async () => {
     if (
       !confirm(
-        "Clear all DiveAtlas dives, profiles, coordinate mappings, import history, and settings from this browser?",
+        "Delete all dives, profiles, mappings, import history, and settings from your cloud library on every device?",
       )
     ) {
       return;
     }
-    await clearLibrary();
-    state.selectedDives.clear();
-    state.selectedMappings.clear();
-    state.selectedViewDives.clear();
-    await refreshLibrary();
-    setWorkspace("data");
+    try {
+      await cloud.mutate((database) => clearLibrary(database));
+      state.selectedDives.clear();
+      state.selectedMappings.clear();
+      state.selectedViewDives.clear();
+      await refreshLibrary();
+      setWorkspace("data");
+    } catch (error) { showCloudError(error); }
   });
   elements["request-persistence"].addEventListener("click", async () => {
     const granted = await navigator.storage.persist();
     elements["persistence-status"].textContent = granted ? "Persistent" : "Best effort";
   });
   elements["download-backup"].addEventListener("click", async () => {
-    const backup = await createBackup();
+    const backup = { ...cloud.backup, createdAt: new Date().toISOString() };
     downloadJson(`diveatlas-backup-${new Date().toISOString().slice(0, 10)}.json`, backup);
   });
+  elements["download-legacy"].addEventListener("click", () => void (async () => {
+    const backup = await createBackup();
+    downloadJson(`diveatlas-legacy-backup-${new Date().toISOString().slice(0, 10)}.json`, backup);
+  })().catch(showCloudError));
   elements["backup-file"].addEventListener("change", () => {
-    elements["restore-backup"].disabled = !elements["backup-file"].files.length;
+    renderAccount();
   });
   elements["restore-backup"].addEventListener("click", async () => {
     const file = elements["backup-file"].files[0];
     const mode = selectedRadio("restore-mode");
-    if (mode === "replace" && !confirm("Replace the entire local DiveAtlas library?")) return;
+    if (mode === "replace" && !confirm("Replace your entire cloud library on every device with this backup?")) return;
     try {
-      const result = await restoreBackup(JSON.parse(await file.text()), mode);
+      const backup = JSON.parse(await file.text());
+      const result = await cloud.mutate((database) => restoreBackup(backup, mode, database));
       elements["backup-status"].textContent = `${result.addedDives} dive(s) and ${result.addedMappings} mapping(s) restored${
         result.conflicts.length ? `; ${result.conflicts.length} conflict(s) retained` : ""
       }.`;
@@ -1086,9 +1212,14 @@ function registerEvents() {
 }
 
 async function start() {
-  await openDatabase();
   registerEvents();
+  renderAccount();
+  await cloud.refresh();
   await refreshLibrary();
+  if (cloud.session.status === "owner" && cloud.online) await renderAccessUsers();
+  const legacy = await getAll("dives");
+  const legacyMappings = await getAll("mappings");
+  elements["legacy-migration"].hidden = !legacy.length && !legacyMappings.length;
   setWorkspace(state.dives.length ? "view" : "data");
   if (!state.dives.length) elements["welcome-dialog"].showModal();
   if ("serviceWorker" in navigator) {

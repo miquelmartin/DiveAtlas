@@ -1,6 +1,6 @@
 # DiveAtlas
 
-DiveAtlas is a static, privacy-focused dive log for Shearwater-style UDDF 3.2 exports. It imports hundreds of dive files and a Location/Site coordinate table, persists a normalized library in IndexedDB, maps matched sites, and renders interactive depth profiles without uploading dive data.
+DiveAtlas is a cloud-backed, private dive log for Shearwater-style UDDF 3.2 exports at `dive.miquelmartin.org`. Sign in with Microsoft and redeem an owner-issued invitation, then access the same private library across devices. There is no self-service access request or approval queue. The browser parses imports, saves normalized records to Azure, and keeps an unencrypted IndexedDB cache for offline viewing.
 
 ## Features
 
@@ -11,7 +11,8 @@ DiveAtlas is a static, privacy-focused dive log for Shearwater-style UDDF 3.2 ex
 - Dense exploration dashboard with a clustered satellite map, optional street/seamark layers, viewport and date-range filtering, a flat sortable dive table with muted out-of-map reveal, and overlaid native SVG profiles with metadata tooltips
 - System-aware light/dark theme with an on-device user override
 - Versioned JSON backup with validated merge or transactional replace restore
-- Local storage usage and persistence status, installable shell, offline application assets, and GitHub Pages deployment
+- Microsoft sign-in, owner-issued invitations and revocation, private per-user cloud libraries
+- Revision-checked changes, unencrypted offline viewing cache, storage health and installable public shell
 
 ## Run locally
 
@@ -34,7 +35,7 @@ npm run check
 
 The [`samples`](samples) folder contains two sanitized, synthetic UDDF dive profiles and the matching four-column coordinate CSV. They can be used to try the complete import and map workflow without personal dive data.
 
-1. Open **Data → Import dives** and use the visible native file picker (mobile or desktop), or drop one or hundreds of `.uddf` files. The selected count and names appear immediately and import starts automatically.
+1. Sign in with Microsoft, redeem an owner-issued invitation, and refresh your library while connected. Open **Data → Import dives** and use the visible native file picker (mobile or desktop), or drop one or hundreds of `.uddf` files. The selected count and names appear immediately and import starts automatically.
 2. Use the separate native **Import coordinates** picker, or drop one `.csv`; it merges immediately, adding new sites and replacing matching stored coordinates with the newest row.
 3. Dive files are read one at a time, the page yields between files, and cancellation stops before the next file.
 4. Review every file result and any duplicate, invalid, or conflict details. A bad file does not block valid files.
@@ -62,11 +63,13 @@ Location,Site,Latitude,Longitude,Confidence,Notes
 "Example Island, Test Region",Second Site,28.10000,-17.50000,,Defaults to Exact
 ```
 
-## Local storage and backups
+## Cloud library, offline viewing, and backups
 
-Dives, profile samples, coordinate mappings, import history, and settings use a versioned IndexedDB schema. Profile samples live in a separate store so browsing and filtering hundreds of dives does not load every sample into memory. A dive deletion removes metadata, profile samples, and dependent import history in one transaction. **Clear all data** clears every application store in one transaction after confirmation.
+Dives, profiles, mappings, import history, and settings are saved as a validated versioned snapshot in your private cloud library. Browser imports, removals, and restores reuse the existing versioned IndexedDB logic in isolated temporary storage. A successful revision-checked cloud save updates the last-account cache; failed or stale writes do not change it. A deletion removes metadata, profiles, and dependent import history together. **Clear all data** deletes your cloud library across devices after explicit confirmation.
 
-Reloading the same origin and browser profile restores the library. Clearing browser site data removes it. Private browsing may be temporary, and storage eviction policy is browser-specific. Use **Request persistent storage** where supported.
+Offline viewing uses the last successfully cached library and clearly labels the cached account and timestamp; it does not claim a newly verified identity. Changes require a connection and approval, and no changes are queued offline. If another device changes the revision, refresh, review the latest library, then repeat your change; the app never automatically retries a stale snapshot.
+
+The cache is not encrypted. Sign out on shared devices: this removes the cloud cache and invalidates other tabs. Observed revocation, authentication loss, or account switching also removes cached data. Offline revocation cannot be detected until reconnecting. Clearing browser site data removes only the cache; **Clear all data** removes the cloud library. Private browsing may be temporary; **Request persistent storage** can reduce cache eviction.
 
 Download versioned DiveAtlas backups regularly. Restore supports:
 
@@ -75,13 +78,17 @@ Download versioned DiveAtlas backups regularly. Restore supports:
 
 Restoring a backup into empty storage reproduces normalized dives, profiles, mappings, and import history. Keep original UDDF files separately as the source-of-truth archive.
 
+### Moving from GitHub Pages
+
+Open the old GitHub Pages app in the browser where your original dives are stored, and use **Download backup** to export its current versioned JSON file. On `dive.miquelmartin.org`, sign in, obtain approval, and restore the file using **Merge**. Existing cloud conflicts are retained. **Replace** is a separate, confirmed destructive choice. Browser origins cannot share IndexedDB; no legacy library is silently uploaded. If legacy data exists on the new origin, **Download legacy JSON backup** exports it without changing either library.
+
 ## Privacy and offline behavior
 
-DiveAtlas has no cookies, accounts, backend, upload endpoint, or remote dive-data persistence. Imported files, normalized records, and backups are not transmitted. Aggregate, cookie-free page views are measured with GoatCounter. See [PRIVACY.md](PRIVACY.md) for the complete disclosure.
+DiveAtlas uses Microsoft authentication, a server session cookie, same-origin CSRF-protected APIs, and Azure cloud storage for private per-account dive data. Aggregate, cookie-free page views are measured with GoatCounter. See [PRIVACY.md](PRIVACY.md) for the complete disclosure.
 
 GitHub Pages may log ordinary request information including IP addresses. GoatCounter receives page-view requests but never imported dive data. The map defaults to Esri satellite imagery and can switch to OpenStreetMap streets or add OpenSeaMap seamarks. A displayed layer's provider receives tile requests and IP address and can infer the viewed map area. No dive records are included in analytics or tile requests. GoatCounter and the configured tile providers are the only third-party runtime network dependencies.
 
-The application shell and locally vendored Leaflet, clustering, and country-coder assets are cached by a service worker. Imported data remains in IndexedDB. Previously cached map tiles are not managed by DiveAtlas, so the map can require network access even while the rest of the shell works offline.
+Only explicitly listed public shell assets and locally vendored dependencies are cached by the service worker. Authentication routes, API responses, and arbitrary protected pages are never put in the shell cache. The last account's library is cached separately in IndexedDB. Map tiles are not managed by DiveAtlas, so the map can require a connection even while cached dive profiles are available.
 
 ## Azure Functions deployment
 
@@ -93,7 +100,7 @@ The website and protected cloud API are hosted together on Linux Azure Functions
 
 The parser targets sanitized Shearwater-style UDDF 3.2 documents and handles namespace prefixes by local element name. It imports explicit IDs when available, dive number/date, region/location/site, computer metadata, Buehlmann gradient factors, surface pressure, and waypoint time/depth/temperature/nodeco/GF/CNS/PPO2/mode fields. Decompression status is derived only from explicitly reported no-decompression values; older records or exports without that field display an unknown status rather than being guessed.
 
-Unsupported UDDF versions, malformed XML, missing dive profiles, and profiles without valid time/depth samples are reported per file. Manufacturer-specific extensions outside those fields are ignored. DiveAtlas does not edit or export UDDF, synchronize between devices, fetch dive files from cloud services, or cache the global map for fully offline navigation.
+Unsupported UDDF versions, malformed XML, missing dive profiles, and profiles without valid time/depth samples are reported per file. Manufacturer-specific extensions outside those fields are ignored. DiveAtlas does not edit or export UDDF, fetch dive files from external cloud services, accept offline edits, or cache the global map for fully offline navigation.
 
 ## License
 

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { mockCloud } from "./cloud-api.js";
 
 const representative = join(process.cwd(), "tests", "fixtures", "representative.uddf");
 const malformed = join(process.cwd(), "tests", "fixtures", "malformed.uddf");
@@ -22,6 +23,7 @@ async function openAppMenu(page) {
 }
 
 test.beforeEach(async ({ page }) => {
+  await mockCloud(page);
   await page.route("https://gc.zgo.at/count.js", (route) =>
     route.fulfill({
       contentType: "application/javascript",
@@ -112,7 +114,7 @@ test("empty libraries open the data workspace with a dismissible welcome dialog"
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(screenshotDialog).not.toBeVisible();
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("no dive files or dive records are ever sent");
+  await expect(dialog).toContainText("private cloud library");
   await expect(dialog.getByRole("link", { name: "privacy notice" })).toHaveAttribute(
     "href",
     "PRIVACY.md",
@@ -1127,7 +1129,7 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
     Math.min(mapBox.y + mapBox.height, chartBox.y + chartBox.height),
   );
 
-  await farMarker.dblclick();
+  await page.locator(".leaflet-control-zoom-in").click({ clickCount: 3 });
   await expect(page.locator("#view-result-count")).toContainText("of 4 dives in map view");
   const visibleDiveCount = await page.locator(".dive-row").count();
   expect(visibleDiveCount).toBeLessThan(3);

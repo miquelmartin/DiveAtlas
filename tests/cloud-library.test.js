@@ -1,0 +1,132 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CloudCache } from "../src/cloud-cache.js";
+import { CloudLibrary } from "../src/cloud-library.js";
+import { applyMappings } from "../src/db.js";
+import { APP_VERSION, BACKUP_FORMAT, BACKUP_VERSION } from "../src/config.js";
+
+const opened = [];
+const empty = () => ({
+  format: BACKUP_FORMAT, version: BACKUP_VERSION, appVersion: APP_VERSION,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  data: { dives: [], profiles: [], mappings: [], imports: [], settings: [] },
+});
+const mapping = { key: "place|site", location: "Place", site: "Site", latitude: 1, longitude: 2, confidence: "Exact" };
+const account = (id = "a", status = "approved") => ({ status, user: { id, name: `User ${id}` }, csrfToken: "csrf" });
+const response = (payload, status = 200) => ({ ok: status < 400, status, json: async () => payload });
+
+function client(handler) {
+  const name = `cloud-test-${crypto.randomUUID()}`;
+  const cache = new CloudCache(indexedDB, name);
+  const fetcher = vi.fn(handler);
+  const cloud = new CloudLibrary({ cache, fetcher });
+  opened.push({ name, cache, cloud });
+  return { cloud, cache, fetcher };
+}
+
+afterEach(async () => {
+  for (const { name, cache, cloud } of opened.splice(0)) {
+    cloud.channel?.close();
+    (await cache.connection).close();
+    indexedDB.deleteDatabase(name);
+  }
+});
+
+describe("cloud-authoritative libraries", () => {
+  it("stages existing operations and updates cache only after a CSRF-protected revision save", async () => {
+    let release;
+    const saved = new Promise((resolve) => { release = resolve; });
+    const { cloud, cache, fetcher } = client((path, options) => {
+      if (path === "/api/session") return response(account());
+      if (options.method === "GET") return response({ backup: empty(), revision: "0" });
+      return saved;
+    });
+    await cloud.refresh();
+    const changing = cloud.mutate((db) => applyMappings([mapping], "merge", db));
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledWith("/api/library", expect.objectContaining({ method: "PUT" })));
+    expect((await cache.read()).backup.data.mappings).toEqual([]);
+    const request = fetcher.mock.calls.at(-1)[1];
+    expect(request).toMatchObject({ credentials: "same-origin", cache: "no-store", headers: { "If-Match": "0", "X-CSRF-Token": "csrf" } });
+    expect(JSON.parse(request.body).backup.data.mappings).toEqual([mapping]);
+    release(response({ revision: "next" }));
+    await changing;
+    expect(cloud.backup.data.mappings).toEqual([mapping]);
+    expect((await cache.read()).revision).toBe("next");
+  });
+
+  it("does not overwrite or retry a concurrent revision conflict", async () => {
+    const { cloud, cache, fetcher } = client((path, options) => path === "/api/session"
+      ? response(account()) : options.method === "GET"
+        ? response({ backup: empty(), revision: "r1" })
+        : response({ error: { code: "REVISION_CONFLICT", message: "Stale" } }, 412));
+    await cloud.refresh();
+    await expect(cloud.mutate((db) => applyMappings([mapping], "merge", db))).rejects.toThrow("Another device");
+    expect((await cache.read()).backup.data.mappings).toEqual([]);
+    expect(fetcher.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
+    expect(cloud.writable).toBe(false);
+  });
+
+  it("allows cached viewing after offline reload without claiming authentication or accepting writes", async () => {
+    const { cloud, cache, fetcher } = client((path) => response(path === "/api/session" ? account() : { backup: empty(), revision: "r1" }));
+    await cloud.refresh();
+    fetcher.mockRejectedValue(new TypeError("Network unavailable"));
+    cloud.reset("Reload");
+    await cloud.refresh();
+    expect(cloud.session.status).toBe("unverified");
+    expect(cloud.message).toContain("Identity is not verified offline");
+    expect(cloud.revision).toBe("r1");
+    await expect(cloud.mutate(() => {})).rejects.toThrow("Connect");
+    expect(await cache.read()).toBeDefined();
+  });
+
+  it("never shows one account's cache to another verified account even when its library fetch fails", async () => {
+    let user = "a";
+    const { cloud, cache } = client((path) => {
+      if (path === "/api/session") return response(account(user));
+      if (user === "b") throw new TypeError("Unavailable");
+      return response({ backup: empty(), revision: "a1" });
+    });
+    await cloud.refresh();
+    user = "b";
+    await cloud.refresh();
+    expect(cloud.session.user.id).toBe("b");
+    expect(cloud.revision).toBeNull();
+    expect(await cache.read()).toBeUndefined();
+  });
+
+  it("clears cached data on revocation and on offline sign-out", async () => {
+    let revoked = false;
+    const { cloud, cache, fetcher } = client((path) => path === "/api/session" ? response(account())
+      : revoked ? response({ error: { message: "Revoked" } }, 403)
+        : response({ backup: empty(), revision: "r1" }));
+    await cloud.refresh();
+    revoked = true;
+    await cloud.refresh();
+    expect(await cache.read()).toBeUndefined();
+    expect(cloud.revision).toBeNull();
+    revoked = false;
+    await cloud.refresh();
+    fetcher.mockRejectedValue(new TypeError("Offline"));
+    await expect(cloud.signOut()).rejects.toThrow("server sign-out is unconfirmed");
+    expect(await cache.read()).toBeUndefined();
+    expect(cloud.session.user).toBeNull();
+  });
+
+  it("blocks an old tab cache write after sign-out or account rebinding", async () => {
+    const { cache } = client(() => {});
+    const token = await cache.bind("a");
+    await cache.clear();
+    await expect(cache.write({ user: account().user, backup: empty(), revision: "old" }, token)).rejects.toThrow("Account changed");
+    await cache.bind("b");
+    await expect(cache.write({ user: account().user, backup: empty(), revision: "old" }, token)).rejects.toThrow("Account changed");
+    expect(await cache.read()).toBeUndefined();
+  });
+
+  it("requires invite redemption for an uninvited account and never reads its library", async () => {
+    const { cloud, cache, fetcher } = client(() => response(account("a", "uninvited")));
+    await cloud.refresh();
+    expect(cloud.message).toContain("invitation from the owner");
+    expect(cloud.writable).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await cache.read()).toBeUndefined();
+  });
+});

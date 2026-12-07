@@ -93,7 +93,7 @@
     <title>DiveAtlas · Private dive library</title>
     <meta
       name="description"
-      content="Explore Shearwater UDDF dive logs privately in your browser."
+      content="Explore your private cloud-backed Shearwater UDDF dive library."
     >
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="icons/logo-192.png" type="image/png">
@@ -145,14 +145,39 @@
       </div>
     </header>
 
+    <section class="account-panel" aria-label="Microsoft account and cloud library">
+      <p id="account-status" aria-live="polite">Checking sign-in...</p>
+      <p id="cloud-status" role="status">Connecting to your private cloud library...</p>
+      <div class="button-row">
+        <a id="sign-in" class="button" href="api/auth/login">Sign in with Microsoft</a>
+        <button id="sign-out" type="button" hidden>Sign out and remove cached library</button>
+        <button id="refresh-cloud" type="button">Refresh cloud library</button>
+      </div>
+      <form id="redeem-invitation" hidden>
+        <label>Owner invitation token <input id="invitation-token" type="text" autocomplete="off" required></label>
+        <button type="submit">Redeem invitation</button>
+      </form>
+      <section id="owner-access" hidden aria-label="Owner access management">
+        <h2>Invitations and access</h2>
+        <ul id="access-users" class="plain-list"></ul>
+        <button id="create-invitation" type="button">Create single-use invitation</button>
+        <p id="created-invitation" aria-live="polite"></p>
+      </section>
+      <p>Moving from GitHub Pages? Download a JSON backup on the old site, then sign in here and restore it using Merge. Nothing is uploaded automatically.</p>
+      <section id="legacy-migration" hidden>
+        <p>An older local library exists on this origin. It is kept separate and has not been uploaded or replaced.</p>
+        <button id="download-legacy" type="button">Download legacy JSON backup</button>
+      </section>
+    </section>
+
     <main id="workspace" aria-busy="true">
       <section id="data-workspace" class="workspace" aria-label="Data workspace" hidden>
         <div class="data-workspace-heading">
           <div>
-            <p class="section-kicker">Local library</p>
+            <p class="section-kicker">Private cloud library</p>
             <h2>Manage your dive data</h2>
           </div>
-          <p class="privacy-chip">Dive data stays on this device</p>
+          <p class="privacy-chip">Your library, across your devices</p>
         </div>
 
         <section class="summary-grid" aria-label="Library summary">
@@ -245,7 +270,7 @@
           <div class="section-heading">
             <div>
               <h2 id="maintenance-heading">Library maintenance</h2>
-              <p>Resolve missing locations, protect local storage, and keep a portable backup.</p>
+              <p>Resolve missing locations, manage the offline cache, and keep a portable backup.</p>
             </div>
           </div>
           <div class="maintenance-grid">
@@ -261,9 +286,9 @@
               <div><dt>Persistence</dt><dd id="persistence-status">Checking…</dd></div>
             </dl>
             <button id="request-persistence" type="button">Request persistent storage</button>
-            <p class="warning-text">Clearing this site's browser data removes the local library. Keep original UDDF files as your source-of-truth archive.</p>
+            <p class="warning-text">Clearing browser data removes the offline cache, not the cloud library. Cached data is not encrypted; sign out on shared devices. Keep original UDDF files as your source-of-truth archive.</p>
             <div class="maintenance-danger">
-              <p><strong>Remove this library</strong><br>Deletes every locally stored dive, profile, mapping, and import record.</p>
+              <p><strong>Remove this library</strong><br>Deletes every dive, profile, mapping, and import record from your cloud library on every device. Requires a connection.</p>
               <button id="clear-all-data" class="danger" type="button">Clear all data</button>
             </div>
           </section>
@@ -279,7 +304,7 @@
               <fieldset class="inline-options">
                 <legend>Restore behavior</legend>
                 <label><input type="radio" name="restore-mode" value="merge" checked> Merge without overwriting conflicts</label>
-                <label><input type="radio" name="restore-mode" value="replace"> Replace the entire local library</label>
+                <label><input type="radio" name="restore-mode" value="replace"> Replace the entire cloud library</label>
               </fieldset>
               <button id="restore-backup" type="button" disabled>Restore selected backup</button>
               <p id="backup-status" aria-live="polite"></p>
@@ -289,7 +314,7 @@
 
         <section class="privacy-note" aria-labelledby="privacy-heading">
           <h3 id="privacy-heading">Privacy and network disclosure</h3>
-          <p>Dive records stay in this browser. GoatCounter receives aggregate page views, GitHub Pages may log your IP address, and enabled map providers receive your IP address and viewed area; none receive dive records or file contents.</p>
+          <p>Your private dive library is stored in Azure and cached unencrypted on this device for offline viewing. Microsoft handles sign-in. GoatCounter receives aggregate page views, and enabled map providers receive your IP address and viewed area; analytics and map providers do not receive dive records or file contents.</p>
           <a href="PRIVACY.md">Read the full privacy notice</a>
         </section>
       </section>
@@ -372,7 +397,7 @@
         </ol>
         <p>Examples of these files can be found <a href="https://github.com/miquelmartin/DiveAtlas/tree/main/samples">here</a>.</p>
         <p>My dive computer is managed with the Shearwater Cloud app, which supports exporting dives as UDDF.</p>
-        <p>Once these files are provided, DiveAtlas stores them locally in your browser — no dive files or dive records are ever sent to the internet. (This means you'll need to upload the files again on any new browser.) Map providers receive tile requests as described in the <a href="PRIVACY.md">privacy notice</a>.</p>
+        <p>Sign in with your Microsoft account and redeem an invitation from the owner. Imports save normalized dives and profiles to your private cloud library, available across your devices. Cached data is available for offline viewing only; imports, deletions, mapping changes, and restores require a connection. Map providers receive tile requests as described in the <a href="PRIVACY.md">privacy notice</a>.</p>
         <p>Please enjoy, and feel free to submit issues and suggestions <a href="https://github.com/miquelmartin/DiveAtlas/issues">here</a>.</p>
       </div>
       <div class="welcome-actions">
