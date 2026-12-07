@@ -86,11 +86,26 @@ export class MicrosoftAuth {
 
   async handle(request) {
     const url = new URL(request.url);
-    if (url.pathname === "/api/auth/login" && request.method === "GET") {
+    const identityPath = "/api/auth/identity";
+    if (url.pathname === identityPath && request.method === "GET") {
+      const session = await this.session(request);
+      if (session) {
+        const [tenantId, objectId] = session.user.id.split(":");
+        return {
+          status: 200,
+          headers: { ...headers, "Content-Type": "application/json; charset=utf-8", "Referrer-Policy": "no-referrer" },
+          jsonBody: {
+            name: session.user.name, tenantId, objectId,
+            notice: "This identifies only the Microsoft account you signed in with. No access or owner role has been assigned by this page.",
+          },
+        };
+      }
+    }
+    if (["/api/auth/login", identityPath].includes(url.pathname) && request.method === "GET") {
       const verifier = random();
       const state = random();
       const nonce = random();
-      const flow = await this.sign({ verifier, state, nonce }, "oauth", 600);
+      const flow = await this.sign({ verifier, state, nonce, identify: url.pathname === identityPath }, "oauth", 600);
       const login = new URL(`${authority}/authorize`);
       login.search = new URLSearchParams({
         client_id: this.clientId,
@@ -136,7 +151,7 @@ export class MicrosoftAuth {
       const token = await this.sign({ user, csrfToken: random() }, "session", 8 * 3600);
       return {
         status: 302,
-        headers: { ...headers, Location: this.origin },
+        headers: { ...headers, Location: flow.identify ? `${this.origin}${identityPath}` : this.origin },
         cookies: [
           { name: FLOW_COOKIE, value: "", path: "/", httpOnly: true, secure: true, sameSite: "Lax", maxAge: 0 },
           { name: SESSION_COOKIE, value: token, path: "/", httpOnly: true, secure: true, sameSite: "Lax", maxAge: 8 * 3600 },

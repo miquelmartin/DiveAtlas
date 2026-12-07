@@ -68,6 +68,18 @@ or identity configuration fails closed with API 503; first login, email address,
 display name, CLI account and token-supplied roles never establish ownership.
 Only the configured verified tenant/object pair is the owner.
 
+To establish those IDs independently, deploy the code and configure only
+`APP_ORIGIN`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, and `SESSION_SECRET`
+initially. Leave **both** owner settings absent. Once custom HTTPS is active,
+open `https://dive.miquelmartin.org/api/auth/identity` in a private browser
+window and select the intended Microsoft account. Its no-store response shows
+the verified `tenantId` and `objectId` for that sign-in. This endpoint neither
+consults nor modifies the admission registry, and no library/admin API is
+available until both owner settings are explicitly configured. Confirm the
+displayed pair with the owner before setting it; never send cookies, codes,
+tokens or credentials. A fresh private window avoids reusing a different
+account's existing app session.
+
 Sessions are signed, not encrypted. They contain only verified account ID,
 display name and CSRF material, not library content or Microsoft tokens.
 Rotate `SESSION_SECRET` to invalidate all sessions. Rotate Microsoft app
@@ -83,6 +95,7 @@ Every cookie-authenticated mutation requires an exact matching `Origin` and
 | Endpoint | Contract |
 | --- | --- |
 | `GET /api/auth/login` | Redirect to Microsoft; fixed callback, no arbitrary return URL |
+| `GET /api/auth/identity` | Show only the verified caller's tenant/object IDs after Microsoft sign-in; assigns no role |
 | `POST /api/auth/logout` | Expire local app session; `{status:"unauthenticated"}` |
 | `GET /api/session` | `{status,user,csrfToken}`; status is `unauthenticated`, `uninvited`, `approved`, `owner` or `denied`; user is `null` or `{id,name}` |
 | `POST /api/access/redeem` | `{token}`; consume one owner-issued, seven-day invitation and return `{status:"approved"}` |

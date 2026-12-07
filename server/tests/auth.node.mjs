@@ -82,6 +82,28 @@ test("sessions reject tampering, expiry, wrong purpose, and unsigned principal h
   }
 });
 
+test("identity confirmation requires verified sign-in and returns only the caller's identifiers", async () => {
+  const request = new Request(`${origin}/api/auth/identity?next=https://evil.example`, {
+    headers: { "x-ms-client-principal": "pretend-owner" },
+  });
+  const login = await auth.handle(request);
+  assert.equal(login.status, 302);
+  const state = new URL(login.headers.Location).searchParams.get("state");
+  const callback = await auth.handle(new Request(`${origin}/api/auth/callback?code=code&state=${state}`, {
+    headers: { cookie: login.headers["Set-Cookie"].split(";")[0] },
+  }));
+  assert.equal(callback.headers.Location, `${origin}/api/auth/identity`);
+  const session = callback.cookies.find((item) => item.name === "__Host-diveatlas");
+  const identity = await auth.handle(new Request(callback.headers.Location, {
+    headers: { cookie: `${session.name}=${session.value}` },
+  }));
+  assert.equal(identity.status, 200);
+  assert.deepEqual(Object.keys(identity.jsonBody).sort(), ["name", "notice", "objectId", "tenantId"]);
+  assert.equal(identity.jsonBody.tenantId, "verified-tenant");
+  assert.equal(identity.jsonBody.objectId, "verified-object");
+  assert.equal(identity.headers["Cache-Control"], "no-store");
+});
+
 test("Microsoft token verification binds issuer, audience, tenant/object and nonce without trusting email", async () => {
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const tid = "11111111-1111-4111-8111-111111111111";
