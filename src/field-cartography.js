@@ -1,520 +1,540 @@
-import { VectorTile, Pbf } from "../vendor/field-vector.js";
+import {
+  Map as GLMap,
+  LngLat,
+  Marker,
+  ScaleControl,
+  addProtocol,
+  removeProtocol,
+} from "../vendor/maplibre-gl.mjs";
+import { Pbf } from "../vendor/field-vector.js";
+import {
+  elevationAt,
+  frame,
+  gridBounds,
+  nativeLayer,
+  nativeZoom,
+  regionalFeatures,
+} from "./field-region.js";
+import { createBathymetryProvider } from "./field-bathymetry.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
-const region = [
-  [28.5225682513, -14.135],
-  [28.88, -13.6725],
-];
-const grid = {
-  west: -14.137500000016706,
-  south: 28.514583333322747,
-  step: 1 / 960,
-  cols: 449,
-  rows: 353,
-};
-const stops = [
-  [0, 225, 239, 218],
-  [10, 182, 220, 203],
-  [25, 120, 188, 172],
-  [50, 64, 142, 144],
-  [100, 36, 93, 114],
-  [200, 24, 63, 88],
-];
-const places = [
-  ["Corralejo", 28.727, -13.872],
-  ["El Cotillo", 28.678, -14.004],
-  ["Majanicho", 28.739, -13.943],
-  ["Lajares", 28.678, -13.938],
-  ["La Oliva", 28.611, -13.929],
-  ["Villaverde", 28.641, -13.902],
-  ["ISLA DE LOBOS", 28.751, -13.824],
-  ["FUERTEVENTURA", 28.652, -13.959],
-  ["OCÉANO ATLÁNTICO", 28.785, -13.946],
-  ["ESTRECHO DE LA BOCAINA", 28.805, -13.796],
-  ["PARQUE NATURAL DE CORRALEJO", 28.665, -13.847],
-];
+const empty = { type: "FeatureCollection", features: [] };
+export const latitudeLimit = 85.0511287798066;
+export const diagonalMetres = ([sw, ne]) =>
+  LngLat.convert(sw).distanceTo(LngLat.convert(ne));
+const wrap = (lng) => ((((lng + 180) % 360) + 360) % 360) - 180;
+const near = (lng, anchor) => lng + 360 * Math.round((anchor - lng) / 360);
 
-export function elevationAt(view, lat, lng) {
-  const x = Math.floor((lng - grid.west) / grid.step),
-    y = Math.floor((lat - grid.south) / grid.step);
-  return x < 0 || y < 0 || x >= grid.cols || y >= grid.rows || !view
-    ? NaN
-    : view.getFloat32((y * grid.cols + x) * 4, true);
-}
-
-function color(z) {
-  const depth = Math.max(0, Math.min(200, -z));
-  const hi = Math.max(
-    1,
-    stops.findIndex(([limit]) => depth <= limit),
-  );
-  const a = stops[hi - 1],
-    b = stops[hi],
-    f = (depth - a[0]) / (b[0] - a[0]);
-  return a.slice(1).map((v, i) => Math.round(v + (b[i + 1] - v) * f));
-}
-
-async function localData(name, binary = false) {
-  const response = await fetch(new URL(`../chart/${name}`, import.meta.url));
-  if (!response.ok) throw new Error(`Chart unavailable: ${name}`);
-  return binary ? response.arrayBuffer() : response.json();
-}
-
-function vectorPaint(canvas, bytes, zoom) {
-  const context = canvas.getContext("2d");
-  const layers = new VectorTile(new Pbf(new Uint8Array(bytes))).layers;
-  context.fillStyle = land;
-  context.fillRect(0, 0, 256, 256);
-  for (const layerName of [
-    "land",
-    "ocean",
-    "water_polygons",
-    "water_lines",
-    "streets",
-    "buildings",
-    "place_labels",
-  ]) {
-    const layer = layers[layerName];
-    if (!layer) continue;
-    const scale = 256 / layer.extent;
-    for (let i = 0; i < layer.length; i++) {
-      const feature = layer.feature(i),
-        kind = feature.properties.kind;
-      const geometry = feature.loadGeometry();
-      if (layerName === "place_labels") {
-        const label = feature.properties.name,
-          pt = geometry[0]?.[0];
-        if (
-          pt &&
-          label &&
-          (zoom >= 11 || ["city", "town", "country", "capital"].includes(kind))
-        ) {
-          context.font = "600 11px Segoe UI, sans-serif";
-          context.textAlign = "center";
-          context.lineWidth = 2;
-          context.strokeStyle = land;
-          context.fillStyle = "#314f48";
-          context.strokeText(label, pt.x * scale, pt.y * scale);
-          context.fillText(label, pt.x * scale, pt.y * scale);
-        }
-        continue;
-      }
-      const line = feature.type === 2;
-      context.beginPath();
-      for (const ring of geometry) {
-        ring.forEach((point, j) =>
-          context[j ? "lineTo" : "moveTo"](point.x * scale, point.y * scale),
-        );
-        if (!line) context.closePath();
-      }
-      if (line) {
-        const major = ["motorway", "trunk", "primary", "secondary"].includes(
-          kind,
-        );
-        context.strokeStyle =
-          layerName === "water_lines"
-            ? "#8ab8b2"
-            : major
-              ? "#bead8a"
-              : "#d6c6a9";
-        context.lineWidth = major ? 1.7 : 0.7;
-        context.stroke();
-      } else {
-        context.fillStyle = ["ocean", "water_polygons"].includes(layerName)
-          ? sea
-          : layerName === "buildings" ||
-              ["residential", "industrial", "commercial"].includes(kind)
-            ? "#d6cdb7"
-            : ["sand", "beach"].includes(kind)
-              ? "#f5eace"
-              : ["wood", "forest", "park", "scrub", "grass", "meadow"].includes(
-                    kind,
-                  )
-                ? "#d5ddbc"
-                : land;
-        context.fill("evenodd");
-      }
+// Use the shortest longitude interval, not a nearly world-wide box for neighbours across 180°.
+export function siteBounds(points) {
+  const lngs = points.map(([lng]) => wrap(lng)).sort((a, b) => a - b);
+  let gap = -1,
+    start = lngs[0],
+    south = 90,
+    north = -90;
+  for (let i = 0; i < lngs.length; i++) {
+    const next =
+      lngs[(i + 1) % lngs.length] + (i === lngs.length - 1 ? 360 : 0);
+    if (next - lngs[i] > gap) {
+      gap = next - lngs[i];
+      start = wrap(next);
     }
   }
-}
-
-const svgNS = "http://www.w3.org/2000/svg";
-function svgNode(tag, attrs, parent) {
-  const node = document.createElementNS(svgNS, tag);
-  Object.entries(attrs).forEach(([key, value]) =>
-    node.setAttribute(key, value),
-  );
-  parent?.append(node);
-  return node;
-}
-
-function regionalArt(geo) {
-  const svg = svgNode("svg", {
-    viewBox: "0 0 1850 1630",
-    preserveAspectRatio: "none",
-    "aria-hidden": "true",
-  });
-  const overview = svgNode("g", {}, svg);
-  svgNode("rect", { width: 1850, height: 1630, fill: sea }, overview);
-  for (const depth of [50, 100, 200, 500, 1000, 2000]) {
-    svgNode(
-      "path",
-      { d: geo[depth], fill: "none", stroke: "#7daea6", "stroke-width": 1.2 },
-      overview,
-    );
+  for (const [, lat] of points) {
+    south = Math.min(south, lat);
+    north = Math.max(north, lat);
   }
-  for (const [key, fill, stroke, width] of [
-    ["land", land, "#739788", 1.3],
+  return [
+    [start, south],
+    [start + 360 - gap, north],
+  ];
+}
+export function inViewport(bounds, [lng, lat]) {
+  const x = near(lng, (bounds.getWest() + bounds.getEast()) / 2);
+  return (
+    x >= bounds.getWest() &&
+    x <= bounds.getEast() &&
+    lat >= bounds.getSouth() &&
+    lat <= bounds.getNorth()
+  );
+}
+const within = (box, lng, lat) =>
+  wrap(lng) >= box[0] && wrap(lng) < box[2] && lat >= box[1] && lat < box[3];
+function intersection(bounds, box) {
+  const w = near(box[0], bounds.getCenter().lng);
+  return (
+    bounds.getEast() >= w &&
+    bounds.getWest() <= w + box[2] - box[0] &&
+    bounds.getNorth() >= box[1] &&
+    bounds.getSouth() <= box[3]
+  );
+}
+
+// Shortbread describes water over a land-coloured paper tile. Attach that paper to each
+// *successful* vector response: a missing tile must not turn a whole patch of ocean into land.
+function paperLayer() {
+  const p = new Pbf();
+  p.writeMessage(3, (_, l) => {
+    l.writeVarintField(15, 2);
+    l.writeStringField(1, "atlas_paper");
+    l.writeVarintField(5, 4096);
+    l.writeMessage(2, (_, f) => {
+      f.writeVarintField(3, 3);
+      f.writePackedVarint(4, [9, 0, 0, 26, 8192, 0, 0, 8192, 8191, 0, 15]);
+    });
+  });
+  return p.finish();
+}
+const paper = paperLayer();
+addProtocol("field-osm", async ({ url }, { signal }) => {
+  const path = new URL(url).pathname;
+  if (!/^\/\d+\/\d+\/\d+$/.test(path)) throw Error("Invalid chart tile");
+  const r = await fetch(
+    `https://tiles.versatiles.org/tiles/osm-vector${path}`,
+    { signal, credentials: "omit", referrerPolicy: "no-referrer" },
+  );
+  if (!r.ok) throw Error(`Basemap tile unavailable (${r.status})`);
+  const tile = new Uint8Array(await r.arrayBuffer()),
+    bytes = new Uint8Array(tile.length + paper.length);
+  bytes.set(tile);
+  bytes.set(paper, tile.length);
+  return { data: bytes.buffer };
+});
+
+export function chartMap(container) {
+  const map = new GLMap({
+    container,
+    center: [0, 18],
+    zoom: 1,
+    minZoom: 0,
+    maxZoom: 17,
+    maxPitch: 0,
+    attributionControl: false,
+    dragRotate: false,
+    pitchWithRotate: false,
+    touchPitch: false,
+    style: {
+      version: 8,
+      sources: {},
+      layers: [
+        { id: "sea", type: "background", paint: { "background-color": sea } },
+      ],
+    },
+  });
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
+  map.scrollZoom.setZoomRate(1 / 65);
+  map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
+  return map;
+}
+
+export function siteMarker(map, coords, element) {
+  return new Marker({ element, subpixelPositioning: true })
+    .setLngLat(coords)
+    .addTo(map);
+}
+const textLayout = (size, field = ["get", "name"]) => ({
+  "text-field": field,
+  "text-size": size,
+  "text-font": ["Segoe UI", "Arial", "sans-serif"],
+  "text-max-width": 26,
+});
+const labelPaint = {
+  "text-color": "#314f48",
+  "text-halo-color": "#eee6cd",
+  "text-halo-width": 1.2,
+};
+
+function installBase(map) {
+  map.addSource("world", {
+    type: "geojson",
+    data: new URL("../chart/world-land.json", import.meta.url).href,
+  });
+  map.addLayer({
+    id: "world-land",
+    type: "fill",
+    source: "world",
+    paint: { "fill-color": land, "fill-outline-color": "#739788" },
+  });
+  map.addSource("osm", {
+    type: "vector",
+    tiles: ["field-osm://tile/{z}/{x}/{y}"],
+    maxzoom: 14,
+  });
+  const osm = (id, sourceLayer, type, paint, layout = {}, minzoom = 4) =>
+    map.addLayer({
+      id: `osm-${id}`,
+      source: "osm",
+      "source-layer": sourceLayer,
+      type,
+      minzoom,
+      paint,
+      layout,
+    });
+  osm("paper", "atlas_paper", "fill", {
+    "fill-color": land,
+    "fill-antialias": false,
+  });
+  osm("land", "land", "fill", {
+    "fill-color": [
+      "match",
+      ["get", "kind"],
+      ["sand", "beach"],
+      "#f5eace",
+      ["wood", "forest", "park", "scrub", "grass", "meadow"],
+      "#d5ddbc",
+      ["residential", "industrial", "commercial"],
+      "#d6cdb7",
+      land,
+    ],
+  });
+  for (const layer of ["ocean", "water_polygons"])
+    osm(layer, layer, "fill", { "fill-color": sea, "fill-antialias": false });
+  osm("streams", "water_lines", "line", {
+    "line-color": "#8ab8b2",
+    "line-width": 0.8,
+  });
+  osm("buildings", "buildings", "fill", { "fill-color": "#d6cdb7" }, {}, 12);
+  const major = [
+    "in",
+    ["get", "kind"],
+    ["literal", ["motorway", "trunk", "primary", "secondary"]],
+  ];
+  osm("roads", "streets", "line", {
+    "line-color": ["case", major, "#bead8a", "#d6c6a9"],
+    "line-width": ["case", major, 1.65, 0.65],
+  });
+  osm("places", "place_labels", "symbol", labelPaint, textLayout(11));
+}
+
+function installRegion(map) {
+  map.addSource("region", {
+    type: "geojson",
+    data: empty,
+    maxzoom: 15,
+    buffer: 48,
+  });
+  const layer = (
+    id,
+    kind,
+    type,
+    paint,
+    layout = {},
+    minzoom = 8,
+    maxzoom = 24,
+  ) =>
+    map.addLayer({
+      id: `region-${id}`,
+      type,
+      source: "region",
+      filter: ["==", ["get", "kind"], kind],
+      layout,
+      minzoom,
+      maxzoom,
+      paint,
+    });
+  layer("sea", "paper", "fill", { "fill-color": sea, "fill-antialias": false });
+  layer(
+    "contours",
+    "contour",
+    "line",
+    { "line-color": "#7daea6", "line-width": 1.1 },
+    {},
+    8,
+    nativeZoom,
+  );
+  for (const [kind, color] of [
+    ["land", land],
     ["green", "#d5ddbc"],
     ["sand", "#f5eace"],
     ["town", "#d6cdb7"],
-    ["smallroad", "none", "#d6c6a9", 0.65],
-    ["road", "none", "#bead8a", 1.65],
-  ])
-    svgNode(
-      "path",
-      {
-        d: geo[key],
-        fill,
-        stroke: stroke || "none",
-        "stroke-width": width || 0,
-      },
-      svg,
-    );
-  const defs = svgNode("defs", {}, svg);
-  const pattern = svgNode(
-    "pattern",
-    {
-      id: "atlas-grid",
-      width: 106,
-      height: 106,
-      patternUnits: "userSpaceOnUse",
-    },
-    defs,
-  );
-  svgNode(
-    "path",
-    {
-      d: "M106 0H0V106 M50 53h6m-3-3v6",
-      fill: "none",
-      stroke: "#6e9388",
-      "stroke-width": 0.65,
-      opacity: 0.38,
-    },
-    pattern,
-  );
-  const lattice = svgNode(
-    "rect",
-    { width: 1850, height: 1630, fill: "url(#atlas-grid)" },
-    svg,
-  );
-  return { svg, overview, lattice };
-}
-
-function nativeLayer(view, bounds) {
-  const palette = new Uint8ClampedArray(grid.rows * grid.cols * 4);
-  for (let i = 0; i < grid.rows * grid.cols; i++) {
-    const z = view.getFloat32(i * 4, true);
-    if (Number.isFinite(z)) palette.set([...color(z), 255], i * 4);
+  ]) {
+    layer(kind, kind, "fill", {
+      "fill-color": color,
+      ...(kind === "land" ? { "fill-outline-color": "#739788" } : {}),
+    });
+    if (kind === "land")
+      layer("coast", "land", "line", {
+        "line-color": "#739788",
+        "line-width": 1.1,
+      });
   }
-  // Sample geographic cell indices at projected pixel centres. Leave the exterior transparent.
-  return new (L.GridLayer.extend({
-    createTile({ x, y, z }) {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 256;
-      const ctx = canvas.getContext("2d"),
-        image = ctx.createImageData(256, 256),
-        world = 256 * 2 ** z;
-      const cols = Array.from({ length: 256 }, (_, c) =>
-        Math.floor(
-          (((x * 256 + c + 0.5) / world) * 360 - 180 - grid.west) / grid.step,
-        ),
-      );
-      for (let r = 0; r < 256; r++) {
-        const lat =
-          (Math.atan(
-            Math.sinh(Math.PI * (1 - (2 * (y * 256 + r + 0.5)) / world)),
-          ) *
-            180) /
-          Math.PI;
-        const row = Math.floor((lat - grid.south) / grid.step);
-        if (row < 0 || row >= grid.rows) continue;
-        for (let c = 0; c < 256; c++) {
-          const col = cols[c];
-          if (col < 0 || col >= grid.cols) continue;
-          const source = (row * grid.cols + col) * 4,
-            pos = (r * 256 + c) * 4;
-          if (palette[source + 3])
-            image.data.set(palette.subarray(source, source + 4), pos);
-          else
-            image.data.set(
-              (r + c) % 8 < 2 ? [191, 207, 200, 255] : [225, 233, 225, 255],
-              pos,
-            );
-        }
-      }
-      ctx.putImageData(image, 0, 0);
-      return canvas;
+  for (const [kind, color, width] of [
+    ["smallroad", "#d6c6a9", 0.65],
+    ["road", "#bead8a", 1.65],
+    ["lattice", "#6e9388", 0.65],
+  ]) {
+    layer(
+      kind,
+      kind,
+      "line",
+      {
+        "line-color": color,
+        "line-width": width,
+        "line-opacity": kind === "lattice" ? 0.38 : 1,
+      },
+      {},
+      8,
+      kind === "lattice" ? nativeZoom : 24,
+    );
+  }
+  layer(
+    "labels",
+    "place",
+    "symbol",
+    labelPaint,
+    {
+      ...textLayout(["case", ["get", "geographic"], 10, 12], ["get", "label"]),
+      "text-letter-spacing": ["case", ["get", "geographic"], 0.16, 0],
+      "text-allow-overlap": true,
     },
-  }))({
-    bounds,
-    pane: "nativeGrid",
-    className: "field-native",
-    noWrap: true,
-    maxZoom: 18,
-  });
+    10,
+  );
+  layer(
+    "soundings",
+    "contour",
+    "symbol",
+    { ...labelPaint, "text-color": "#4b7771" },
+    {
+      ...textLayout(10, ["get", "label"]),
+      "symbol-placement": "line",
+      "symbol-spacing": 410,
+    },
+    9,
+    nativeZoom,
+  );
 }
 
 export function attachChart(map, status) {
-  const bounds = L.latLngBounds(region);
-  let art,
-    view,
-    raster,
-    failedRegional = false,
-    failedWorld = false;
-  const labels = L.layerGroup(),
-    soundings = L.layerGroup();
-  let contours = [];
-  const failures = new Set();
-  const nativeBounds = L.latLngBounds(
-    [grid.south, grid.west],
-    [grid.south + grid.rows * grid.step, grid.west + grid.cols * grid.step],
-  );
-  const role = (name, z) => {
-    const pane = map.createPane(name);
-    pane.style.zIndex = z;
-    pane.style.pointerEvents = "none";
-  };
-  role("worldChart", 220);
-  role("nativeGrid", 260);
-  role("localChart", 270);
-  role("chartLabels", 280);
-  const world = L.geoJSON(null, {
-    pane: "worldChart",
-    interactive: false,
-    style: { color: "#739788", weight: 0.7, fillColor: land, fillOpacity: 1 },
-  });
-  localData("world-land.json")
-    .then((data) => {
-      world.addData(data);
-      update();
-    })
-    .catch(() => {
-      failedWorld = true;
-      update();
-    });
-  const detailed = L.GridLayer.extend({
-    createTile(coords, done) {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 256;
-      const ctl = new AbortController();
-      canvas.abort = () => ctl.abort();
-      const tileBounds = this._tileCoordsToBounds(coords);
-      // The bundled regional chart contains full geometry and requires no third-party tile requests.
-      if (coords.z >= 10 && bounds.contains(tileBounds)) {
-        queueMicrotask(() => done(null, canvas));
-        return canvas;
-      }
-      const key = `${coords.z}/${coords.x}/${coords.y}`;
-      fetch(`https://tiles.versatiles.org/tiles/osm/${key}`, {
-        signal: ctl.signal,
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-      })
-        .then(async (r) => {
-          if (!r.ok) throw Error(`Tile ${r.status}`);
-          vectorPaint(canvas, await r.arrayBuffer(), coords.z);
-        })
-        .then(() => done(null, canvas))
-        .catch((e) => {
-          if (!ctl.signal.aborted) {
-            failures.add(canvas);
-            done(e, canvas);
-            updateStatus();
-          }
-        });
-      return canvas;
-    },
-  });
-  const tiles = new detailed({
-    pane: "tilePane",
-    minZoom: 5,
-    maxNativeZoom: 14,
-    maxZoom: 18,
-    keepBuffer: 1,
-  });
-  tiles.on("tileunload", ({ tile }) => {
-    tile.abort?.();
-    failures.delete(tile);
-    updateStatus();
-  });
-  localData("fuerteventura.json")
-    .then((geo) => {
-      art = regionalArt(geo);
-      art.overlay = L.svgOverlay(art.svg, bounds, {
-        pane: "localChart",
-        interactive: false,
-      });
-      for (const [text, lat, lng] of places) {
-        const span = document.createElement("span");
-        span.textContent = text;
-        if (text === text.toUpperCase())
-          span.className = "field-geographic-label";
-        L.marker([lat, lng], {
-          pane: "chartLabels",
-          interactive: false,
-          keyboard: false,
-          icon: L.divIcon({
-            className: "field-place",
-            html: span,
-            iconSize: null,
-          }),
-        }).addTo(labels);
-      }
-      contours = [50, 100, 200].map((level) => ({
-        level,
-        points: [
-          ...geo[level].matchAll(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g),
-        ].map(([, x, y]) =>
-          L.latLng(
-            (Math.atan(
-              Math.sinh(((MERC_NORTH - Number(y) / 4000) * Math.PI) / 180),
-            ) *
-              180) /
-              Math.PI,
-            Number(x) / 4000 - 14.135,
-          ),
-        ),
-      }));
-      update();
-    })
-    .catch(() => {
-      failedRegional = true;
-      updateStatus();
-    });
-  localData("fuerteventura.f32", true)
-    .then((buffer) => {
-      if (buffer.byteLength !== 4 * grid.cols * grid.rows)
-        throw Error("Invalid grid");
-      view = new DataView(buffer);
-      raster = nativeLayer(view, nativeBounds);
-      update();
-    })
-    .catch(() => {
-      failedRegional = true;
-      updateStatus();
-    });
-  function show(layer, on) {
-    if (layer && Boolean(on) !== map.hasLayer(layer))
-      on ? layer.addTo(map) : map.removeLayer(layer);
-  }
-  function isNative() {
-    return ((256 * 2 ** map.getZoom()) / 360) * grid.step >= 5.6;
+  let view,
+    regionStarted = false,
+    failedRegion = false,
+    failedWorld = false,
+    lost = false,
+    ready = false;
+  let detailVisible,
+    oceanVisible,
+    reading,
+    readout = "",
+    readoutAt = "";
+  const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
+  const detailFailures = new Map(),
+    oceanFailures = new Map();
+  const key = status.parentElement,
+    inspect = document.getElementById("field-inspect"),
+    reticle = document.getElementById("field-reticle");
+  function regionalCentre({ lng, lat }, zoom) {
+    return (
+      !failedRegion &&
+      zoom >= 8 &&
+      within(zoom >= nativeZoom ? gridBounds : frame, lng, lat)
+    );
   }
   function updateStatus() {
-    const center = map.getCenter(),
-      covered = nativeBounds.contains(center),
-      native = isNative() && covered && Boolean(view);
+    if (!ready) return;
+    const { lat, lng } = map.getCenter(),
+      zoom = map.getZoom(),
+      covered = regionalCentre({ lng, lat }, zoom);
+    const native = !lost && covered && view && zoom >= nativeZoom;
     const warnings = [];
-    if (failedWorld && map.getZoom() < 5)
-      warnings.push("World overview unavailable");
-    if (failedRegional && bounds.intersects(map.getBounds()))
-      warnings.push("Regional chart data unavailable");
-    if (failures.size && !bounds.contains(map.getBounds()))
-      warnings.push("Some detailed chart tiles unavailable");
-    if (native) {
-      const z = elevationAt(view, center.lat, center.lng);
+    if (lost)
       warnings.push(
-        `0–200+ m depth · ${Number.isFinite(z) ? `${z.toFixed(1)} m LAT at centre` : "no value at centre"} · 102 × 116 m cells`,
+        "WebGL chart interrupted · Find and Settings still available",
       );
-    } else if (!covered && map.getZoom() >= 8)
-      warnings.push("No bundled bathymetry here");
-    status.textContent = warnings.join(" · ");
-    status.hidden = !warnings.length;
-    const key = status.parentElement;
-    key.hidden = !warnings.length && !(covered && map.getZoom() >= 9);
+    if (failedWorld) warnings.push("World overview unavailable");
+    if (failedRegion && intersection(map.getBounds(), gridBounds))
+      warnings.push("Regional chart data unavailable");
+    if (!navigator.onLine)
+      warnings.push("Offline · only bundled chart data available");
+    if (
+      detailVisible &&
+      [...detailFailures.values()].some((t) => tileVisible(map, t))
+    )
+      warnings.push("Detailed basemap tiles unavailable");
+    if (native) {
+      const z = elevationAt(view, lat, wrap(lng));
+      warnings.push(
+        `0–200+ m depth · ${Number.isFinite(z) && z <= 0 ? `${z.toFixed(1)} m LAT at centre` : "no value at centre"} · 102 × 116 m cells`,
+      );
+    } else if (!covered) {
+      if (
+        oceanVisible &&
+        [...oceanFailures.values()].some((t) =>
+          tileVisible(map, t, ocean.sources[ocean.layers[0].source].maxzoom),
+        )
+      )
+        warnings.push("Some bathymetry tiles unavailable");
+      warnings.push(readout);
+    }
+    if (Math.abs(lat) > 84) warnings.push("Mercator chart ends at 85.05° N/S");
+    status.textContent = warnings.filter(Boolean).join(" · ");
+    status.hidden = !status.textContent;
+    key.hidden = !covered && status.hidden;
     document.getElementById("field-depth-title").textContent = covered
       ? native
         ? "Native bathymetry"
         : "Overview contours"
-      : "Chart coverage";
+      : "World bathymetry";
     key.querySelector("small").hidden = !covered;
-    document.getElementById("field-inspect").hidden = !covered || !view;
-    document.getElementById("field-inspect").textContent = native
-      ? "Show contours"
-      : "Inspect native grid";
-    document.getElementById("field-reticle").hidden = !native;
+    inspect.hidden = !covered || !view || lost;
+    inspect.textContent = native ? "Show contours" : "Inspect native grid";
+    reticle.hidden =
+      lost || (!native && !(oceanVisible && !covered && readoutAt === "depth"));
     key.querySelector(".field-ramp").hidden = !native;
   }
+  const osmLayers = () =>
+    map.getStyle().layers.filter((l) => l.source === "osm");
   function update() {
-    const zoom = map.getZoom(),
-      native = isNative() && Boolean(raster);
-    show(world, zoom < 5);
-    show(tiles, zoom >= 5);
-    show(art?.overlay, zoom >= 9);
-    show(labels, zoom >= 11);
-    show(raster, native);
-    soundings.clearLayers();
-    if (zoom >= 10 && !native && bounds.intersects(map.getBounds())) {
-      const size = map.getSize();
-      const targets = [
-        [0.29, 0.24],
-        [0.87, 0.47],
-        [0.09, 0.68],
-      ];
-      for (const [i, { level, points }] of contours.entries()) {
-        if (i > 1 && size.x <= 760) break;
-        const target = L.point(size.x * targets[i][0], size.y * targets[i][1]);
-        let best,
-          nearest = Infinity;
-        for (const p of points) {
-          const xy = map.latLngToContainerPoint(p);
-          if (
-            xy.x < 40 ||
-            xy.x > size.x - 40 ||
-            xy.y < 120 ||
-            xy.y > size.y - 95
-          )
-            continue;
-          const d = xy.distanceTo(target);
-          if (d < nearest) {
-            nearest = d;
-            best = p;
-          }
-        }
-        if (best)
-          L.marker(best, {
-            pane: "chartLabels",
-            interactive: false,
-            keyboard: false,
-            icon: L.divIcon({
-              className: "field-sounding",
-              html: `${level} m`,
-              iconSize: null,
-            }),
-          }).addTo(soundings);
-      }
-    }
-    show(soundings, soundings.getLayers().length > 0);
-    if (art) {
-      art.overview.style.display = native ? "none" : "";
-      art.lattice.style.display = native ? "none" : "";
-    }
-    map.getContainer().classList.toggle("field-detailed", zoom >= 5);
-    map
-      .getContainer()
-      .classList.toggle(
-        "field-grid-active",
-        native && nativeBounds.contains(map.getCenter()),
+    if (!ready || lost) return;
+    const b = map.getBounds(),
+      z = map.getZoom();
+    const localOnly =
+      !failedRegion &&
+      z >= 8 &&
+      b.getEast() - b.getWest() < frame[2] - frame[0] &&
+      [b.getSouthWest(), b.getNorthEast()].every(({ lng, lat }) =>
+        within(frame, lng, lat),
       );
+    const visible = navigator.onLine && !localOnly && z >= 4;
+    if (visible !== detailVisible) {
+      detailVisible = visible;
+      for (const { id } of osmLayers())
+        map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+    }
+    const showOcean = !localOnly && navigator.onLine;
+    if (showOcean !== oceanVisible) {
+      oceanVisible = showOcean;
+      for (const { id } of ocean.layers)
+        map.setLayoutProperty(id, "visibility", showOcean ? "visible" : "none");
+    }
+    reading?.abort();
+    const center = map.getCenter();
+    readoutAt = "";
+    readout = "";
+    if (showOcean && !regionalCentre(center, z)) {
+      const request = (reading = new AbortController());
+      readout = "Loading ocean grid…";
+      ocean.sample(center, z, { signal: request.signal }).then((result) => {
+        if (request.signal.aborted) return;
+        readoutAt = result.state;
+        switch (result.state) {
+          case "depth":
+            readout = `${result.depth < 1 ? "<1" : Math.round(result.depth).toLocaleString()} m below ${result.datum} at centre · ${result.source} · ${result.resolution}`;
+            if (z < result.nativeZoom - 1) {
+              const metres = Number(result.sampleSpacingM.toPrecision(2));
+              readout += ` · sampled every ≈${metres >= 1000 ? `${metres / 1000} km` : `${metres} m`} here`;
+            }
+            if (result.beyondDisplay) readout += " · beyond mapped detail";
+            break;
+          case "no-data":
+            readout = "No submerged grid value at centre";
+            break;
+          case "not-ocean":
+            readout = "Centre outside ocean mask";
+            break;
+          default:
+            readout = "Ocean bathymetry unavailable";
+        }
+        updateStatus();
+      });
+    }
+    if (!regionStarted && z >= 7 && intersection(b, gridBounds)) {
+      regionStarted = true;
+      (async () => {
+        const get = async (name) => {
+          const r = await fetch(
+            new URL(`../chart/fuerteventura.${name}`, import.meta.url),
+          );
+          if (!r.ok) throw Error(`Missing regional ${name}`);
+          return r;
+        };
+        const [geo, buf] = await Promise.all([
+          get("json").then((r) => r.json()),
+          get("f32").then((r) => r.arrayBuffer()),
+        ]);
+        const features = regionalFeatures(geo);
+        map.getSource("region").setData(features);
+        map.addLayer(nativeLayer(buf), "region-land");
+        view = new DataView(buf);
+        update();
+      })().catch((error) => {
+        failedRegion = true;
+        console.warn("Regional chart unavailable", error);
+        update();
+      });
+    }
     updateStatus();
   }
-  map.on("zoomend moveend", update);
-  update();
-  document.getElementById("field-inspect").onclick = () =>
-    map.setZoom(isNative() ? 12 : 14);
+  map.on("error", (event) => {
+    const tile = event.tile?.tileID?.canonical;
+    if (["osm", ocean.layers[0].source].includes(event.sourceId) && tile) {
+      const failures =
+        event.sourceId === "osm" ? detailFailures : oceanFailures;
+      failures.set(`${tile.z}/${tile.x}/${tile.y}`, tile);
+      if (failures.size > 96) failures.delete(failures.keys().next().value);
+    } else if (event.sourceId === "world") failedWorld = true;
+    else console.warn("Field chart:", event.error?.message);
+    updateStatus();
+  });
+  map.on("sourcedata", (event) => {
+    const t = event.tile?.tileID?.canonical;
+    const failures =
+      event.sourceId === "osm"
+        ? detailFailures
+        : event.sourceId === ocean.layers[0].source
+          ? oceanFailures
+          : null;
+    if (failures && t && failures.delete(`${t.z}/${t.x}/${t.y}`))
+      updateStatus();
+  });
+  map.once("style.load", () => {
+    installBase(map);
+    for (const [id, source] of Object.entries(ocean.sources))
+      map.addSource(id, source);
+    for (const layer of ocean.layers) map.addLayer(layer, "osm-streams");
+    installRegion(map);
+    ready = true;
+    update();
+  });
+  map.on("moveend", update);
+  map.on("movestart", () => {
+    reading?.abort();
+    readout = readoutAt = "";
+    reticle.hidden = true;
+    status.hidden = true;
+  });
+  map.on("webglcontextlost", () => {
+    lost = true;
+    updateStatus();
+  });
+  map.on("webglcontextrestored", () => {
+    const restore = () => {
+      if (view && !map.getLayer("region-native"))
+        map.addLayer(nativeLayer(view.buffer), "region-land");
+      lost = false;
+      update();
+    };
+    if (map.isStyleLoaded()) restore();
+    else map.once("style.load", restore);
+  });
+  window.addEventListener("offline", update);
+  window.addEventListener("online", update);
+  inspect.onclick = () =>
+    map.easeTo({ zoom: map.getZoom() >= nativeZoom ? 11 : 13, duration: 200 });
 }
 
-const MERC_NORTH =
-  (Math.asinh(Math.tan((28.88 * Math.PI) / 180)) * 180) / Math.PI;
+function tileVisible(map, { x, y, z }, maxZoom = 14) {
+  const size = 2 ** z,
+    lat = (row) =>
+      (Math.atan(Math.sinh(Math.PI * (1 - (2 * row) / size))) * 180) / Math.PI;
+  return (
+    Math.abs(Math.min(map.getZoom(), maxZoom) - z) < 2 &&
+    intersection(map.getBounds(), [
+      (x / size) * 360 - 180,
+      lat(y + 1),
+      ((x + 1) / size) * 360 - 180,
+      lat(y),
+    ])
+  );
+}

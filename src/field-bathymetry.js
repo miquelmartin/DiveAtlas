@@ -1,0 +1,527 @@
+import { VectorTile, Pbf } from "../vendor/field-vector.js";
+
+const NOAA =
+  "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer";
+const OSM = "https://tiles.versatiles.org/tiles/osm-vector";
+const EDGE = Math.PI * 6378137;
+const MAX_LAT = 85.0511287798066;
+const SIZE = 256,
+  COUNT = SIZE * SIZE,
+  MASK_MAX_Z = 14;
+const CREDIT =
+  '<a href="https://www.ncei.noaa.gov/products/etopo-global-relief-model">NOAA NCEI bathymetry</a> · Ocean mask © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> via VersaTiles';
+
+function grid(name, source, arcsec, datum, bounds, minZoom = 0) {
+  const nativeZoom = Math.ceil(Math.log2((360 * 3600) / (SIZE * arcsec)));
+  return {
+    name,
+    source,
+    arcsec,
+    datum,
+    bounds,
+    minZoom,
+    nativeZoom,
+    endZoom: nativeZoom + 3,
+  };
+}
+function crm(volume, label, datum, bounds, year = 2023) {
+  return grid(
+    `crm_vol${volume}_${year}`,
+    `NOAA CRM · ${label}`,
+    1,
+    datum,
+    bounds,
+    7,
+  );
+}
+
+// Coarse to fine. Only these identifiable primary grids are requested, never the
+// mixed-datum default mosaic. Footprints may contain holes: the BIP mask wins.
+export const bathymetryGrids = [
+  grid("ETOPO_2022_v1_15s_surface_elev", "NOAA ETOPO 2022", 15, "EGM2008", [
+    -180,
+    -MAX_LAT,
+    180,
+    MAX_LAT,
+  ]),
+  crm(1, "Northeast Atlantic", "EGM2008", [-77, 39, -65, 46]),
+  crm(2, "Southeast Atlantic", "EGM2008", [-83, 32, -68, 39]),
+  crm(3, "Florida", "EGM2008", [-84, 24, -76, 32]),
+  crm(4, "Central Gulf", "EGM2008", [-92, 24, -84, 32]),
+  // Use the source NetCDF vertical CRS, not the swapped catalog labels for 5 and 10.
+  crm(5, "Western Gulf", "EGM2008", [-99, 24, -92, 32]),
+  crm(7, "Central Pacific", "EGM2008", [-127, 37, -120.75, 44], 2025),
+  crm(8, "Northwest Pacific", "EGM2008", [-127, 44, -121.75, 49], 2025),
+  crm(9, "Puerto Rico", "MSL", [-68, 17, -64.25, 19]),
+  crm(10, "Hawaii", "local MSL", [-161, 18, -153.5, 23]),
+  grid(
+    "socal_1as",
+    "NOAA CRM · Southern California v2",
+    1,
+    "MSL",
+    [-123.00001, 30.99972, -115.99999, 36.99973],
+    7,
+  ),
+  grid(
+    "monterey_ca_mhw",
+    "NOAA Monterey DEM",
+    1 / 3,
+    "MHW",
+    [-122.42005, 35.69995, -121.27995, 37.20005],
+    11,
+  ),
+  grid(
+    "guam_1_3s_20081014",
+    "NOAA Guam DEM",
+    1 / 3,
+    "MHW",
+    [144.29995, 12.99995, 145.19996, 13.90005],
+    11,
+  ),
+];
+
+export function tileAt(lng, lat, z) {
+  const n = 2 ** z;
+  const fx = (((((lng + 180) % 360) + 360) % 360) / 360) * n;
+  const fy = Math.max(
+    0,
+    Math.min(
+      n,
+      ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n,
+    ),
+  );
+  const x = Math.floor(fx),
+    y = Math.min(n - 1, Math.floor(fy));
+  return { z, x, y, u: fx - x, v: Math.min(1 - Number.EPSILON, fy - y) };
+}
+function parentTile(t, cap) {
+  const z = Math.min(t.z, cap),
+    scale = 2 ** (t.z - z);
+  return {
+    z,
+    x: Math.floor(t.x / scale),
+    y: Math.floor(t.y / scale),
+    scale,
+    dx: t.x % scale,
+    dy: t.y % scale,
+  };
+}
+function bounds(t) {
+  const n = 2 ** t.z;
+  const lat = (y) =>
+    (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+  return [
+    (t.x / n) * 360 - 180,
+    lat(t.y + 1),
+    ((t.x + 1) / n) * 360 - 180,
+    lat(t.y),
+  ];
+}
+function overlaps(a, b) {
+  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
+export function numericTileURL(id, { z, x, y }) {
+  const span = (2 * EDGE) / 2 ** z;
+  const bbox = [
+    x * span - EDGE,
+    EDGE - (y + 1) * span,
+    (x + 1) * span - EDGE,
+    EDGE - y * span,
+  ];
+  return `${NOAA}/exportImage?${new URLSearchParams({
+    bbox: bbox.join(","),
+    bboxSR: "3857",
+    imageSR: "3857",
+    size: `${SIZE},${SIZE}`,
+    format: "bip",
+    pixelType: "F32",
+    interpolation: "RSP_NearestNeighbor",
+    mosaicRule: JSON.stringify({
+      mosaicMethod: "esriMosaicLockRaster",
+      lockRasterIds: [id],
+    }),
+    f: "image",
+  })}`;
+}
+export function decodeBip(bytes) {
+  if (bytes.byteLength !== COUNT * 4 + COUNT / 8)
+    throw new Error("Invalid NOAA numeric tile");
+  return {
+    values: new DataView(bytes, 0, COUNT * 4),
+    mask: new Uint8Array(bytes, COUNT * 4),
+  };
+}
+export function elevation(tile, index) {
+  if (!(tile.mask[index >> 3] & (128 >> (index & 7)))) return NaN;
+  const v = tile.values.getFloat32(index * 4, true);
+  return Number.isFinite(v) && Math.abs(v) <= 12000 ? v : NaN;
+}
+
+function decodeOcean(bytes) {
+  const ocean = new VectorTile(new Pbf(new Uint8Array(bytes))).layers.ocean;
+  const features = [];
+  for (let i = 0; i < (ocean?.length || 0); i++) {
+    const f = ocean.feature(i);
+    if (f.type === 3) features.push(f.loadGeometry());
+  }
+  return { extent: ocean?.extent || 4096, features };
+}
+export function isOcean(mask, u, v) {
+  const x = u * mask.extent,
+    y = v * mask.extent;
+  return mask.features.some((rings) => {
+    let inside = false;
+    for (const ring of rings) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i],
+          b = ring[j];
+        if (
+          a.y > y !== b.y > y &&
+          x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x
+        )
+          inside = !inside;
+      }
+    }
+    return inside;
+  });
+}
+function clipOcean(ctx, mask, tile) {
+  const { scale, dx, dy } = parentTile(tile, MASK_MAX_Z);
+  const unit = (SIZE * scale) / mask.extent;
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.beginPath();
+  for (const rings of mask.features)
+    for (const ring of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const { x, y } = ring[i],
+          px = x * unit - SIZE * dx,
+          py = y * unit - SIZE * dy;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    }
+  ctx.fill(); // MVT exterior and interior rings have opposite winding.
+}
+
+// Depth in metres; use more of the colour scale offshore than the local 0–200 m chart.
+const stops = [
+  [0, 225, 239, 218],
+  [10, 195, 223, 207],
+  [25, 170, 211, 195],
+  [50, 146, 196, 184],
+  [100, 121, 179, 173],
+  [200, 100, 161, 164],
+  [800, 78, 143, 153],
+  [2500, 59, 119, 137],
+  [5000, 39, 88, 114],
+  [8000, 24, 58, 86],
+  [12000, 13, 35, 58],
+];
+const palette = new Uint8Array(12001 * 3);
+for (let d = 0, j = 1; d <= 12000; d++) {
+  while (d > stops[j][0]) j++;
+  const a = stops[j - 1],
+    b = stops[j],
+    t = (d - a[0]) / (b[0] - a[0]);
+  for (let c = 0; c < 3; c++)
+    palette[d * 3 + c] = Math.round(a[c + 1] + t * (b[c + 1] - a[c + 1]));
+}
+function paint(gridTile, sub, rgba) {
+  for (let y = 0; y < SIZE; y++) {
+    const row = Math.floor((sub.dy * SIZE + y + 0.5) / sub.scale) * SIZE;
+    for (let x = 0; x < SIZE; x++) {
+      const value = elevation(
+        gridTile,
+        row + Math.floor((sub.dx * SIZE + x + 0.5) / sub.scale),
+      );
+      if (!Number.isFinite(value)) continue; // Allow an actual coarser grid to show through a hole.
+      const i = (y * SIZE + x) * 4;
+      if (value >= 0) {
+        rgba[i + 3] = 0;
+        continue;
+      }
+      const c = Math.round(-value) * 3;
+      rgba[i] = palette[c];
+      rgba[i + 1] = palette[c + 1];
+      rgba[i + 2] = palette[c + 2];
+      rgba[i + 3] = 255;
+    }
+  }
+}
+
+const abort = () => new DOMException("Aborted", "AbortError");
+// Share mask/data requests across the renderer and readout without letting a
+// cancelled caller kill a tile another caller still needs.
+function sharedCache(limit) {
+  const cache = new Map(),
+    pending = new Map();
+  return {
+    async get(key, signal, load) {
+      if (signal?.aborted) throw abort();
+      if (cache.has(key)) {
+        const value = cache.get(key);
+        cache.delete(key);
+        cache.set(key, value);
+        return value;
+      }
+      let job = pending.get(key);
+      if (!job) {
+        const ctl = new AbortController();
+        job = { ctl, users: 0 };
+        pending.set(key, job);
+        job.result = Promise.resolve()
+          .then(() => load(ctl.signal))
+          .then((value) => {
+            if (!ctl.signal.aborted) {
+              cache.set(key, value);
+              if (cache.size > limit) cache.delete(cache.keys().next().value);
+            }
+            return value;
+          })
+          .finally(() => {
+            if (pending.get(key) === job) pending.delete(key);
+          });
+      }
+      job.users++;
+      let cancel;
+      try {
+        if (!signal) return await job.result;
+        return await Promise.race([
+          job.result,
+          new Promise((_, reject) => {
+            cancel = () => reject(abort());
+            signal.addEventListener("abort", cancel, { once: true });
+          }),
+        ]);
+      } finally {
+        if (cancel) signal.removeEventListener("abort", cancel);
+        if (--job.users === 0 && pending.get(key) === job) {
+          pending.delete(key);
+          job.ctl.abort();
+        }
+      }
+    },
+    clear() {
+      for (const { ctl } of pending.values()) ctl.abort();
+      pending.clear();
+      cache.clear();
+    },
+  };
+}
+function downloader() {
+  let active = 0;
+  const queue = [];
+  return async (url, signal, type = "arrayBuffer") => {
+    if (signal.aborted) throw abort();
+    if (active >= 6) {
+      await new Promise((resolve, reject) => {
+        const cancel = () => {
+          queue.splice(queue.indexOf(wake), 1);
+          reject(abort());
+        };
+        const wake = () => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+        queue.push(wake);
+      });
+    } else active++;
+    const ctl = new AbortController(),
+      cancel = () => ctl.abort();
+    const timeout = setTimeout(cancel, 20000);
+    try {
+      if (signal.aborted) throw abort();
+      signal.addEventListener("abort", cancel, { once: true });
+      const response = await fetch(url, {
+        signal: ctl.signal,
+        mode: "cors",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      });
+      if (!response.ok)
+        throw new Error(`Chart service unavailable (${response.status})`);
+      return await response[type]();
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+      if (queue.length) queue.shift()();
+      else active--;
+    }
+  };
+}
+async function catalog(signal, download) {
+  const names = bathymetryGrids.map((g) => `'${g.name}'`).join(",");
+  const params = new URLSearchParams({
+    where: `Category=1 AND Name IN (${names})`,
+    outFields: "OBJECTID,Name,LowPS",
+    returnGeometry: "false",
+    f: "json",
+  });
+  const data = await download(`${NOAA}/query?${params}`, signal, "json");
+  if (!Array.isArray(data.features))
+    throw new Error("NOAA grid catalog unavailable");
+  const ids = new Map();
+  for (const { attributes: a } of data.features) {
+    const grid = bathymetryGrids.find((g) => g.name === a.Name);
+    if (
+      grid &&
+      Number.isSafeInteger(a.OBJECTID) &&
+      Math.abs(a.LowPS * 3600 - grid.arcsec) < 0.001
+    ) {
+      ids.set(grid.name, a.OBJECTID);
+    }
+  }
+  return ids;
+}
+const tileKey = (t) => `${t.z}/${t.x}/${t.y}`;
+let nextProvider = 0;
+
+/** URL requests contain only fixed catalog criteria or canonical XYZ tile footprints.
+ * sample() returns {state, depth?, source?, datum?, resolution?, nativeZoom?, beyondDisplay?}.
+ * depth is positive metres below the named datum, not a sounding or a dive depth.
+ */
+export function createBathymetryProvider(maplibregl) {
+  const schema = `atlasbathy${++nextProvider}`,
+    id = "field-bathymetry";
+  const maxZoom = Math.max(...bathymetryGrids.map((g) => g.endZoom));
+  const cache = sharedCache(40),
+    masks = sharedCache(40),
+    registry = sharedCache(1),
+    download = downloader();
+  let destroyed = false;
+  async function maskFor(t, signal) {
+    const key = tileKey(parentTile(t, MASK_MAX_Z));
+    return masks.get(key, signal, async (s) =>
+      decodeOcean(await download(`${OSM}/${key}`, s)),
+    );
+  }
+  async function dataFor(g, t, signal) {
+    const sub = parentTile(t, g.nativeZoom);
+    const data = await cache.get(
+      `${g.name}/${tileKey(sub)}`,
+      signal,
+      async (s) => {
+        const ids = await registry.get("ids", s, (regSignal) =>
+            catalog(regSignal, download),
+          ),
+          oid = ids.get(g.name);
+        if (!oid)
+          throw new Error(`NOAA grid registration unavailable: ${g.name}`);
+        return decodeBip(await download(numericTileURL(oid, sub), s));
+      },
+    );
+    return { data, sub };
+  }
+  maplibregl.addProtocol(schema, async ({ url }, { signal }) => {
+    const match = /^(\d+)\/(\d+)\/(\d+)$/.exec(url.slice(schema.length + 3));
+    if (destroyed || !match) throw new Error("Unknown bathymetry tile");
+    const [z, x, y] = match.slice(1).map(Number);
+    if (z > maxZoom || x >= 2 ** z || y >= 2 ** z)
+      throw new Error("Invalid bathymetry tile");
+    const t = { z, x, y },
+      area = bounds(t);
+    const grids = bathymetryGrids.filter(
+      (g) => z >= g.minZoom && z < g.endZoom && overlaps(area, g.bounds),
+    );
+    if (!grids.length) return { data: null };
+    const mask = await maskFor(t, signal);
+    if (!mask.features.length) return { data: null };
+    const parts = await Promise.all(grids.map((g) => dataFor(g, t, signal)));
+    if (signal.aborted) throw abort();
+    const canvas =
+      typeof OffscreenCanvas === "function"
+        ? new OffscreenCanvas(SIZE, SIZE)
+        : document.createElement("canvas");
+    canvas.width = canvas.height = SIZE;
+    const ctx = canvas.getContext("2d"),
+      image = ctx.createImageData(SIZE, SIZE);
+    for (const { data, sub } of parts) paint(data, sub, image.data);
+    ctx.putImageData(image, 0, 0);
+    clipOcean(ctx, mask, t);
+    return { data: await createImageBitmap(canvas) };
+  });
+  return {
+    sources: {
+      [id]: {
+        type: "raster",
+        tiles: [`${schema}://{z}/{x}/{y}`],
+        tileSize: 512,
+        minzoom: 0,
+        maxzoom: maxZoom - 1,
+        attribution: CREDIT,
+      },
+    },
+    layers: [
+      {
+        id,
+        type: "raster",
+        source: id,
+        maxzoom: maxZoom - 0.5,
+        paint: { "raster-resampling": "nearest", "raster-fade-duration": 0 },
+      },
+    ],
+    async sample({ lng, lat }, zoom, { ocean, signal } = {}) {
+      if (ocean === false) return { state: "not-ocean" };
+      if (
+        destroyed ||
+        !Number.isFinite(lng) ||
+        !Number.isFinite(lat) ||
+        Math.abs(lat) > MAX_LAT ||
+        !Number.isFinite(zoom)
+      )
+        return { state: "unavailable" };
+      const z = Math.max(0, Math.min(maxZoom - 1, Math.round(zoom))),
+        t = tileAt(lng, lat, z);
+      const lon = ((((lng + 180) % 360) + 360) % 360) - 180,
+        point = [lon, lat, lon, lat];
+      try {
+        const mask = await maskFor(t, signal),
+          m = parentTile(t, MASK_MAX_Z);
+        if (!isOcean(mask, (m.dx + t.u) / m.scale, (m.dy + t.v) / m.scale))
+          return { state: "not-ocean" };
+        const grids = bathymetryGrids
+          .filter((g) => z >= g.minZoom && overlaps(point, g.bounds))
+          .reverse();
+        for (const g of grids) {
+          const { data, sub } = await dataFor(g, t, signal);
+          const col = Math.min(
+            SIZE - 1,
+            Math.floor(((sub.dx + t.u) * SIZE) / sub.scale),
+          );
+          const row = Math.min(
+            SIZE - 1,
+            Math.floor(((sub.dy + t.v) * SIZE) / sub.scale),
+          );
+          const h = elevation(data, row * SIZE + col);
+          if (!Number.isFinite(h)) continue;
+          if (h >= 0) break;
+          const spacing = g.arcsec === 1 / 3 ? "⅓" : String(g.arcsec);
+          return {
+            state: "depth",
+            depth: -h,
+            source: g.source,
+            datum: g.datum,
+            resolution: `${spacing}″ grid`,
+            nativeZoom: g.nativeZoom,
+            beyondDisplay: Math.round(zoom) >= g.endZoom,
+            sampleSpacingM:
+              (2 * EDGE * Math.cos((lat * Math.PI) / 180)) /
+              (SIZE * 2 ** sub.z),
+          };
+        }
+        return { state: "no-data" };
+      } catch {
+        return { state: "unavailable" };
+      }
+    },
+    destroy() {
+      destroyed = true;
+      cache.clear();
+      masks.clear();
+      registry.clear();
+      maplibregl.removeProtocol(schema);
+    },
+  };
+}

@@ -948,10 +948,10 @@ function renderAccount() {
   }
   const { status, user } = cloud.session;
   elements["account-status"].textContent = user
-    ? `${user.name} - ${status}${cloud.online ? "" : " (connection not verified)"}`
-    : "Not signed in (identity not verified)";
+    ? `${user.name} - ${status === "access_unavailable" ? "signed in; library access unavailable" : status}`
+    : status === "unauthenticated" ? "Not signed in" : "Microsoft identity not verified";
   elements["cloud-status"].textContent = cloud.message;
-  elements["sign-in"].hidden = Boolean(user);
+  elements["sign-in"].hidden = Boolean(user) || (cloud.busy && status === "unverified");
   elements["sign-out"].hidden = !user && !cloud.revision;
   elements["redeem-invitation"].hidden = !["uninvited", "denied"].includes(status);
   elements["owner-access"].hidden = status !== "owner" || !cloud.online;

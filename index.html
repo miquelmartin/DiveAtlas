@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://gc.zgo.at; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://miquelmartin.goatcounter.com/count https://tiles.versatiles.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self' https://gc.zgo.at; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://miquelmartin.goatcounter.com/count https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
     >
     <script src="src/theme.js"></script>
     <style>
@@ -102,6 +102,7 @@
     <link rel="stylesheet" href="vendor/MarkerCluster.css">
     <link rel="stylesheet" href="vendor/MarkerCluster.Default.css">
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="vendor/maplibre-gl.css">
     <link rel="stylesheet" href="field-atlas.css">
     <script src="vendor/leaflet.js" defer></script>
     <script src="vendor/leaflet.markercluster.js" defer></script>
@@ -153,7 +154,7 @@
       <p id="account-status" aria-live="polite">Checking sign-in...</p>
       <p id="cloud-status" role="status">Connecting to your private cloud library...</p>
       <div class="button-row">
-        <a id="sign-in" class="button" href="api/auth/login">Sign in with Microsoft</a>
+        <a id="sign-in" class="button" href="api/auth/login" hidden>Sign in with Microsoft</a>
         <button id="sign-out" type="button" hidden>Sign out and remove cached library</button>
         <button id="refresh-cloud" type="button">Refresh cloud library</button>
       </div>
@@ -430,6 +431,7 @@
       </div>
       <div id="field-about-page" hidden>
         <section><h3>Map data</h3><p>Coastline, land cover, settlements and roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a>, supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p></section>
+        <section><h3>Worldwide ocean grid</h3><p>MapLibre GL displays viewport tiles from <a href="https://doi.org/10.25921/fd45-gt74">NOAA NCEI ETOPO 2022</a> (CC0; 15 arc-seconds, about 460 m north–south; EGM2008). Selected <a href="https://www.ncei.noaa.gov/products/coastal-relief-model">NOAA coastal DEMs</a> refine coverage to 1 or ⅓ arc-second where available. DiveAtlas reprojects and colours the grids and masks land and inland water using OpenStreetMap ocean polygons. This is not a NOAA-endorsed product.</p><p>Zooming closer does not create soundings: the centre shows the source grid and its vertical datum, not a tide-corrected or survey-accuracy depth. Local datums differ. Unshaded water is not zero depth. The Mercator chart stops at 85.05° N/S.</p></section>
         <section><h3>Bathymetry</h3><p>The northern Fuerteventura chart shows generalised <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a> contours and a crop of <a href="https://doi.org/10.12770/cf51df64-56f9-4a99-b1aa-36b8d7b743a1">EMODnet Digital Bathymetry 2024</a> produced by the EMODnet High Resolution Seabed Mapping project (IV). European Union ownership; <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> and <a href="https://emodnet.ec.europa.eu/en/terms-use-emodnet-online-services-data-and-data-products">EMODnet terms</a>.</p><p>The <a href="https://erddap.emodnet.eu/erddap/griddap/bathymetry_dtm_2024.html">source grid</a> is cropped, reprojected and coloured by elevation relative to Lowest Astronomical Tide (LAT). Its 449 × 353 native cells are spaced 1/16 arc-minute apart, about 102 × 116 m here. Hatching indicates missing measurements. Cell spacing is not survey accuracy. No depth is inferred outside the extract.</p><p><strong>Not for navigation or safety at sea.</strong></p></section>
         <button type="button" id="field-settings-back">← Settings</button>
       </div>

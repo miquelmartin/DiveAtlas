@@ -5,7 +5,7 @@ DiveAtlas is a cloud-backed, private dive log for Shearwater-style UDDF 3.2 expo
 ## Features
 
 - Field Atlas opens on your own mapped sites. **Find dives** also includes unmapped records. Select individual dives or the visible area and **Explore** their recorded profiles and facts. On phones, tapping a pin leaves the chart in view.
-- The worldwide overview uses Natural Earth; detailed map tiles use OpenStreetMap via VersaTiles. A bundled northern Fuerteventura chart adds real EMODnet contours and native 2024 depth cells. The world overview and regional chart work offline; other detailed tiles require a connection. Map credits and coverage are available from the chart.
+- Field Atlas draws with WebGL 2 (MapLibre GL). Online, it loads the visible NOAA ETOPO 2022 ocean grid and finer coastal grids where available, with an OpenStreetMap ocean mask. The world overview and northern Fuerteventura's EMODnet contours and native depth cells also work offline. The chart identifies the grid, datum and limits; it is **not for navigation**. Without WebGL, Find, profiles, imports and Settings still work.
 - Incremental, cancellable multi-file import with SHA-256 source hashing and worker-assisted file processing
 - Stable dive identities, exact duplicate skipping, and conflict reporting without silent overwrite
 - Searchable, selectable dive and coordinate tables with atomic dependent-data removal

@@ -75,6 +75,34 @@ test("Microsoft navigation and invite-only admission gate all mutations", async 
   await expect(page.locator("#dive-files")).toBeEnabled();
 });
 
+test("verified sign-in survives unavailable access without exposing cached data or a second sign-in prompt", async ({ page }) => {
+  const api = await mockCloud(page);
+  await page.goto("/");
+  await openLibraryTools(page);
+  await page.locator("#dive-files").setInputFiles(fixture);
+  await expect(page.locator("#dive-count")).toHaveText("1");
+  await expect(page.locator("#sign-in")).toBeHidden();
+  api.session.status = "access_unavailable";
+  await page.reload();
+  await expect(page.locator("#field-notice")).toHaveText("Library access unavailable · Account");
+  await expect(page.locator("#dive-count")).toHaveText("0");
+  await page.locator("#field-account").click();
+  await expect(page.locator("#account-status")).toContainText("Test Diver - signed in");
+  await expect(page.locator("#sign-in")).toBeHidden();
+  await expect(page.locator("#redeem-invitation")).toBeHidden();
+  await expect(page.locator("#owner-access")).toBeHidden();
+  await expect(page.locator("#dive-files")).toBeDisabled();
+  await page.locator("#sign-out").click();
+  await expect(page.locator("#sign-in")).toBeVisible();
+  await expect(page.locator("#sign-out")).toBeHidden();
+  await page.getByRole("button", { name: "Close account" }).click();
+  await expect(page.locator("#field-notice")).toHaveText("Sign in with Microsoft");
+  api.offline = true;
+  await page.reload();
+  await expect(page.locator("#workspace")).toHaveAttribute("aria-busy","false");
+  await expect(page.locator("#dive-count")).toHaveText("0");
+});
+
 test("cloud changes survive reload, offline cache is read-only, and logout clears other tabs", async ({ page, context }) => {
   const api = await mockCloud(page);
   await page.goto("/");

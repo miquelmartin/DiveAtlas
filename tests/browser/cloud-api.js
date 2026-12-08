@@ -8,7 +8,16 @@ export function emptyBackup() {
   };
 }
 
-export async function mockCloud(page) {
+export async function mockCloud(page, {liveChart=false}={}) {
+  if(!liveChart) {
+    // Keep deterministic fixture logbooks off real map services. Empty MVT is valid and has no ocean.
+    await page.context().route("https://tiles.versatiles.org/**",route=>route.fulfill({
+      contentType:"application/vnd.mapbox-vector-tile",headers:{"Access-Control-Allow-Origin":"*"},body:Buffer.alloc(0),
+    }));
+    await page.context().route("https://gis.ngdc.noaa.gov/**",route=>route.fulfill({
+      contentType:"application/json",headers:{"Access-Control-Allow-Origin":"*"},body:JSON.stringify({features:[]}),
+    }));
+  }
   const state = {
     session: { status: "approved", user: { id: "test-account", name: "Test Diver" }, csrfToken: "test-csrf" },
     backup: emptyBackup(), revision: "0", conflict: false, offline: false, writes: 0, originals: new Map(),

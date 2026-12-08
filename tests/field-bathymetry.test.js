@@ -1,0 +1,258 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { Pbf } from "../vendor/field-vector.js";
+import {
+  createBathymetryProvider,
+  decodeBip,
+  elevation,
+  isOcean,
+  numericTileURL,
+  tileAt,
+} from "../src/field-bathymetry.js";
+
+const api = () => ({ addProtocol: vi.fn(), removeProtocol: vi.fn() });
+const n = 256 * 256;
+function numeric(value, mask = 255) {
+  const bytes = new ArrayBuffer(n * 4 + n / 8);
+  new Float32Array(bytes, 0, n).fill(value);
+  new Uint8Array(bytes, n * 4).fill(mask);
+  return bytes;
+}
+function oceanTile() {
+  const v = new Pbf();
+  v.writeMessage(
+    3,
+    (_, l) => {
+      l.writeStringField(1, "ocean");
+      l.writeVarintField(5, 4096);
+      l.writeVarintField(15, 2);
+      l.writeMessage(
+        2,
+        (_, f) => {
+          f.writeVarintField(3, 3);
+          f.writePackedVarint(4, [9, 0, 0, 26, 8192, 0, 0, 8192, 8191, 0, 15]);
+        },
+        null,
+      );
+    },
+    null,
+  );
+  return v.finish();
+}
+const worldName = "ETOPO_2022_v1_15s_surface_elev";
+function mockServer({
+  data = () => numeric(-32.125),
+  vector = () => oceanTile(),
+  gridArcsec = 15,
+} = {}) {
+  const fetcher = vi.fn(async (url) => {
+    if (url.includes("versatiles.org")) return new Response(vector());
+    if (url.includes("/query?"))
+      return Response.json({
+        features: [
+          {
+            attributes: {
+              Name: worldName,
+              OBJECTID: 8,
+              LowPS: gridArcsec / 3600,
+            },
+          },
+          {
+            attributes: { Name: "crm_vol9_2023", OBJECTID: 9, LowPS: 1 / 3600 },
+          },
+        ],
+      });
+    return new Response(
+      data(
+        JSON.parse(new URL(url).searchParams.get("mosaicRule"))
+          .lockRasterIds[0],
+      ),
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
+}
+afterEach(() => vi.unstubAllGlobals());
+
+it("reads F32 little-endian and MSB-first validity (neither zero nor a sentinel grants validity)", () => {
+  const bytes = numeric(-53.25, 0b01010000),
+    tile = decodeBip(bytes);
+  expect(elevation(tile, 0)).toBeNaN();
+  expect(elevation(tile, 1)).toBe(-53.25);
+  expect(elevation(tile, 2)).toBeNaN();
+  new DataView(bytes).setFloat32(12, -3.4e38, true);
+  expect(elevation(tile, 3)).toBeNaN();
+  expect(() => decodeBip(bytes.slice(0, -1))).toThrow();
+});
+
+it("distinguishes ocean, island holes and detached water polygons", () => {
+  const box = (a, b) =>
+    [
+      [a, a],
+      [b, a],
+      [b, b],
+      [a, b],
+    ].map(([x, y]) => ({ x, y }));
+  const mask = {
+    extent: 100,
+    features: [[box(0, 80), box(20, 40)], [box(90, 100)]],
+  };
+  expect(isOcean(mask, 0.1, 0.4)).toBe(true);
+  expect(isOcean(mask, 0.3, 0.3)).toBe(false);
+  expect(isOcean(mask, 0.95, 0.95)).toBe(true);
+  expect(isOcean(mask, 0.85, 0.85)).toBe(false);
+});
+
+it("shares reads across nearby points and overzoom, sending only a capped tile footprint, not coordinates", async () => {
+  const fetcher = mockServer(),
+    lib = api(),
+    p = createBathymetryProvider(lib);
+  const pos = { lng: 70.01234, lat: -11.54321 };
+  const [a, b] = await Promise.all([
+    p.sample(pos, 18),
+    p.sample({ ...pos, lng: pos.lng + 360 }, 18),
+  ]);
+  expect(a).toEqual(b);
+  expect(a).toMatchObject({
+    state: "depth",
+    depth: 32.125,
+    datum: "EGM2008",
+    nativeZoom: 9,
+    beyondDisplay: true,
+  });
+  const urls = fetcher.mock.calls.map(([url]) => url);
+  expect(urls.filter((u) => u.includes("/exportImage?"))).toEqual([
+    numericTileURL(8, tileAt(pos.lng, pos.lat, 9)),
+  ]);
+  expect(urls.filter((u) => u.includes("versatiles.org"))).toHaveLength(1);
+  expect(urls.join(" ")).not.toContain(String(pos.lat));
+  for (const [, init] of fetcher.mock.calls)
+    expect(init).toMatchObject({
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+  p.destroy();
+  expect(lib.removeProtocol.mock.calls[0][0]).toBe(
+    lib.addProtocol.mock.calls[0][0],
+  );
+});
+
+it("uses the finer registered grid, only falling back on missing cells, never on a valid non-negative cell", async () => {
+  const pos = { lng: -66, lat: 18.48 };
+  for (const [fine, expected] of [
+    [
+      numeric(-17.125),
+      { state: "depth", depth: 17.125, resolution: "1″ grid", datum: "MSL" },
+    ],
+    [
+      numeric(-200, 0),
+      { state: "depth", depth: 70, resolution: "15″ grid", datum: "EGM2008" },
+    ],
+    [numeric(12), { state: "no-data" }],
+    [numeric(0), { state: "no-data" }],
+  ]) {
+    mockServer({ data: (id) => (id === 9 ? fine : numeric(-70)) });
+    const p = createBathymetryProvider(api());
+    expect(await p.sample(pos, 11)).toMatchObject(expected);
+    p.destroy();
+  }
+});
+
+it("fails closed on missing ocean, rejected mask service, changed registration and corrupt numeric data", async () => {
+  const point = { lng: 70, lat: -11 };
+  for (const [options, state] of [
+    [{ vector: () => new Uint8Array() }, "not-ocean"],
+    [
+      {
+        vector: () => {
+          throw Error("offline");
+        },
+      },
+      "unavailable",
+    ],
+    [{ gridArcsec: 60 }, "unavailable"],
+    [{ data: () => new Uint8Array(20) }, "unavailable"],
+  ]) {
+    const fetcher = mockServer(options),
+      p = createBathymetryProvider(api());
+    expect(await p.sample(point, 9, { ocean: false })).toEqual({
+      state: "not-ocean",
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await p.sample(point, 9)).toEqual({ state });
+    if (options.vector) expect(fetcher).toHaveBeenCalledTimes(1);
+    p.destroy();
+  }
+});
+
+it("cancels obsolete queued tiles and releases slots without cancelling another caller for a retained tile", async () => {
+  let inFlight = 0,
+    peak = 0;
+  const pending = new Map();
+  vi.stubGlobal(
+    "fetch",
+    (url, { signal }) =>
+      new Promise((resolve, reject) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        pending.set(url, () => {
+          inFlight--;
+          pending.delete(url);
+          resolve(new Response(new Uint8Array()));
+        });
+        signal.addEventListener(
+          "abort",
+          () => {
+            inFlight--;
+            pending.delete(url);
+            reject(Error("cancelled"));
+          },
+          { once: true },
+        );
+      }),
+  );
+  const p = createBathymetryProvider(api());
+  const points = Array.from({ length: 8 }, (_, i) => ({
+    lng: 20 + i * 3,
+    lat: -20,
+  }));
+  const aborters = points.map(() => new AbortController());
+  const reads = points.map((pos, i) =>
+    p.sample(pos, 9, { signal: aborters[i].signal }),
+  );
+  const retained = p.sample(points[0], 9);
+  await vi.waitFor(() => expect(pending.size).toBe(6));
+  aborters[0].abort();
+  aborters[1].abort();
+  aborters[6].abort();
+  await vi.waitFor(() => expect(pending.size).toBe(6));
+  const tile = tileAt(points[0].lng, points[0].lat, 9);
+  expect(
+    [...pending.keys()].some((url) =>
+      url.endsWith(`/${tile.z}/${tile.x}/${tile.y}`),
+    ),
+  ).toBe(true);
+  // Allow asynchronous abort propagation and the queued final tile to start.
+  await Promise.all([reads[0], reads[1], reads[6]]);
+  await vi.waitFor(() => {
+    const last = tileAt(points[7].lng, points[7].lat, 9);
+    expect(
+      [...pending.keys()].some((url) =>
+        url.endsWith(`/${last.z}/${last.x}/${last.y}`),
+      ),
+    ).toBe(true);
+  });
+  for (const complete of [...pending.values()]) complete();
+  expect((await retained).state).toBe("not-ocean");
+  expect((await Promise.all(reads)).map((x) => x.state)).toEqual([
+    "unavailable",
+    "unavailable",
+    "not-ocean",
+    "not-ocean",
+    "not-ocean",
+    "not-ocean",
+    "unavailable",
+    "not-ocean",
+  ]);
+  expect(peak).toBe(6);
+  p.destroy();
+});

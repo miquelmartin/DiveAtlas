@@ -47,13 +47,8 @@
   background: #b0d1c9;
   z-index: 0;
 }
-#field-map.field-detailed {
-  background: repeating-linear-gradient(45deg, #dee3d5 0 3px, #e8eadf 3px 8px);
-}
-#field-map .leaflet-control-scale {
+#field-map .maplibregl-ctrl-scale {
   margin: 0 0 14px 16px;
-}
-#field-map .leaflet-control-scale-line {
   background: transparent;
   border-color: #264c43;
   color: #193f3b;
@@ -251,44 +246,14 @@
   :is(#field-notice, .field-chartkey) {
   display: none;
 }
-.field-native {
-  image-rendering: pixelated;
-}
-.field-place span,
-.field-sounding {
-  white-space: nowrap;
-  pointer-events: none;
-  font:
-    600 12px "Segoe UI",
-    sans-serif;
-  color: #314f48;
-  text-shadow:
-    0 1px 3px #f2ecd3,
-    1px 0 2px #f2ecd3;
-}
-.field-place span {
-  display: block;
-  width: max-content;
-  transform: translate(-50%, -50%);
-}
-.field-place .field-geographic-label {
-  font-size: 10px;
-  letter-spacing: 0.18em;
-  color: #56746c;
-}
-.field-sounding {
-  font-size: 10px;
-  color: #4b7771;
-}
-.field-grid-active .field-sounding {
-  display: none;
-}
-.field-grid-active .leaflet-image-layer path {
-  vector-effect: non-scaling-stroke;
-}
-.field-pin {
+.field-screen .field-pin {
   display: grid;
   place-items: center;
+  width: 38px;
+  height: 38px;
+  background: none;
+  padding: 0;
+  border: none;
 }
 .field-pin .dot {
   display: grid;
