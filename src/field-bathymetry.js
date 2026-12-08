@@ -227,20 +227,22 @@ for (let d = 0, j = 1; d <= 12000; d++) {
   for (let c = 0; c < 3; c++)
     palette[d * 3 + c] = Math.round(a[c + 1] + t * (b[c + 1] - a[c + 1]));
 }
-function paint(gridTile, sub, rgba) {
+function paintUnresolved(gridTile, sub, rgba, resolved) {
+  let filled = 0;
   for (let y = 0; y < SIZE; y++) {
     const row = Math.floor((sub.dy * SIZE + y + 0.5) / sub.scale) * SIZE;
     for (let x = 0; x < SIZE; x++) {
+      const pixel = y * SIZE + x;
+      if (resolved?.[pixel]) continue;
       const value = elevation(
         gridTile,
         row + Math.floor((sub.dx * SIZE + x + 0.5) / sub.scale),
       );
-      if (!Number.isFinite(value)) continue; // Allow an actual coarser grid to show through a hole.
-      const i = (y * SIZE + x) * 4;
-      if (value >= 0) {
-        rgba[i + 3] = 0;
-        continue;
-      }
+      if (!Number.isFinite(value)) continue;
+      if (resolved) resolved[pixel] = 1;
+      filled++;
+      if (value >= 0) continue; // A valid dry cell is transparent, not a hole to backfill.
+      const i = pixel * 4;
       const c = Math.round(-value) * 3;
       rgba[i] = palette[c];
       rgba[i + 1] = palette[c + 1];
@@ -248,6 +250,7 @@ function paint(gridTile, sub, rgba) {
       rgba[i + 3] = 255;
     }
   }
+  return filled;
 }
 
 const abort = () => new DOMException("Aborted", "AbortError");
@@ -387,26 +390,30 @@ export function createBathymetryProvider(maplibregl) {
     id = "field-bathymetry";
   const maxZoom = Math.max(...bathymetryGrids.map((g) => g.endZoom));
   const cache = sharedCache(40),
-    masks = sharedCache(40),
+    vectors = sharedCache(40),
+    masks = new WeakMap(),
     registry = sharedCache(1),
     download = downloader();
   let destroyed = false;
-  async function maskFor(t, signal) {
-    const key = tileKey(parentTile(t, MASK_MAX_Z));
-    return masks.get(key, signal, async (s) =>
-      decodeOcean(await download(`${OSM}/${key}`, s)),
-    );
+  function vectorTile(key, signal) {
+    if (!/^\d+\/\d+\/\d+$/.test(key)) throw Error("Invalid chart tile");
+    return vectors.get(key, signal, (s) => download(`${OSM}/${key}`, s));
   }
-  async function dataFor(g, t, signal) {
+  async function maskFor(t, signal) {
+    const bytes = await vectorTile(tileKey(parentTile(t, MASK_MAX_Z)), signal);
+    if (!masks.has(bytes)) masks.set(bytes, decodeOcean(bytes));
+    return masks.get(bytes);
+  }
+  function registration(signal) {
+    return registry.get("ids", signal, (s) => catalog(s, download));
+  }
+  async function dataFor(g, t, signal, ids) {
     const sub = parentTile(t, g.nativeZoom);
     const data = await cache.get(
       `${g.name}/${tileKey(sub)}`,
       signal,
       async (s) => {
-        const ids = await registry.get("ids", s, (regSignal) =>
-            catalog(regSignal, download),
-          ),
-          oid = ids.get(g.name);
+        const oid = (ids ?? (await registration(s))).get(g.name);
         if (!oid)
           throw new Error(`NOAA grid registration unavailable: ${g.name}`);
         return decodeBip(await download(numericTileURL(oid, sub), s));
@@ -426,10 +433,15 @@ export function createBathymetryProvider(maplibregl) {
       (g) => z >= g.minZoom && z < g.endZoom && overlaps(area, g.bounds),
     );
     if (!grids.length) return { data: null };
+    // The catalog query is identical everywhere; overlap it with the first masks.
+    // A dry tile needs no NOAA export and does not depend on catalog availability.
+    const registering = Promise.allSettled([registration(signal)]);
     const mask = await maskFor(t, signal);
     if (!mask.features.length) return { data: null };
-    const parts = await Promise.all(grids.map((g) => dataFor(g, t, signal)));
-    if (signal.aborted) throw abort();
+    const [catalogResult] = await registering;
+    if (catalogResult.status === "rejected") throw catalogResult.reason;
+    const nextGrid = () => dataFor(grids.pop(), t, signal, catalogResult.value);
+    let part = await nextGrid();
     const canvas =
       typeof OffscreenCanvas === "function"
         ? new OffscreenCanvas(SIZE, SIZE)
@@ -437,12 +449,20 @@ export function createBathymetryProvider(maplibregl) {
     canvas.width = canvas.height = SIZE;
     const ctx = canvas.getContext("2d"),
       image = ctx.createImageData(SIZE, SIZE);
-    for (const { data, sub } of parts) paint(data, sub, image.data);
+    const resolved = grids.length ? new Uint8Array(COUNT) : null;
+    let remaining = COUNT;
+    while (true) {
+      if (signal.aborted) throw abort();
+      remaining -= paintUnresolved(part.data, part.sub, image.data, resolved);
+      if (!remaining || !grids.length) break;
+      part = await nextGrid();
+    }
     ctx.putImageData(image, 0, 0);
     clipOcean(ctx, mask, t);
     return { data: await createImageBitmap(canvas) };
   });
   return {
+    vectorTile,
     sources: {
       [id]: {
         type: "raster",
@@ -519,7 +539,7 @@ export function createBathymetryProvider(maplibregl) {
     destroy() {
       destroyed = true;
       cache.clear();
-      masks.clear();
+      vectors.clear();
       registry.clear();
       maplibregl.removeProtocol(schema);
     },
