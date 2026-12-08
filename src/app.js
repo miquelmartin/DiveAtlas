@@ -11,6 +11,7 @@ import { enrichMappingCountry, UNASSIGNED_COUNTRY } from "./country.js";
 import { initializeMap, renderMap, updateMapSelection } from "./map.js";
 import { renderProfileChart } from "./profile-chart.js";
 import { renderSelectionStatistics } from "./statistics-chart.js";
+import { createFieldAtlas } from "./field-atlas.js";
 import { downloadJson, formatBytes, normalizeKey } from "./utils.js";
 import {
   filterDives,
@@ -126,6 +127,8 @@ const elements = Object.fromEntries(
   ].map((id) => [id, document.getElementById(id)]),
 );
 
+const fieldAtlas = createFieldAtlas(setWorkspace);
+
 function selectedRadio(name) {
   return document.querySelector(`input[name="${name}"]:checked`).value;
 }
@@ -138,6 +141,7 @@ function setAppMenuOpen(open, { focusButton = false } = {}) {
 }
 
 function setWorkspace(name) {
+  document.body.classList.toggle("field-home", name === "atlas");
   document.querySelectorAll(".workspace").forEach((workspace) => {
     workspace.hidden = workspace.id !== `${name}-workspace`;
   });
@@ -147,6 +151,7 @@ function setWorkspace(name) {
     button.setAttribute("aria-pressed", selected);
   });
   document.getElementById("workspace").setAttribute("aria-busy", "false");
+  if (name === "atlas") fieldAtlas.show();
   if (name === "view") setTimeout(() => globalThis.dispatchEvent(new Event("resize")), 0);
   if (name === "view" && !state.mapInitialized) {
     initializeMap(elements.map, {
@@ -903,6 +908,7 @@ async function refreshLibrary() {
   state.mappings.sort((a, b) =>
     `${a.location}\u001f${a.site}`.localeCompare(`${b.location}\u001f${b.site}`),
   );
+  fieldAtlas.update(state.dives, state.mappings, cloud.backup.data.profiles, cloud);
   const diveIds = new Set(state.dives.map((dive) => dive.id));
   state.selectedViewDives = new Set(
     [...state.selectedViewDives].filter((id) => diveIds.has(id)),
@@ -1234,8 +1240,7 @@ async function start() {
   const legacy = await getAll("dives");
   const legacyMappings = await getAll("mappings");
   elements["legacy-migration"].hidden = !legacy.length && !legacyMappings.length;
-  setWorkspace(state.dives.length ? "view" : "data");
-  if (!state.dives.length) elements["welcome-dialog"].showModal();
+  setWorkspace("atlas");
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register(new URL("../sw.js", import.meta.url));
   }

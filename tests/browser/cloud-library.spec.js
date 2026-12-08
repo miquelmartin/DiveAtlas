@@ -5,9 +5,10 @@ import { mockCloud } from "./cloud-api.js";
 
 const fixture = join(process.cwd(), "tests", "fixtures", "representative.uddf");
 
-async function dismissWelcome(page) {
+async function openLibraryTools(page) {
   await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
-  if (await page.locator("#welcome-dialog").isVisible()) await page.locator("#accept-welcome").click();
+  await page.locator("#field-settings").click();
+  await page.locator("#field-go-data").click();
 }
 
 test("Settings bulk upload retains exact originals and distinguishes upload failures from parser failures", async ({ page }) => {
@@ -22,7 +23,7 @@ test("Settings bulk upload retains exact originals and distinguishes upload fail
     { name: "valid.uddf", buffer: good },
   ].map((file) => ({ ...file, mimeType: "application/octet-stream" }));
   await page.goto("/");
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   await expect(page.locator("#dive-files")).not.toBeVisible();
   await page.locator("#app-menu-button").click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -52,7 +53,7 @@ test("Microsoft navigation and invite-only admission gate all mutations", async 
   const api = await mockCloud(page);
   api.session = { status: "unauthenticated", user: null, csrfToken: null };
   await page.goto("/");
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   await expect(page.locator("#sign-in")).toHaveAttribute("href", "api/auth/login");
   await expect(page.locator("#dive-files")).toBeDisabled();
   api.session = { status: "uninvited", user: { id: "new", name: "New Diver" }, csrfToken: "test-csrf" };
@@ -77,7 +78,7 @@ test("Microsoft navigation and invite-only admission gate all mutations", async 
 test("cloud changes survive reload, offline cache is read-only, and logout clears other tabs", async ({ page, context }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   await page.locator("#dive-files").setInputFiles(fixture);
   await expect(page.locator("#dive-count")).toHaveText("1");
   expect(api.backup.data.profiles).toHaveLength(1);
@@ -93,6 +94,7 @@ test("cloud changes survive reload, offline cache is read-only, and logout clear
   const cachedUrls = await page.evaluate(async () =>
     (await Promise.all((await caches.keys()).map(async (key) => (await (await caches.open(key)).keys()).map((request) => request.url)))).flat());
   expect(cachedUrls.some((url) => new URL(url).pathname.startsWith("/api/"))).toBe(false);
+  await openLibraryTools(page);
   api.offline = false;
   await page.locator("#refresh-cloud").click();
   await expect(page.locator("#dive-files")).toBeEnabled();
@@ -111,7 +113,7 @@ test("cloud changes survive reload, offline cache is read-only, and logout clear
 test("revision conflict retains cache and switching account never reveals prior data", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   api.conflict = true;
   await page.locator("#dive-files").setInputFiles(fixture);
   await expect(page.locator("#cloud-status")).toContainText("Another device changed");
@@ -135,14 +137,14 @@ test("revision conflict retains cache and switching account never reveals prior 
 test("legacy libraries are exported explicitly and never uploaded automatically", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   await page.evaluate(async () => {
     const { importSources } = await import("/src/importer.js");
     const text = await (await fetch("/samples/bajon-del-rio.uddf")).text();
     await importSources([new File([text], "legacy.uddf")]);
   });
   await page.reload();
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   await expect(page.locator("#legacy-migration")).toBeVisible();
   await expect(page.locator("#dive-count")).toHaveText("0");
   expect(api.writes).toBe(0);
@@ -156,7 +158,7 @@ test("owner invitations and revocation are distinct from library contents", asyn
   const api = await mockCloud(page);
   api.session = { status: "owner", user: { id: "owner", name: "Owner" }, csrfToken: "test-csrf" };
   await page.goto("/");
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   await expect(page.locator("#owner-access")).toBeVisible();
   await expect(page.getByRole("button", { name: "Revoke access" })).toHaveCount(1);
   await page.locator("#create-invitation").click();
@@ -169,7 +171,7 @@ test("owner invitations and revocation are distinct from library contents", asyn
 test("cloud restore and deletion keep profiles and import history consistent", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await dismissWelcome(page);
+  await openLibraryTools(page);
   await page.locator("#dive-files").setInputFiles(fixture);
   await expect(page.locator("#dive-count")).toHaveText("1");
   const backup = structuredClone(api.backup);

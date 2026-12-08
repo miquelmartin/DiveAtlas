@@ -4,6 +4,8 @@ DiveAtlas is a cloud-backed, private dive log for Shearwater-style UDDF 3.2 expo
 
 ## Features
 
+- Field Atlas opens on your own mapped sites. **Find dives** also includes unmapped records. Select individual dives or the visible area and **Explore** their recorded profiles and facts. On phones, tapping a pin leaves the chart in view.
+- The worldwide overview uses Natural Earth; detailed map tiles use OpenStreetMap via VersaTiles. A bundled northern Fuerteventura chart adds real EMODnet contours and native 2024 depth cells. The world overview and regional chart work offline; other detailed tiles require a connection. Map credits and coverage are available from the chart.
 - Incremental, cancellable multi-file import with SHA-256 source hashing and worker-assisted file processing
 - Stable dive identities, exact duplicate skipping, and conflict reporting without silent overwrite
 - Searchable, selectable dive and coordinate tables with atomic dependent-data removal
@@ -35,7 +37,7 @@ npm run check
 
 The [`samples`](samples) folder contains two sanitized, synthetic UDDF dive profiles and the matching four-column coordinate CSV. They can be used to try the complete import and map workflow without personal dive data.
 
-1. Sign in with Microsoft, redeem an owner-issued invitation, and refresh your library while connected. Open **Menu → Settings → Import dives** and use the file picker (mobile or desktop), or drop one or hundreds of `.uddf` files (up to 64 MiB each).
+1. Sign in with Microsoft, redeem an owner-issued invitation, and refresh your library while connected. Open the **Settings cog → Import UDDF files** and use the file picker (mobile or desktop), or drop one or hundreds of `.uddf` files (up to 64 MiB each).
 2. Use the separate native **Import coordinates** picker, or drop one `.csv`; it merges immediately, adding new sites and replacing matching stored coordinates with the newest row.
 3. Before parsing each file, DiveAtlas saves its original bytes in your private Azure archive. A file that fails to upload is not parsed. Malformed files and files without dives remain archived; cancellation stops before the next file.
 4. Review every file result and any duplicate, invalid, or conflict details. A bad file does not block valid files.
@@ -106,4 +108,4 @@ Unsupported UDDF versions, malformed XML, missing dive profiles, and profiles wi
 
 ## License
 
-MIT
+Application code: MIT. Bundled libraries retain their notices in `vendor`. The cartography is separately licensed: OSM-derived data under ODbL 1.0, EMODnet DTM under CC BY 4.0, and public-domain Natural Earth world land. See **Settings → About & credits** for attribution and original sources.

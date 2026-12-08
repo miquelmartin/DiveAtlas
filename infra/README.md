@@ -64,7 +64,7 @@ secret-management path:
 The template supplies `LIBRARY_STORAGE_URL`, `AZURE_CLIENT_ID`, and the
 identity-based `AzureWebJobsStorage__*` settings. Never commit credentials or
 put real settings in `local.settings.json` under version control. Missing owner
-or identity configuration fails closed with API 503; first login, email address,
+or identity configuration fails closed with API 503 for access-dependent endpoints. A verified absence of a session can return anonymous status without an owner; it grants no access. First login, email address,
 display name, CLI account and token-supplied roles never establish ownership.
 Only the configured verified tenant/object pair is the owner.
 

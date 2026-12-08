@@ -10,6 +10,7 @@ import { serveStatic } from "./static.js";
 
 let auth;
 let api;
+let access;
 
 function configureAuth() {
   const { APP_ORIGIN, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET, SESSION_SECRET } = process.env;
@@ -18,8 +19,8 @@ function configureAuth() {
   });
 }
 
-function configureApi(auth, log) {
-  const { APP_ORIGIN, OWNER_TENANT_ID, OWNER_OBJECT_ID, LIBRARY_STORAGE_URL } = process.env;
+function configureAccess() {
+  const { OWNER_TENANT_ID, OWNER_OBJECT_ID, LIBRARY_STORAGE_URL } = process.env;
   const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!guid.test(OWNER_TENANT_ID) || !guid.test(OWNER_OBJECT_ID) || !LIBRARY_STORAGE_URL ||
       !/^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\/?$/.test(LIBRARY_STORAGE_URL)) {
@@ -30,10 +31,7 @@ function configureApi(auth, log) {
     : new DefaultAzureCredential();
   const service = new BlobServiceClient(LIBRARY_STORAGE_URL, credential);
   const store = new BlobStore(service.getContainerClient("libraries"), service);
-  return createApi({
-    store, auth, origin: APP_ORIGIN,
-    ownerId: `${OWNER_TENANT_ID.toLowerCase()}:${OWNER_OBJECT_ID.toLowerCase()}`, log,
-  });
+  return { store, ownerId: `${OWNER_TENANT_ID.toLowerCase()}:${OWNER_OBJECT_ID.toLowerCase()}` };
 }
 
 app.http("diveatlas", {
@@ -46,7 +44,7 @@ app.http("diveatlas", {
       if (path === "/api" || path.startsWith("/api/")) {
         auth ??= configureAuth();
         if (path.startsWith("/api/auth/")) return await auth.handle(request);
-        api ??= configureApi(auth, (...args) => context.error(...args));
+        api ??= createApi({ auth, origin: process.env.APP_ORIGIN, loadAccess: () => access ??= configureAccess() });
         return await api(request);
       }
       return await serveStatic(request, fileURLToPath(new URL("../public/", import.meta.url)));

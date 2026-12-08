@@ -1,8 +1,16 @@
-const CACHE_NAME = "diveatlas-shell-v38";
+const CACHE_NAME = "diveatlas-shell-v39";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
+  "./field-atlas.css",
+  "./chart/fuerteventura.f32",
+  "./chart/fuerteventura.json",
+  "./chart/world-land.json",
+  "./vendor/field-vector.js",
+  "./src/field-atlas.js",
+  "./src/field-cartography.js",
+  "./src/field-profile.js",
   "./manifest.webmanifest",
   "./samples/bajon-del-rio.uddf",
   "./samples/ss-thistlegorm.uddf",
@@ -40,7 +48,9 @@ const APP_SHELL = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) =>
+    cache.addAll(APP_SHELL.map((asset) => new Request(new URL(asset, self.location.href), { cache: "reload" }))),
+  ));
   self.skipWaiting();
 });
 

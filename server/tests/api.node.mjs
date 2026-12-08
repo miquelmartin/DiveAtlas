@@ -55,7 +55,17 @@ beforeEach(() => {
     },
     validCsrf: (session, token) => session.csrfToken === token,
   };
-  handler = createApi({ store, auth, origin, ownerId: "owner", log: () => {} });
+  handler = createApi({ loadAccess: () => ({ store, ownerId: "owner" }), auth, origin, log: () => {} });
+});
+
+test("owner bootstrap permits only anonymous session discovery, not library or authenticated access",async()=>{
+  const handle=createApi({ origin, auth:{session:async r=>r.headers.has("x-test-user")?{user:{id:"caller"}}:null},
+    loadAccess:()=>{throw new Error("Owner not configured");},log:()=>{} });
+  const request=(path,signedIn=false)=>handle(new Request(`${origin}/api/${path}`,{headers:signedIn?{"x-test-user":"caller"}:{}}));
+  assert.deepEqual((await request("session")).jsonBody,{status:"unauthenticated",user:null,csrfToken:null});
+  for(const [path,signedIn] of [["session",true],["library",false],["library",true],["admin/access",true]]){
+    assert.equal((await request(path,signedIn)).status,503);
+  }
 });
 
 function call(path, { user, method = "GET", body, headers = {} } = {}) {

@@ -1,0 +1,567 @@
+import { attachChart } from "./field-cartography.js";
+import { drawFieldProfile } from "./field-profile.js";
+
+const by = (id) => document.getElementById(`field-${id}`);
+const mobile = matchMedia("(max-width:760px)");
+const name = (d) => d.site || d.location || "Unnamed dive";
+const depth = (d) =>
+  Number.isFinite(d.maxDepth) ? `${Number(d.maxDepth.toFixed(1))} m` : "—";
+const duration = (d) =>
+  Number.isFinite(d.durationSeconds)
+    ? `${Math.round(d.durationSeconds / 60)} min`
+    : "—";
+const temp = (d) =>
+  Number.isFinite(d.minTemperature)
+    ? `${Number(d.minTemperature.toFixed(1))} °C`
+    : "—";
+const when = (d) => d.dateTime?.slice(0, 10) || "Undated";
+function text(tag, value, parent, cls) {
+  const el = document.createElement(tag);
+  el.textContent = value;
+  if (cls) el.className = cls;
+  parent?.append(el);
+  return el;
+}
+
+export function createFieldAtlas(navigate) {
+  const stage = by("stage"),
+    picker = by("picker"),
+    detail = by("detail"),
+    chooser = by("chooser");
+  const account = document.querySelector("body > .account-panel"),
+    accountDialog = by("account-dialog"),
+    settings = by("settings-dialog");
+  const picks = new Set(),
+    markers = new Map();
+  let map,
+    layer,
+    dives = [],
+    profiles = new Map(),
+    locations = new Map(),
+    groups = new Map();
+  let scope = null,
+    choice = null,
+    trigger,
+    fromPicker = false,
+    fitPending = true,
+    sessionKey = null,
+    lastBoundsKey = "";
+  function fit(opening = false) {
+    if (!map || !map.getContainer().clientWidth) return;
+    const coords = [...groups.values()].map((g) => g.latlng);
+    if (coords.length) {
+      const bounds = L.latLngBounds(coords),
+        size = map.getSize();
+      if (
+        opening &&
+        mobile.matches &&
+        coords.length > 1 &&
+        bounds.getNorthEast().distanceTo(bounds.getSouthWest()) < 60000
+      ) {
+        // Start near the median logged dive on narrow screens; Fit always reveals every site.
+        const points = [...groups.values()].flatMap((g) =>
+          g.dives.map(() => g.latlng),
+        );
+        const median = (axis) => {
+          const values = points.map((p) => p[axis]).sort((a, b) => a - b),
+            mid = (values.length - 1) / 2;
+          return (values[Math.floor(mid)] + values[Math.ceil(mid)]) / 2;
+        };
+        map.setView([median(0), median(1)], 12, { animate: false });
+      } else
+        map.fitBounds(bounds, {
+          padding: [Math.min(220, size.x * 0.15), Math.min(120, size.y * 0.15)],
+          maxZoom: 12.75,
+          animate: false,
+        });
+    } else map.setView([18, 0], 2, { animate: false });
+    fitPending = false;
+  }
+  function visibleGroups() {
+    return map
+      ? [...groups.values()].filter((g) => map.getBounds().contains(g.latlng))
+      : [];
+  }
+  function summary() {
+    const visible = visibleGroups(),
+      count = visible.reduce((sum, g) => sum + g.dives.length, 0);
+    by("count").textContent = count
+      ? `${count} ${count === 1 ? "dive" : "dives"} in view`
+      : "No dives in view";
+    by("sites").textContent =
+      visible.length === 1
+        ? visible[0].label
+        : visible.length
+          ? `${visible.length} mapped sites`
+          : "";
+    const area = by("area");
+    area.disabled = !count;
+    area.querySelector("b").textContent = count;
+    area.querySelector("span").textContent =
+      mobile.matches &&
+      count &&
+      visible.every((g) => g.dives.every((d) => picks.has(d.id)))
+        ? "Deselect visible"
+        : "Select visible";
+  }
+  const toggle = (id) => (picks.has(id) ? picks.delete(id) : picks.add(id));
+  function closeChoice() {
+    choice = null;
+    chooser.hidden = true;
+    chooser.querySelector("div").replaceChildren();
+  }
+  function openPicker(key = null, origin = by("find")) {
+    scope = key;
+    trigger = origin;
+    closeChoice();
+    picker.hidden = false;
+    if (mobile.matches) detail.hidden = true;
+    by("query").value = "";
+    sync();
+    by("query").focus();
+  }
+  function closePicker() {
+    picker.hidden = true;
+    sync();
+    (trigger?.isConnected ? trigger : by("find")).focus();
+  }
+  function openDetail() {
+    if (!picks.size) return;
+    fromPicker = !picker.hidden;
+    closeChoice();
+    if (mobile.matches) picker.hidden = true;
+    detail.hidden = false;
+    sync();
+    detail.querySelector("h1").focus();
+  }
+  function closeDetail() {
+    detail.hidden = true;
+    if (mobile.matches && fromPicker) picker.hidden = false;
+    sync();
+    (!picker.hidden
+      ? by("open-detail")
+      : mobile.matches && picks.size
+        ? by("explore")
+        : by("find")
+    ).focus();
+  }
+  function pickGroup(g, origin) {
+    if (!mobile.matches) {
+      openPicker(g.key, origin);
+      return;
+    }
+    if (g.dives.length === 1) {
+      closeChoice();
+      toggle(g.dives[0].id);
+      sync();
+      return;
+    }
+    if (choice === g.key) {
+      closeChoice();
+      return;
+    }
+    choice = g.key;
+    sync();
+    chooser.querySelector("input")?.focus({ preventScroll: true });
+  }
+  function paintMarkers() {
+    for (const [k, marker] of markers) {
+      const g = groups.get(k),
+        el = marker.getElement();
+      if (!el) continue;
+      const picked = g.dives.some((d) => picks.has(d.id));
+      el.classList.toggle("picked", picked);
+      el.setAttribute(
+        "aria-label",
+        `${g.label}, ${g.dives.length} ${g.dives.length === 1 ? "dive" : "dives"}`,
+      );
+      el.setAttribute("aria-pressed", String(picked));
+      el.querySelector(".dot").textContent = picked ? "✓" : g.dives.length;
+      el.querySelector(".pin-label").hidden = !picked;
+    }
+  }
+  function rebuildMarkers() {
+    if (!layer) return;
+    layer.clearLayers();
+    markers.clear();
+    for (const g of groups.values()) {
+      const content = document.createElement("div");
+      text("span", "", content, "dot");
+      text("span", g.label, content, "pin-label");
+      const marker = L.marker(g.latlng, {
+        title: g.label,
+        icon: L.divIcon({
+          className: "field-pin",
+          html: content,
+          iconSize: [38, 38],
+          iconAnchor: [19, 19],
+        }),
+      });
+      marker.on("click", () => pickGroup(g, marker.getElement())).addTo(layer);
+      markers.set(g.key, marker);
+    }
+    paintMarkers();
+  }
+  function filtered() {
+    const query = by("query").value.trim().toLowerCase();
+    return (scope === null ? dives : groups.get(scope)?.dives || []).filter(
+      (d) =>
+        [name(d), d.location, d.region, d.dateTime, `#${d.number ?? ""}`]
+          .join(" ")
+          .toLowerCase()
+          .includes(query),
+    );
+  }
+  function rows(container, items, compact = false) {
+    const scroll = container.scrollTop;
+    const active = container.contains(document.activeElement)
+      ? document.activeElement.dataset.dive
+      : null;
+    const frag = document.createDocumentFragment();
+    for (const d of items) {
+      const row = document.createElement("label");
+      row.className = "field-row";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.dataset.dive = d.id;
+      check.checked = picks.has(d.id);
+      check.onchange = () => {
+        toggle(d.id);
+        sync();
+      };
+      row.append(check);
+      const info = document.createElement("span");
+      row.append(info);
+      text(
+        "strong",
+        compact ? `#${d.number ?? "—"} · ${when(d)}` : name(d),
+        info,
+      );
+      text(
+        "small",
+        compact
+          ? `${depth(d)} · ${duration(d)}`
+          : `#${d.number ?? "—"} · ${when(d)}${locations.has(d.mappingKey) ? "" : " · Not mapped"}`,
+        info,
+      );
+      if (!compact) {
+        const metric = text("span", depth(d), row, "field-metric");
+        text("small", duration(d), metric);
+      }
+      frag.append(row);
+    }
+    if (!items.length)
+      text(
+        "p",
+        dives.length
+          ? "No dives match this search."
+          : "No dives in this library.",
+        frag,
+      );
+    container.replaceChildren(frag);
+    container.scrollTop = scroll;
+    if (active)
+      container
+        .querySelector(`input[data-dive="${CSS.escape(active)}"]`)
+        ?.focus({ preventScroll: true });
+  }
+  function renderDetails() {
+    const ds = dives.filter((d) => picks.has(d.id)),
+      one = ds.length === 1,
+      body = by("detail-body");
+    body.replaceChildren();
+    if (!ds.length) return;
+    text(
+      "h1",
+      one
+        ? name(ds[0])
+        : ds.length > 3
+          ? "Selection overview"
+          : "Dive comparison",
+      body,
+    ).tabIndex = -1;
+    text(
+      "p",
+      one
+        ? `#${ds[0].number ?? "—"} · ${when(ds[0])}`
+        : `${ds.length} selected dives`,
+      body,
+    );
+    text(
+      "h2",
+      one ? "Depth profile" : ds.length > 3 ? "Depth range" : "Depth profiles",
+      body,
+    );
+    drawFieldProfile(body, ds, profiles);
+    text("h2", one ? "Dive facts" : "Side by side", body);
+    if (one) {
+      const d = ds[0],
+        grid = text("div", "", body, "field-facts");
+      for (const [key, value] of [
+        ["Max depth", depth(d)],
+        ["Duration", duration(d)],
+        ["Min. temperature", temp(d)],
+        ["Dive number", d.number ?? "—"],
+      ])
+        text("strong", value, text("div", key, grid));
+    } else {
+      const table = document.createElement("table");
+      body.append(table);
+      const header = table.createTHead().insertRow();
+      ["Dive", "Max depth", "Duration", "Min. temp."].forEach((k) =>
+        text("th", k, header),
+      );
+      const tbody = table.createTBody();
+      for (const d of ds) {
+        const row = tbody.insertRow();
+        [
+          `${name(d)} · #${d.number ?? "—"}`,
+          depth(d),
+          duration(d),
+          temp(d),
+        ].forEach((v) => text("td", v, row));
+      }
+    }
+    by("detail-back").textContent = fromPicker ? "‹ Dive list" : "‹ Atlas";
+  }
+  function sync() {
+    if (!picks.size) {
+      detail.hidden = true;
+      by("detail-body").replaceChildren();
+    }
+    by("find").hidden = !picker.hidden;
+    by("explore").hidden = !picks.size;
+    by("explore").querySelector("b").textContent = picks.size;
+    stage.inert = mobile.matches && (!picker.hidden || !detail.hidden);
+    picker.setAttribute("aria-modal", String(mobile.matches));
+    detail.setAttribute("role", mobile.matches ? "dialog" : "complementary");
+    detail.setAttribute("aria-modal", String(mobile.matches));
+    if (!picker.hidden) {
+      const ds = filtered();
+      by("picker-title").textContent = groups.get(scope)?.label || "Find dives";
+      by("results-count").textContent =
+        `${ds.length} ${ds.length === 1 ? "dive" : "dives"} · Newest first`;
+      by("select-results").disabled = !ds.some((d) => !picks.has(d.id));
+      by("clear").hidden = !picks.size;
+      by("picked").textContent = `${picks.size} selected`;
+      by("open-detail").disabled = !picks.size;
+      rows(by("rows"), ds);
+    }
+    if (choice !== null && groups.has(choice)) {
+      const g = groups.get(choice);
+      chooser.hidden = false;
+      chooser.querySelector("strong").textContent = g.label;
+      rows(chooser.querySelector("div"), g.dives, true);
+    } else closeChoice();
+    if (!detail.hidden) renderDetails();
+    paintMarkers();
+    summary();
+  }
+  function openAccount() {
+    accountDialog.append(account);
+    accountDialog.showModal();
+  }
+  function settingsPage(about) {
+    by("library-settings").hidden = about;
+    by("about-page").hidden = !about;
+    by("settings-heading").textContent = about ? "About & credits" : "Settings";
+    settings.scrollTop = 0;
+    by("settings-heading").focus();
+  }
+  function openSettings(about = false) {
+    settings.showModal();
+    settingsPage(about);
+  }
+  by("account").onclick = openAccount;
+  accountDialog.querySelector("header button").onclick = () =>
+    accountDialog.close();
+  accountDialog.onclose = () =>
+    document.getElementById("workspace").before(account);
+  by("settings").onclick = () => openSettings();
+  by("credits").onclick = (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+      return;
+    event.preventDefault();
+    openSettings(true);
+  };
+  by("about").onclick = () => settingsPage(true);
+  by("settings-back").onclick = () => settingsPage(false);
+  settings.querySelector("header button").onclick = () => settings.close();
+  for (const [id, workspace, focus] of [
+    ["go-upload", "settings", "dive-files"],
+    ["go-mappings", "settings", "mapping-search"],
+    ["go-data", "data", "dive-search"],
+    ["go-view", "view", "view-search"],
+  ]) {
+    by(id).onclick = () => {
+      settings.close();
+      navigate(workspace);
+      document.getElementById(focus)?.focus();
+    };
+  }
+  by("help").onclick = () => {
+    settings.close();
+    document.getElementById("welcome-dialog").showModal();
+  };
+  by("find").onclick = () => openPicker();
+  by("query").oninput = sync;
+  picker.querySelector(".field-dismiss").onclick = by("picker-back").onclick =
+    closePicker;
+  by("done").onclick = closePicker;
+  by("area").onclick = () => {
+    const ds = visibleGroups().flatMap((g) => g.dives);
+    const remove = mobile.matches && ds.every((d) => picks.has(d.id));
+    ds.forEach((d) => (remove ? picks.delete(d.id) : picks.add(d.id)));
+    if (mobile.matches) {
+      closeChoice();
+      sync();
+    } else openPicker(null, by("area"));
+  };
+  by("clear").onclick = () => {
+    picks.clear();
+    sync();
+  };
+  by("select-results").onclick = () => {
+    filtered().forEach((d) => picks.add(d.id));
+    sync();
+  };
+  by("explore").onclick = by("open-detail").onclick = openDetail;
+  by("detail-back").onclick = detail.querySelector(
+    "header button:last-child",
+  ).onclick = closeDetail;
+  chooser.querySelector("button").onclick = closeChoice;
+  by("plus").onclick = () => map.zoomIn();
+  by("minus").onclick = () => map.zoomOut();
+  by("fit").onclick = () => fit();
+  document.addEventListener("keydown", (event) => {
+    if (
+      !document.body.classList.contains("field-home") ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    if (event.key === "Escape") {
+      if (!detail.hidden) closeDetail();
+      else if (!picker.hidden) closePicker();
+      else closeChoice();
+    }
+    if (
+      event.key === "Tab" &&
+      mobile.matches &&
+      (!detail.hidden || !picker.hidden)
+    ) {
+      const root = detail.hidden ? picker : detail;
+      const nodes = [
+        ...root.querySelectorAll("button:not(:disabled), input:not(:disabled)"),
+      ].filter((n) => n.offsetWidth);
+      const first = nodes[0],
+        last = nodes.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      }
+      if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+  mobile.addEventListener("change", () => {
+    closeChoice();
+    if (mobile.matches && !detail.hidden) picker.hidden = true;
+    sync();
+  });
+  return {
+    show() {
+      if (!map) {
+        map = L.map(by("map"), {
+          zoomControl: false,
+          attributionControl: false,
+          minZoom: 2,
+          maxZoom: 18,
+          zoomSnap: 0.05,
+          zoomDelta: 1,
+          maxBounds: [
+            [-85, -180],
+            [85, 180],
+          ],
+          maxBoundsViscosity: 1,
+        }).setView([18, 0], 2);
+        layer = L.layerGroup().addTo(map);
+        attachChart(map, by("chart-status"));
+        L.control.scale({ position: "bottomleft", imperial: false }).addTo(map);
+        map.on("moveend zoomend", () => {
+          summary();
+          paintMarkers();
+        });
+        map.on("click", closeChoice);
+        rebuildMarkers();
+      }
+      map.invalidateSize({ pan: false });
+      if (fitPending) fit(true);
+      sync();
+    },
+    update(records, mappings, profileRecords, cloud) {
+      if (sessionKey !== cloud.epoch) {
+        sessionKey = cloud.epoch;
+        picks.clear();
+        closeChoice();
+        picker.hidden = true;
+        detail.hidden = true;
+        scope = null;
+        by("query").value = "";
+        by("picker-title").textContent = "Find dives";
+        by("results-count").textContent = "";
+        by("rows").replaceChildren();
+        by("detail-body").replaceChildren();
+        chooser.querySelector("strong").textContent = "";
+        lastBoundsKey = "";
+        fitPending = true;
+      }
+      dives = records;
+      locations = new Map(mappings.map((m) => [m.key, m]));
+      profiles = new Map(profileRecords.map((p) => [p.diveId, p.samples]));
+      groups = new Map();
+      for (const d of dives) {
+        const loc = locations.get(d.mappingKey);
+        if (!loc) continue;
+        if (!groups.has(loc.key))
+          groups.set(loc.key, {
+            key: loc.key,
+            label: loc.site || name(d),
+            latlng: [loc.latitude, loc.longitude],
+            dives: [],
+          });
+        groups.get(loc.key).dives.push(d);
+      }
+      const ids = new Set(dives.map((d) => d.id));
+      for (const id of picks) if (!ids.has(id)) picks.delete(id);
+      const key = JSON.stringify(
+        [...groups.values()].map((g) => [g.key, ...g.latlng]),
+      );
+      if (key !== lastBoundsKey) {
+        fitPending = true;
+        lastBoundsKey = key;
+      }
+      const notice = by("notice");
+      notice.hidden = false;
+      if (!cloud.online && cloud.revision !== null) {
+        notice.textContent = "Offline library · Read only";
+        notice.onclick = openAccount;
+      } else if (!["approved", "owner"].includes(cloud.session.status)) {
+        notice.textContent = cloud.session.user
+          ? "Owner invitation required · Account"
+          : "Sign in with Microsoft";
+        notice.onclick = openAccount;
+      } else if (!dives.length) {
+        notice.textContent = "Your library is empty · Add dives in Settings";
+        notice.onclick = () => openSettings();
+      } else if (!groups.size) {
+        notice.textContent = "No mapped sites · Find dives or add coordinates";
+        notice.onclick = () => openPicker();
+      } else notice.hidden = true;
+      rebuildMarkers();
+      if (map && fitPending) fit(true);
+      sync();
+    },
+  };
+}

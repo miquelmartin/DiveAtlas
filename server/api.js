@@ -15,9 +15,9 @@ function requiredRevision(request) {
   return revision;
 }
 
-export function createApi({ store, auth, origin, ownerId, log = console.error }) {
-  if (!origin || new URL(origin).origin !== origin || !ownerId) {
-    throw new Error("An exact application origin and explicit owner subject are required");
+export function createApi({ loadAccess, auth, origin, log = console.error }) {
+  if (!origin || new URL(origin).origin !== origin || typeof loadAccess !== "function") {
+    throw new Error("An exact application origin and access configuration are required");
   }
 
   return async function handle(request) {
@@ -31,6 +31,11 @@ export function createApi({ store, auth, origin, ownerId, log = console.error })
       const path = new URL(request.url).pathname;
       const method = request.method.toUpperCase();
       const session = await auth.session(request);
+      if (!session && path === "/api/session" && method === "GET") {
+        return respond(200, { status: "unauthenticated", user: null, csrfToken: null });
+      }
+      const { ownerId, store } = loadAccess();
+      if (!ownerId || !store) throw new Error("Explicit owner and library storage are required");
       let access;
       if (session) {
         access = session.user.id === ownerId
@@ -39,9 +44,9 @@ export function createApi({ store, auth, origin, ownerId, log = console.error })
       }
       if (path === "/api/session" && method === "GET") {
         return respond(200, {
-          status: access?.status ?? "unauthenticated",
-          user: session?.user ?? null,
-          csrfToken: session?.csrfToken ?? null,
+          status: access.status,
+          user: session.user,
+          csrfToken: session.csrfToken,
         });
       }
       if (!session) throw new HttpError(401, "unauthenticated", "Sign in with your Microsoft account");
