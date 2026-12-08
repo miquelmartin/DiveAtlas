@@ -17,6 +17,13 @@ beforeEach(() => {
   ]);
   invites = new Map();
   const store = {
+    archiveOriginal: async (id, revision, filename, bytes) => {
+      assert.equal(id, "alice");
+      assert.equal(revision, "0");
+      assert.equal(filename, "île.uddf");
+      assert.deepEqual(bytes, Buffer.from([0xff, 0, 0xef, 0xbb, 0xbf]));
+      return "a".repeat(64);
+    },
     getUser: async (id) => users.get(id),
     getLibrary: async (id) => libraries.get(id),
     putLibrary: async (id, backup, revision) => {
@@ -99,6 +106,24 @@ test("requires revision and rejects concurrent stale writes without loss", async
   ]);
   assert.deepEqual(results.map((result) => result.status).sort(), [200, 412]);
   assert.equal((await call("library", { user: "alice" })).jsonBody.revision, "1");
+});
+
+test("binary original API takes the verified caller, validates metadata and never decodes the upload", async () => {
+  const headers = { origin, "x-test-user": "alice", "x-csrf-token": "csrf-alice", "if-match": "0",
+    "content-type": "application/octet-stream", "x-source-name": encodeURIComponent("île.uddf") };
+  const send = (overrides = {}) => handler(new Request(`${origin}/api/sources?userId=bob`, {
+    method: "PUT", headers: { ...headers, ...overrides }, body: Buffer.from([0xff, 0, 0xef, 0xbb, 0xbf]),
+  }));
+  assert.deepEqual((await send()).jsonBody, { sourceHash: "a".repeat(64) });
+  assert.equal((await send({ "if-match": "" })).status, 428);
+  assert.equal((await send({ "x-source-name": "oops.csv" })).status, 400);
+  assert.equal((await send({ "content-type": "application/json" })).status, 415);
+  for (const [path, method] of [["sources", "PUT"], ["sources/begin", "POST"], ["sources/result", "POST"]]) {
+    assert.equal((await call(path, { method })).status, 401);
+    assert.equal((await call(path, { user: "unknown", method })).status, 403);
+    assert.equal((await call(path, { user: "alice", method, headers: { origin: "https://foreign.example" } })).status, 403);
+    assert.equal((await call(path, { user: "alice", method, headers: { "x-csrf-token": "wrong" } })).status, 403);
+  }
 });
 
 test("validates entire normalized snapshot before replacing any private data", async () => {

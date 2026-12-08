@@ -267,34 +267,48 @@ async function handleDiveImport() {
   elements["cancel-dive-import"].disabled = false;
   elements["dive-progress-wrap"].hidden = false;
   elements["dive-import-progress"].max = files.length;
+  let processed;
   try {
-    const outcome = await cloud.mutate((databasePromise) => importSources(files, {
-      databasePromise,
-      isCancelled: () => state.cancelled,
-      onProgress: (index, name, status = {}) => {
-        elements["dive-import-progress"].value = index;
-        elements["dive-import-count"].textContent = name
-          ? `${Math.min(index + 1, files.length)} / ${files.length}`
-          : `${index} / ${files.length}`;
-        elements["dive-import-status"].textContent = name
-          ? `Processing ${name}`
-          : status.cancelled
-            ? "Parsing cancelled; saving completed files..."
-            : "Parsing complete; saving to cloud...";
-      },
-    }));
-    elements["dive-import-status"].textContent = outcome.cancelled ? "Dive import cancelled" : "Dive import complete";
-    renderImportResults(elements["dive-import-results"], outcome.results);
+    await cloud.mutate(async (databasePromise, archive) => {
+      processed = await importSources(files, {
+        databasePromise,
+        archive,
+        isCancelled: () => state.cancelled || cloud.epoch !== accountEpoch,
+        onProgress: (index, name, status = {}) => {
+          elements["dive-import-progress"].value = index;
+          elements["dive-import-count"].textContent = name
+            ? `${Math.min(index + 1, files.length)} / ${files.length}`
+            : `${index} / ${files.length}`;
+          elements["dive-import-status"].textContent = name
+            ? `Processing ${name}`
+            : status.cancelled
+              ? "Parsing cancelled; saving completed files..."
+              : "Parsing complete; saving to cloud...";
+        },
+      });
+      return processed;
+    }, { archiveSources: true });
+    elements["dive-import-status"].textContent = processed.cancelled ? "Dive import cancelled"
+      : processed.results.some((item) => item.type === "error") ? "Dive import finished with errors" : "Dive import complete";
+    renderImportResults(elements["dive-import-results"], processed.results);
     await refreshLibrary();
   } catch (error) {
-    elements["dive-import-results"].textContent =
-      `Dive import failed: ${error instanceof Error ? error.message : String(error)}`;
+    if (cloud.epoch === accountEpoch) {
+      elements["dive-import-status"].textContent = "Dive import not confirmed";
+      elements["dive-import-results"].textContent = `Normalized library save not confirmed: ${error.message}`;
+      if (processed) {
+        const list = document.createElement("ul");
+        processed.results.forEach((result) => appendResult(list, "warning", result.filename,
+          result.archived && result.type !== "error" ? "Original archived; normalized save not confirmed." : result.message));
+        elements["dive-import-results"].append(list);
+      }
+    }
   } finally {
     state.diveImporting = false;
     updateClearAllDataButton();
     elements["dive-files"].disabled = !cloud.writable;
     elements["cancel-dive-import"].disabled = true;
-    setDiveFiles(files);
+    setDiveFiles(cloud.epoch === accountEpoch ? files : []);
   }
 }
 
@@ -1103,13 +1117,13 @@ function registerEvents() {
   elements["clear-all-data"].addEventListener("click", async () => {
     if (
       !confirm(
-        "Delete all dives, profiles, mappings, import history, and settings from your cloud library on every device?",
+        "Delete all original UDDF files, dives, profiles, mappings, import history, and settings from your cloud library on every device?",
       )
     ) {
       return;
     }
     try {
-      await cloud.mutate((database) => clearLibrary(database));
+      await cloud.mutate((database) => clearLibrary(database), { clearSources: true });
       state.selectedDives.clear();
       state.selectedMappings.clear();
       state.selectedViewDives.clear();

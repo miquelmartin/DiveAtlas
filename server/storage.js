@@ -1,13 +1,17 @@
-import { createHash } from "node:crypto";
-import { HttpError } from "./library.js";
+import { createHash, randomUUID } from "node:crypto";
+import { emptyBackup, HttpError } from "./library.js";
 
 const userKey = (id) => createHash("sha256").update(id).digest("hex");
 const isMissing = (error) => error.statusCode === 404;
 const isPrecondition = (error) => error.statusCode === 409 || error.statusCode === 412;
+const stale = () => new HttpError(412, "stale_revision", "Another device changed this library; reload before making changes");
+const libraryPath = (id) => `libraries/${userKey(id)}.json`;
+const originalPath = (sourceHash, filename) => `${sourceHash}/${userKey(filename)}.uddf`;
 
 export class BlobStore {
-  constructor(container) {
+  constructor(container, service) {
     this.container = container;
+    this.service = service;
   }
 
   async read(name) {
@@ -15,36 +19,112 @@ export class BlobStore {
       const response = await this.container.getBlobClient(name).download();
       const chunks = [];
       for await (const chunk of response.readableStreamBody) chunks.push(Buffer.from(chunk));
-      return { value: JSON.parse(Buffer.concat(chunks).toString("utf8")), revision: response.etag };
+      return { value: JSON.parse(Buffer.concat(chunks).toString("utf8")), revision: response.etag, metadata: response.metadata };
     } catch (error) {
       if (isMissing(error)) return null;
       throw error;
     }
   }
 
-  async write(name, value, revision) {
+  async write(name, value, revision, metadata) {
     const body = Buffer.from(JSON.stringify(value));
     try {
       const response = await this.container.getBlockBlobClient(name).uploadData(body, {
         conditions: revision === "0" ? { ifNoneMatch: "*" } : { ifMatch: revision },
+        metadata,
         blobHTTPHeaders: { blobContentType: "application/json; charset=utf-8", blobCacheControl: "no-store" },
       });
       return response.etag;
     } catch (error) {
       if (isPrecondition(error)) {
-        throw new HttpError(412, "stale_revision", "Another device changed this library; reload before making changes");
+        throw stale();
       }
       throw error;
     }
   }
 
   async getLibrary(id) {
-    const result = await this.read(`libraries/${userKey(id)}.json`);
+    const result = await this.read(libraryPath(id));
+    if (result?.metadata?.purge) await this.purgeArchive(result.metadata.purge);
     return result ? { backup: result.value, revision: result.revision } : null;
   }
 
-  putLibrary(id, backup, revision) {
-    return this.write(`libraries/${userKey(id)}.json`, backup, revision);
+  async archiveContext(id, revision) {
+    let properties;
+    try {
+      properties = await this.container.getBlobClient(libraryPath(id)).getProperties();
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    if ((properties?.etag ?? "0") !== revision) throw stale();
+    const { archive, purge } = properties?.metadata ?? {};
+    if (purge) await this.purgeArchive(purge);
+    return archive;
+  }
+
+  async purgeArchive(name) {
+    try {
+      await this.service.getContainerClient(name).deleteIfExists();
+    } catch (error) {
+      if (error.code !== "ContainerBeingDeleted") throw error;
+    }
+  }
+
+  async putLibrary(id, backup, revision, clearSources = false) {
+    const archive = await this.archiveContext(id, revision);
+    // Retire this generation before deleting it. A concurrent upload can never
+    // recreate it. The purge marker survives a service interruption for retry.
+    const metadata = archive ? (clearSources ? { purge: archive } : { archive }) : {};
+    const next = await this.write(libraryPath(id), backup, revision, metadata);
+    if (clearSources && archive) await this.purgeArchive(archive);
+    return next;
+  }
+
+  async beginArchive(id, revision) {
+    if (await this.archiveContext(id, revision)) return revision;
+    const archive = `uddf-${randomUUID()}`;
+    const container = this.service.getContainerClient(archive);
+    await container.create();
+    // Only the container pointer committed by CAS may receive any private bytes.
+    // Do not clean up on an ambiguous network error: the commit may have succeeded.
+    try {
+      if (revision === "0") return await this.write(libraryPath(id), emptyBackup(), revision, { archive });
+      const result = await this.container.getBlobClient(libraryPath(id)).setMetadata({ archive }, { conditions: { ifMatch: revision } });
+      return result.etag;
+    } catch (error) {
+      if (!isPrecondition(error) && error.status !== 412) throw error;
+      await container.deleteIfExists();
+      throw stale();
+    }
+  }
+
+  async original(id, revision, sourceHash, filename) {
+    const archive = await this.archiveContext(id, revision);
+    if (!archive) throw new HttpError(409, "archive_not_started", "Start a new import before uploading originals");
+    return this.service.getContainerClient(archive).getBlockBlobClient(originalPath(sourceHash, filename));
+  }
+
+  async archiveOriginal(id, revision, filename, bytes) {
+    const sourceHash = userKey(bytes);
+    const blob = await this.original(id, revision, sourceHash, filename);
+    try {
+      await blob.uploadData(bytes, {
+        conditions: { ifNoneMatch: "*" },
+        metadata: { filename: Buffer.from(filename).toString("base64url"), sourcehash: sourceHash, parsestatus: "not_processed" },
+        blobHTTPHeaders: { blobContentType: "application/octet-stream", blobCacheControl: "no-store" },
+      });
+    } catch (error) {
+      if (!["BlobAlreadyExists", "ConditionNotMet"].includes(error.code)) throw error;
+    }
+    return sourceHash;
+  }
+
+  async recordParse(id, revision, { sourceHash, filename, status, importVersion }) {
+    const blob = await this.original(id, revision, sourceHash, filename);
+    await blob.setMetadata({
+      filename: Buffer.from(filename).toString("base64url"), sourcehash: sourceHash,
+      parsestatus: status, importversion: String(importVersion),
+    });
   }
 
   async access() {

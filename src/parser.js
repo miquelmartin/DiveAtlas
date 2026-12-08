@@ -111,7 +111,7 @@ export function parseUddf(xmlText, sourceName = "UDDF file") {
   const decoNode = decoContainer?.children?.[0] ?? null;
   const profiles = directDiveProfiles(root);
   if (!profiles.length) {
-    throw new Error(`${sourceName}: no dive records were found`);
+    throw Object.assign(new Error(`${sourceName}: no dive records were found`), { code: "no_dives" });
   }
 
   return profiles.map((profile) => {

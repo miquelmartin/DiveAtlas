@@ -15,7 +15,7 @@ for (const file of ["backup.js", "config.js", "db.js", "utils.js"]) {
   await cp(resolve("src", file), resolve(output, "src", file));
 }
 await mkdir(resolve(output, "public"));
-for (const name of ["index.html", "styles.css", "sw.js", "manifest.webmanifest", "src", "vendor", "icons", "images", "samples"]) {
+for (const name of ["index.html", "styles.css", "sw.js", "manifest.webmanifest", "PRIVACY.md", "src", "vendor", "icons", "images", "samples"]) {
   await cp(name, resolve(output, "public", name), { recursive: true });
 }
 const manifestPath = resolve(output, "package.json");

@@ -35,9 +35,9 @@ npm run check
 
 The [`samples`](samples) folder contains two sanitized, synthetic UDDF dive profiles and the matching four-column coordinate CSV. They can be used to try the complete import and map workflow without personal dive data.
 
-1. Sign in with Microsoft, redeem an owner-issued invitation, and refresh your library while connected. Open **Data → Import dives** and use the visible native file picker (mobile or desktop), or drop one or hundreds of `.uddf` files. The selected count and names appear immediately and import starts automatically.
+1. Sign in with Microsoft, redeem an owner-issued invitation, and refresh your library while connected. Open **Menu → Settings → Import dives** and use the file picker (mobile or desktop), or drop one or hundreds of `.uddf` files (up to 64 MiB each).
 2. Use the separate native **Import coordinates** picker, or drop one `.csv`; it merges immediately, adding new sites and replacing matching stored coordinates with the newest row.
-3. Dive files are read one at a time, the page yields between files, and cancellation stops before the next file.
+3. Before parsing each file, DiveAtlas saves its original bytes in your private Azure archive. A file that fails to upload is not parsed. Malformed files and files without dives remain archived; cancellation stops before the next file.
 4. Review every file result and any duplicate, invalid, or conflict details. A bad file does not block valid files.
 5. Inspect unmatched sites, then use **View** to filter by minimum depth, duration, date range, or map viewport; click dive markers or rows to compare profiles.
 
@@ -77,6 +77,8 @@ Download versioned DiveAtlas backups regularly. Restore supports:
 - **Replace:** validate first, then replace all stores transactionally.
 
 Restoring a backup into empty storage reproduces normalized dives, profiles, mappings, and import history. Keep original UDDF files separately as the source-of-truth archive.
+
+Originals are separate from routine library reads, offline caches and JSON backups. Removing a normalized dive or restoring a backup does not remove its source file (one source can contain several dives). **Clear all data** removes all originals as well as normalized records. Older imports have no archived original unless you upload the actual file again; doing so archives it even when its normalized data is already present.
 
 ### Moving from GitHub Pages
 

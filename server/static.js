@@ -14,6 +14,7 @@ const types = {
   ".ico": "image/x-icon",
   ".csv": "text/csv; charset=utf-8",
   ".uddf": "application/xml; charset=utf-8",
+  ".md": "text/plain; charset=utf-8",
 };
 
 export async function serveStatic(request, root) {

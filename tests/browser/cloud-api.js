@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export function emptyBackup() {
   return {
     format: "diveatlas-backup", version: 1, appVersion: "1.1.0",
@@ -9,7 +11,7 @@ export function emptyBackup() {
 export async function mockCloud(page) {
   const state = {
     session: { status: "approved", user: { id: "test-account", name: "Test Diver" }, csrfToken: "test-csrf" },
-    backup: emptyBackup(), revision: "0", conflict: false, offline: false, writes: 0,
+    backup: emptyBackup(), revision: "0", conflict: false, offline: false, writes: 0, originals: new Map(),
     users: [{ id: "owner", name: "Owner", status: "owner" }, { id: "invited", name: "Invited Diver", status: "approved" }],
   };
   await page.route("**/api/**", async (route) => {
@@ -33,7 +35,23 @@ export async function mockCloud(page) {
       payload = { users: state.users, invitations: [] };
     }
     else if (path === "/api/admin/invitations") payload = { token: "owner-token", expiresAt: "2027-01-01" };
-    else if (path === "/api/library") {
+    else if (path === "/api/sources/begin") payload = { revision: state.revision };
+    else if (path === "/api/sources") {
+      const filename = decodeURIComponent(request.headers()["x-source-name"]);
+      if (filename === state.rejectUpload) {
+        status = 503;
+        payload = { error: { message: "Archive unavailable" } };
+      } else {
+        const bytes = request.postDataBuffer() ?? Buffer.alloc(0);
+        const sourceHash = createHash("sha256").update(bytes).digest("hex");
+        state.originals.set(filename, { sourceHash, bytes });
+        payload = { sourceHash };
+      }
+    } else if (path === "/api/sources/result") {
+      const { filename, status: result } = request.postDataJSON();
+      state.originals.get(filename).status = result;
+      payload = { status: result };
+    } else if (path === "/api/library") {
       if (!["approved", "owner"].includes(state.session.status)) {
         status = 403;
         payload = { error: { message: "Invitation required" } };
@@ -47,6 +65,7 @@ export async function mockCloud(page) {
           payload = { error: { message: "Invalid CSRF" } };
         } else {
           state.backup = request.postDataJSON().backup;
+          if (request.postDataJSON().clearSources) state.originals.clear();
           state.revision = String(Number(state.revision) + 1);
           payload = { revision: state.revision };
         }

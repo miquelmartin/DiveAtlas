@@ -3,6 +3,17 @@ import { emptyBackup, HttpError, normalizeBackup } from "./library.js";
 
 export const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
+const validFilename = (name) => typeof name === "string" && /\.uddf$/i.test(name) &&
+  Buffer.byteLength(name) <= 1024 && !/[\u0000-\u001f\\/]/.test(name);
+
+function requiredRevision(request) {
+  const revision = request.headers.get("if-match");
+  if (!revision) throw new HttpError(428, "revision_required", "Load the library before making changes");
+  if (revision.length > 200 || /[*,\s]/.test(revision)) {
+    throw new HttpError(400, "invalid_revision", "Use the exact library revision, not a wildcard or list");
+  }
+  return revision;
+}
 
 export function createApi({ store, auth, origin, ownerId, log = console.error }) {
   if (!origin || new URL(origin).origin !== origin || !ownerId) {
@@ -98,19 +109,48 @@ export function createApi({ store, auth, origin, ownerId, log = console.error })
       if (!["approved", "owner"].includes(access.status)) {
         throw new HttpError(403, "invitation_required", "An invitation from the owner is required to use the library");
       }
+      if (path === "/api/sources/begin" && method === "POST") {
+        return respond(200, { revision: await store.beginArchive(session.user.id, requiredRevision(request)) });
+      }
+      if (path === "/api/sources" && method === "PUT") {
+        const revision = requiredRevision(request);
+        if (request.headers.get("content-type") !== "application/octet-stream") {
+          throw new HttpError(415, "invalid_source", "Upload the original UDDF file bytes");
+        }
+        let filename;
+        try { filename = decodeURIComponent(request.headers.get("x-source-name") ?? ""); }
+        catch { throw new HttpError(400, "invalid_filename", "Invalid encoded filename"); }
+        if (!validFilename(filename)) throw new HttpError(400, "invalid_filename", "A UDDF filename is required");
+        const tooLarge = () => new HttpError(413, "too_large", "Original exceeds the 64 MiB per-file limit");
+        if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) throw tooLarge();
+        const bytes = Buffer.from(await request.arrayBuffer());
+        if (bytes.length > MAX_BODY_BYTES) throw tooLarge();
+        return respond(200, { sourceHash: await store.archiveOriginal(session.user.id, revision, filename, bytes) });
+      }
+      if (path === "/api/sources/result" && method === "POST") {
+        const revision = requiredRevision(request);
+        const { filename, sourceHash, status, importVersion } = await readBody();
+        if (!validFilename(filename) || typeof sourceHash !== "string" || !/^[0-9a-f]{64}$/.test(sourceHash) ||
+            !["parsed", "duplicate", "conflict", "no_dives", "processing_failed"].includes(status) ||
+            !Number.isSafeInteger(importVersion) || importVersion < 1) {
+          throw new HttpError(400, "invalid_result", "Invalid UDDF processing result");
+        }
+        await store.recordParse(session.user.id, revision, { filename, sourceHash, status, importVersion });
+        return respond(200, { status });
+      }
       if (path === "/api/library" && method === "GET") {
         const library = (await store.getLibrary(session.user.id)) ?? { backup: emptyBackup(), revision: "0" };
         return respond(200, library, { ETag: library.revision });
       }
       if (path === "/api/library" && method === "PUT") {
-        const revision = request.headers.get("if-match");
-        if (!revision) throw new HttpError(428, "revision_required", "Load the library before making changes");
-        if (revision.length > 200 || /[*,\s]/.test(revision)) {
-          throw new HttpError(400, "invalid_revision", "Use the exact library revision, not a wildcard or list");
-        }
-        const { backup } = await readBody();
+        const revision = requiredRevision(request);
+        const { backup, clearSources = false } = await readBody();
         const normalized = normalizeBackup(backup);
-        const nextRevision = await store.putLibrary(session.user.id, normalized, revision);
+        if (typeof clearSources !== "boolean" || (clearSources &&
+            ["dives", "profiles", "imports", "mappings", "settings"].some((key) => normalized.data[key]?.length))) {
+          throw new HttpError(400, "invalid_clear", "Clear originals only when clearing the entire library");
+        }
+        const nextRevision = await store.putLibrary(session.user.id, normalized, revision, clearSources);
         return respond(200, { revision: nextRevision }, { ETag: nextRevision });
       }
       throw new HttpError(404, "not_found", "Endpoint not found");

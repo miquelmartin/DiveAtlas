@@ -131,6 +131,7 @@
             <div class="workspace-tabs">
               <button class="tab" type="button" data-workspace="data" aria-controls="data-workspace" aria-pressed="false">Data</button>
               <button class="tab" type="button" data-workspace="view" aria-controls="view-workspace" aria-pressed="false">View</button>
+              <button class="tab" type="button" data-workspace="settings" aria-controls="settings-workspace" aria-pressed="false">Settings</button>
             </div>
           </nav>
           <fieldset class="theme-menu">
@@ -171,21 +172,14 @@
     </section>
 
     <main id="workspace" aria-busy="true">
-      <section id="data-workspace" class="workspace" aria-label="Data workspace" hidden>
+      <section id="settings-workspace" class="workspace" aria-label="Settings workspace" hidden>
         <div class="data-workspace-heading">
           <div>
             <p class="section-kicker">Private cloud library</p>
-            <h2>Manage your dive data</h2>
+            <h2>Settings</h2>
           </div>
           <p class="privacy-chip">Your library, across your devices</p>
         </div>
-
-        <section class="summary-grid" aria-label="Library summary">
-          <article class="metric"><span>Dives</span><strong id="dive-count">0</strong></article>
-          <article class="metric"><span>Mapped</span><strong id="mapped-count">0</strong></article>
-          <article class="metric"><span>Unmatched</span><strong id="unmatched-count">0</strong></article>
-          <article class="metric"><span>Coordinates</span><strong id="mapping-count">0</strong></article>
-        </section>
 
         <section class="data-section import-section" aria-labelledby="import-heading">
           <div class="section-heading">
@@ -197,7 +191,7 @@
           <div class="import-grid">
             <section class="card import-panel" aria-labelledby="dive-import-heading">
               <h3 id="dive-import-heading">Import dives</h3>
-              <p>Select up to hundreds of `.uddf` files. Import starts immediately and reads them one at a time.</p>
+              <p>Select multiple .uddf files. Each original is uploaded privately before parsing, even if it contains no usable dives. Maximum 64 MiB per file.</p>
               <div id="dive-drop-zone" class="drop-zone">
                 <strong>Add dive files</strong>
                 <span>Drop `.uddf` files here, or use the file picker.</span>
@@ -247,7 +241,30 @@
             </div>
             <p id="mapping-empty" class="empty-state">No coordinate mappings imported yet.</p>
           </section>
+          <section class="card" aria-labelledby="unmatched-heading">
+            <h3 id="unmatched-heading">Unmatched sites</h3>
+            <p>Dives remain fully available when a coordinate row is missing.</p>
+            <ul id="unmatched-list" class="plain-list"></ul>
+          </section>
+        </div>
+      </section>
 
+      <section id="data-workspace" class="workspace" aria-label="Data workspace" hidden>
+        <div class="data-workspace-heading">
+          <div>
+            <p class="section-kicker">Private cloud library</p>
+            <h2>Manage your dive data</h2>
+            <p>Use Menu → Settings to upload dives or manage site coordinates.</p>
+          </div>
+          <p class="privacy-chip">Your library, across your devices</p>
+        </div>
+        <section class="summary-grid" aria-label="Library summary">
+          <article class="metric"><span>Dives</span><strong id="dive-count">0</strong></article>
+          <article class="metric"><span>Mapped</span><strong id="mapped-count">0</strong></article>
+          <article class="metric"><span>Unmatched</span><strong id="unmatched-count">0</strong></article>
+          <article class="metric"><span>Coordinates</span><strong id="mapping-count">0</strong></article>
+        </section>
+        <div class="data-table-grid">
           <section class="card" aria-labelledby="dives-heading">
             <div class="card-heading">
               <div><h3 id="dives-heading">Imported dives</h3><p>Search, inspect, and remove dives with their profile samples.</p></div>
@@ -270,15 +287,10 @@
           <div class="section-heading">
             <div>
               <h2 id="maintenance-heading">Library maintenance</h2>
-              <p>Resolve missing locations, manage the offline cache, and keep a portable backup.</p>
+              <p>Manage the offline cache and keep a portable backup of normalized data.</p>
             </div>
           </div>
           <div class="maintenance-grid">
-          <section class="card" aria-labelledby="unmatched-heading">
-            <h3 id="unmatched-heading">Unmatched sites</h3>
-            <p>Dives remain fully available when a coordinate row is missing.</p>
-            <ul id="unmatched-list" class="plain-list"></ul>
-          </section>
           <section class="card" aria-labelledby="storage-heading">
             <h3 id="storage-heading">Storage health</h3>
             <dl class="details-list">
@@ -286,9 +298,9 @@
               <div><dt>Persistence</dt><dd id="persistence-status">Checking…</dd></div>
             </dl>
             <button id="request-persistence" type="button">Request persistent storage</button>
-            <p class="warning-text">Clearing browser data removes the offline cache, not the cloud library. Cached data is not encrypted; sign out on shared devices. Keep original UDDF files as your source-of-truth archive.</p>
+            <p class="warning-text">Clearing browser data removes the offline cache, not the cloud library. Cached data is not encrypted; sign out on shared devices. JSON backups do not include original UDDF files.</p>
             <div class="maintenance-danger">
-              <p><strong>Remove this library</strong><br>Deletes every dive, profile, mapping, and import record from your cloud library on every device. Requires a connection.</p>
+              <p><strong>Remove this library</strong><br>Deletes every archived original, dive, profile, mapping, and import record from your cloud library on every device. Requires a connection.</p>
               <button id="clear-all-data" class="danger" type="button">Clear all data</button>
             </div>
           </section>
@@ -397,7 +409,7 @@
         </ol>
         <p>Examples of these files can be found <a href="https://github.com/miquelmartin/DiveAtlas/tree/main/samples">here</a>.</p>
         <p>My dive computer is managed with the Shearwater Cloud app, which supports exporting dives as UDDF.</p>
-        <p>Sign in with your Microsoft account and redeem an invitation from the owner. Imports save normalized dives and profiles to your private cloud library, available across your devices. Cached data is available for offline viewing only; imports, deletions, mapping changes, and restores require a connection. Map providers receive tile requests as described in the <a href="PRIVACY.md">privacy notice</a>.</p>
+        <p>Sign in with your Microsoft account and redeem an invitation from the owner. In Settings, upload your UDDF files and coordinate CSV to your private cloud library. Each new UDDF upload retains the original bytes before parsing; older libraries and JSON restores contain normalized data only. Cached dives are available for offline viewing only; changes require a connection. Map providers receive tile requests as described in the <a href="PRIVACY.md">privacy notice</a>.</p>
         <p>Please enjoy, and feel free to submit issues and suggestions <a href="https://github.com/miquelmartin/DiveAtlas/issues">here</a>.</p>
       </div>
       <div class="welcome-actions">

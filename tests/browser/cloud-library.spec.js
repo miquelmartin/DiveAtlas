@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
 
@@ -8,6 +9,44 @@ async function dismissWelcome(page) {
   await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
   if (await page.locator("#welcome-dialog").isVisible()) await page.locator("#accept-welcome").click();
 }
+
+test("Settings bulk upload retains exact originals and distinguishes upload failures from parser failures", async ({ page }) => {
+  const api = await mockCloud(page);
+  api.rejectUpload = "unavailable.uddf";
+  const good = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), await readFile(fixture)]);
+  const bad = Buffer.from([0x3c, 0, 0xff, 0x0d, 0x0a]);
+  const docs = [
+    { name: "unavailable.uddf", buffer: good },
+    { name: "broken.uddf", buffer: bad },
+    { name: "no-dives.uddf", buffer: Buffer.from('<uddf version="3.2"/>') },
+    { name: "valid.uddf", buffer: good },
+  ].map((file) => ({ ...file, mimeType: "application/octet-stream" }));
+  await page.goto("/");
+  await dismissWelcome(page);
+  await expect(page.locator("#dive-files")).not.toBeVisible();
+  await page.locator("#app-menu-button").click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.locator("#settings-workspace #dive-files")).toBeVisible();
+  await page.locator("#dive-files").setInputFiles(docs);
+  const results = page.locator("#dive-import-results");
+  await expect(results).toContainText("4 file(s) processed");
+  await expect(results).toContainText("Upload not confirmed; file was not parsed");
+  await expect(results).toContainText("no dive records were found");
+  expect([...api.originals.values()].map((item) => item.status)).toEqual(["processing_failed", "no_dives", "parsed"]);
+  expect(api.originals.get("valid.uddf").bytes).toEqual(good);
+  expect(api.originals.get("broken.uddf").bytes).toEqual(bad);
+  expect(api.backup.data.imports.map((record) => record.sourceHash)).toEqual([api.originals.get("valid.uddf").sourceHash]);
+  expect(api.backup.data.dives).toHaveLength(1);
+  await page.locator("#dive-files").setInputFiles(docs[3]);
+  await expect(results).toContainText("Exact source already imported; skipped");
+  expect(api.originals.size).toBe(3);
+  await page.locator("#app-menu-button").click();
+  await page.getByRole("button", { name: "Data", exact: true }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#clear-all-data").click();
+  await expect(page.locator("#dive-count")).toHaveText("0");
+  expect(api.originals.size).toBe(0);
+});
 
 test("Microsoft navigation and invite-only admission gate all mutations", async ({ page }) => {
   const api = await mockCloud(page);
@@ -76,6 +115,7 @@ test("revision conflict retains cache and switching account never reveals prior 
   api.conflict = true;
   await page.locator("#dive-files").setInputFiles(fixture);
   await expect(page.locator("#cloud-status")).toContainText("Another device changed");
+  await expect(page.locator("#dive-import-results")).toContainText("Original archived; normalized save not confirmed");
   await expect(page.locator("#dive-count")).toHaveText("0");
   expect(api.writes).toBe(1);
   api.conflict = false;

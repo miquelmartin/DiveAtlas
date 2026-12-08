@@ -28,7 +28,8 @@ function configureApi(auth, log) {
   const credential = process.env.WEBSITE_INSTANCE_ID
     ? new ManagedIdentityCredential({ clientId: process.env.AZURE_CLIENT_ID })
     : new DefaultAzureCredential();
-  const store = new BlobStore(new BlobServiceClient(LIBRARY_STORAGE_URL, credential).getContainerClient("libraries"));
+  const service = new BlobServiceClient(LIBRARY_STORAGE_URL, credential);
+  const store = new BlobStore(service.getContainerClient("libraries"), service);
   return createApi({
     store, auth, origin: APP_ORIGIN,
     ownerId: `${OWNER_TENANT_ID.toLowerCase()}:${OWNER_OBJECT_ID.toLowerCase()}`, log,

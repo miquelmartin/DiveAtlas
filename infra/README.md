@@ -104,6 +104,9 @@ Every cookie-authenticated mutation requires an exact matching `Origin` and
 | `POST /api/admin/access` | Owner only, `{userId,status:"denied"}`; revoke an admitted user |
 | `GET /api/library` | Approved/owner only: `{backup,revision}` and `ETag` |
 | `PUT /api/library` | Approved/owner only: `{backup}`, exact prior `If-Match`; return `{revision}` and `ETag` |
+| `POST /api/sources/begin` | Approved/owner only, `If-Match`; ensure a private original-file container and return the revision to use for this batch |
+| `PUT /api/sources` | Approved/owner only, `If-Match`, percent-encoded `X-Source-Name`, `application/octet-stream`; retain bytes and return their server-computed SHA-256 |
+| `POST /api/sources/result` | Approved/owner only, `If-Match`, `{sourceHash,filename,status,importVersion}`; update processing metadata on an existing original |
 
 There is **no** self-service signup, request-access endpoint or approval queue.
 Microsoft sign-in alone never writes an admission record. An owner-issued
@@ -185,6 +188,21 @@ the local HTTPS certificate is required for Secure cookies.
 ## Data lifecycle
 
 The latest complete library snapshot and admission registry are private blobs.
+Each library that receives UDDF uploads also has a private, randomly named
+container in the same storage account. Its server-only pointer is stored in
+blob metadata on the user's library, not inside the backup. Each original is
+write-once at `<sha256-of-bytes>/<sha256-of-filename>.uddf`; uploading the same
+bytes under a different name preserves that name separately. Metadata includes
+the UTF-8 filename encoded as base64url, source hash, last parser outcome and
+import version. `source:<hash>` identifies any currently committed normalized
+import record and its dive IDs; **parsed** alone does not mean the client
+successfully committed the normalized snapshot. An interrupted attempt can
+remain `not_processed`. No originals or fabricated receipts are added on restore.
+
+On explicit clear, `PUT /api/library` sends an empty backup and `clearSources:
+true`. A revision-checked write retires the source container before deletion;
+stale requests cannot recreate it. A purge marker lets a subsequent library read or mutation
+retry an interrupted deletion. Other snapshot writes preserve the archive.
 No application blob versioning or soft-delete retention is enabled by this
 template: a successful library clear replaces its snapshot with empty arrays.
 Keep user-downloaded backups for recovery; this initial backend is not an

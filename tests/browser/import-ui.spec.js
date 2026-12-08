@@ -38,7 +38,7 @@ test.beforeEach(async ({ page }) => {
 async function openProductionShell(page) {
   const errors = [];
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    if (message.type() === "error") errors.push(`${message.text()} (${message.location().url})`);
   });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
@@ -76,6 +76,8 @@ async function openProductionShell(page) {
   await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
   await expect(page.locator(".app-brand img")).toHaveJSProperty("complete", true);
   expect(await page.locator(".app-brand img").evaluate((image) => image.naturalWidth)).toBe(192);
+  await (await openAppMenu(page)).getByRole("button", { name: "Settings" }).click();
+  await expect(page.locator("#settings-workspace")).toBeVisible();
   return errors;
 }
 
@@ -167,31 +169,11 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
   await expect(page.locator("#mapping-count")).toHaveText("2");
   await expect(page.locator("#mapping-table-body")).toContainText("Blue Wall");
   await expect(page.locator("#mapping-table-body")).toContainText("Spain");
-  const dataHierarchy = await page.locator("#data-workspace").evaluate((workspace) => ({
-    metricsBeforeImports: Boolean(
-      workspace.querySelector(".summary-grid").compareDocumentPosition(
-        workspace.querySelector(".import-section"),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ),
-    importSectionIsCard: workspace.querySelector(".import-section").classList.contains("card"),
-    importCards: workspace.querySelectorAll(".import-section > .import-grid > .card").length,
-    clearAllInMaintenance:
-      workspace.querySelector(".maintenance-danger #clear-all-data") !== null,
-  }));
-  expect(dataHierarchy).toEqual({
-    metricsBeforeImports: true,
-    importSectionIsCard: false,
-    importCards: 2,
-    clearAllInMaintenance: true,
-  });
-  const dataCardHeadings = await page.locator(".data-table-grid > .card h3").allTextContents();
-  expect(dataCardHeadings.indexOf("Known locations")).toBeLessThan(
-    dataCardHeadings.indexOf("Imported dives"),
-  );
-  const tableCards = await page.locator(".data-table-grid > .card").evaluateAll((cards) =>
-    cards.map((card) => card.getBoundingClientRect().top),
-  );
-  expect(Math.abs(tableCards[0] - tableCards[1])).toBeLessThan(2);
+  await expect(page.locator("#settings-workspace #mapping-table-body")).toBeVisible();
+  await expect(page.locator("#settings-workspace #mapping-search")).toBeVisible();
+  await expect(page.locator("#settings-workspace #unmatched-heading")).toBeVisible();
+  await expect(page.locator("#settings-workspace #coordinate-file")).toBeVisible();
+  await expect(page.locator("#data-workspace #dive-files, #data-workspace #mapping-heading")).toHaveCount(0);
   await page.locator("#coordinate-file").setInputFiles({
     name: "updated-mappings.csv",
     mimeType: "text/csv",
@@ -288,6 +270,7 @@ test("mobile file selection imports and the three view panels stack", async ({ p
   ]);
   await coordinateChooser.setFiles(sampleMappings);
   await expect(page.locator("#coordinate-import-results")).toContainText("2 mapping(s) added");
+  await (await openAppMenu(page)).getByRole("button", { name: "Data" }).click();
   const backupPicker = page.locator("#backup-file");
   await expect(backupPicker).toBeVisible();
   const [backupChooser] = await Promise.all([
@@ -300,7 +283,7 @@ test("mobile file selection imports and the three view panels stack", async ({ p
     buffer: Buffer.from("{}"),
   });
   await expect(page.locator("#restore-backup")).toBeEnabled();
-  const dataColumns = await page.locator(".data-table-grid").evaluate(
+  const dataColumns = await page.locator("#data-workspace .data-table-grid").evaluate(
     (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length,
   );
   expect(dataColumns).toBe(1);

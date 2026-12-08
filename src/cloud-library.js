@@ -60,16 +60,17 @@ export class CloudLibrary {
     this.channel?.postMessage("invalidate");
   }
 
-  async request(path, { method = "GET", body, revision } = {}) {
+  async request(path, { method = "GET", body, revision, file } = {}) {
     const headers = { Accept: "application/json" };
     if (method !== "GET") {
-      headers["Content-Type"] = "application/json";
+      headers["Content-Type"] = file ? "application/octet-stream" : "application/json";
       headers["X-CSRF-Token"] = this.session.csrfToken ?? "";
     }
+    if (file) headers["X-Source-Name"] = encodeURIComponent(file.name);
     if (revision !== undefined) headers["If-Match"] = revision;
     const response = await this.fetcher(path, {
       method, headers, credentials: "same-origin", cache: "no-store",
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(file ? { body: file } : body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (response.status === 401 || response.status === 403) {
       await this.forget("Sign-in or access is no longer valid. Cached data has been removed.");
@@ -157,10 +158,10 @@ export class CloudLibrary {
     }
   }
 
-  async mutate(operation) {
+  async mutate(operation, { archiveSources = false, clearSources = false } = {}) {
     if (!this.writable) throw new Error("Connect, sign in, and refresh your approved library before making changes.");
     const userId = this.session.user.id;
-    const revision = this.revision;
+    let revision = this.revision;
     const epoch = this.epoch;
     this.busy = true;
     this.onChange();
@@ -174,11 +175,35 @@ export class CloudLibrary {
       const token = await this.cache.bind(userId);
       database = openDatabase(globalThis.indexedDB, name);
       await replaceLibrary(this.backup.data, database);
-      const outcome = await operation(database);
+      const checkAccount = () => {
+        if (this.epoch !== epoch || this.session.user?.id !== userId) throw new Error("Account changed during import");
+      };
+      let archive;
+      if (archiveSources) {
+        checkAccount();
+        const started = await this.request("/api/sources/begin", { method: "POST", revision });
+        if (typeof started.revision !== "string") throw new Error("Source archive was not confirmed");
+        revision = started.revision;
+        archive = {
+          upload: async (file) => {
+            checkAccount();
+            const result = await this.request("/api/sources", { method: "PUT", revision, file });
+            if (typeof result.sourceHash !== "string" || !/^[0-9a-f]{64}$/.test(result.sourceHash)) {
+              throw new Error("Server did not confirm the original file hash");
+            }
+            return result.sourceHash;
+          },
+          record: (body) => {
+            checkAccount();
+            return this.request("/api/sources/result", { method: "POST", revision, body });
+          },
+        };
+      }
+      const outcome = await operation(database, archive);
       const backup = await createBackup(database);
       validateBackup(backup);
       if (this.epoch !== epoch) throw new Error("Account changed. No library changes were submitted.");
-      const saved = await this.request("/api/library", { method: "PUT", body: { backup }, revision });
+      const saved = await this.request("/api/library", { method: "PUT", body: { backup, ...(clearSources ? { clearSources } : {}) }, revision });
       if (typeof saved.revision !== "string") throw new Error("Invalid saved library revision; refresh before trying again.");
       if (this.epoch !== epoch) throw new Error("Account changed while saving. Refresh to check the cloud library.");
       await this.cache.write({ backup, revision: saved.revision, user: this.session.user, cachedAt: new Date().toISOString() }, token);

@@ -92,9 +92,9 @@ describe("GitHub Pages and offline shell", () => {
   it("keeps data maintenance and compact dashboard hierarchy explicit", async () => {
     const html = await readFile(rootFile("index.html"), "utf8");
     const styles = await readFile(rootFile("styles.css"), "utf8");
-    expect(html.indexOf('class="summary-grid"')).toBeLessThan(
-      html.indexOf('class="data-section import-section"'),
-    );
+    const settings = html.slice(html.indexOf('id="settings-workspace"'), html.indexOf('id="data-workspace"'));
+    expect(settings).toContain('id="dive-files"');
+    expect(settings).toContain('id="mapping-heading"');
     expect(html).toContain('class="maintenance-danger"');
     expect(html).toContain('id="clear-all-data" class="danger"');
     expect(html).not.toContain('id="clear-all-data" class="danger danger-filled"');
