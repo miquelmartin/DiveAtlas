@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
+import { readFile } from "node:fs/promises";
 
 const sites = [
   ["El Cotillo", -14.022, 28.684],
@@ -59,9 +60,19 @@ function fixture(
     });
   }
 }
-async function open(page, width, height, places, sequence) {
+async function open(page, width, height, places, sequence, options) {
   await page.setViewportSize({ width, height });
-  const api = await mockCloud(page);
+  const module = await readFile("src/field-cartography.js", "utf8");
+  await page.route("**/src/field-cartography.js", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: module.replace(
+        "return map;",
+        "return window.chartUnderTest = map;",
+      ),
+    }),
+  );
+  const api = await mockCloud(page, options);
   fixture(api, places, sequence);
   await page.goto("/");
   await expect(page.locator("#workspace")).toHaveAttribute(
@@ -69,6 +80,29 @@ async function open(page, width, height, places, sequence) {
     "false",
   );
   return api;
+}
+
+async function gpuPixel(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        chartUnderTest.once("render", () => {
+          const gl = chartUnderTest.getCanvas().getContext("webgl2"),
+            rgba = new Uint8Array(4);
+          gl.readPixels(
+            Math.floor(gl.drawingBufferWidth / 2),
+            Math.floor(gl.drawingBufferHeight / 2),
+            1,
+            1,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            rgba,
+          );
+          resolve([...rgba]);
+        });
+        chartUnderTest.triggerRepaint();
+      }),
+  );
 }
 
 test("desktop Field Atlas compares actual records and keeps map, left picker and right details visible", async ({
@@ -97,9 +131,17 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
     width: 428,
   });
   await expect(page.locator("#field-explore")).toBeHidden();
-  await expect(
-    page.locator('#field-map svg[viewBox="0 0 1850 1630"]'),
-  ).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          !!window.chartUnderTest?.getCanvas().getContext("webgl2") &&
+          chartUnderTest.queryRenderedFeatures(undefined, {
+            layers: ["region-land"],
+          }).length > 0,
+      ),
+    )
+    .toBe(true);
   await page.locator("#field-query").fill("Lobos");
   await page.screenshot({ path: info.outputPath("desktop-explore.png") });
   await page.locator("#field-clear").click();
@@ -175,9 +217,24 @@ test("native chart reads the recorded cell, and changing account clears the deta
   await expect(page.locator("#field-chart-status")).toContainText(
     "-19.8 m LAT",
   );
-  await expect(
-    page.locator("#field-map .field-native canvas").first(),
-  ).toBeVisible();
+  await expect(page.locator("#field-map .maplibregl-canvas")).toBeVisible();
+  const color = await gpuPixel(page);
+  // The actual GPU pixel at this recorded cell, not just text in the legend.
+  for (const [i, v] of [141, 199, 183, 255].entries())
+    expect(Math.abs(color[i] - v)).toBeLessThan(3);
+  await page.evaluate(() => {
+    const gl = chartUnderTest.getCanvas().getContext("webgl2");
+    window.lossUnderTest = gl.getExtension("WEBGL_lose_context");
+    lossUnderTest.loseContext();
+  });
+  await expect(page.locator("#field-chart-status")).toContainText(
+    "WebGL chart interrupted",
+  );
+  await page.evaluate(() => lossUnderTest.restoreContext());
+  await expect(page.locator("#field-chart-status")).toContainText(
+    "-19.8 m LAT",
+  );
+  await expect.poll(() => gpuPixel(page)).toEqual(color);
   await page.locator("#field-area").click();
   await page.locator("#field-open-detail").click();
   await page.locator("#field-account").click();
@@ -190,7 +247,63 @@ test("native chart reads the recorded cell, and changing account clears the deta
   await expect(page.locator("#field-count")).toHaveText("No dives in view");
   await expect(page.locator("#field-detail")).toBeHidden();
   await expect(page.locator("#field-map .field-pin")).toHaveCount(0);
-  await expect(page.locator("#field-chart-status")).toHaveText("");
+  await expect(page.locator("#field-chart-status")).not.toContainText("LAT");
+  expect(
+    await page.evaluate(() => chartUnderTest.getCenter().toArray()),
+  ).toEqual([0, 18]);
+});
+
+test("fitting and selecting visible sites works across the date line; polar dives stay in Find", async ({
+  page,
+}) => {
+  await open(
+    page,
+    1000,
+    700,
+    [
+      ["East", 179.96, 12],
+      ["West", -179.97, 12],
+      ["Pole", 20, 89],
+    ],
+    [0, 1, 2],
+  );
+  await expect(page.locator("#field-count")).toHaveText("2 dives in view");
+  expect(
+    await page.evaluate(
+      () =>
+        chartUnderTest.getBounds().getEast() -
+        chartUnderTest.getBounds().getWest(),
+    ),
+  ).toBeLessThan(2);
+  await expect(page.locator("#field-notice")).toContainText("85.05");
+  await page.locator("#field-area").click();
+  await expect(page.locator("#field-picked")).toHaveText("2 selected");
+  await page.locator("#field-query").fill("Pole");
+  await expect(page.locator("#field-rows")).toContainText("Pole");
+});
+
+test("without WebGL2 the logbook, comparison and Settings remain available", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return type.includes("webgl") ? null : get.call(this, type, ...args);
+    };
+  });
+  await open(page, 390, 785);
+  await expect(page.locator("#field-chart-status")).toContainText(
+    "WebGL 2 chart unavailable",
+  );
+  await expect(page.locator("#field-area")).toBeDisabled();
+  await page.locator("#field-find").click();
+  await page.locator("#field-rows input").first().check();
+  await page.locator("#field-open-detail").click();
+  await expect(page.locator("#field-detail")).toContainText("Depth profile");
+  await page.locator("#field-detail-back").click();
+  await page.locator("#field-done").click();
+  await page.locator("#field-settings").click();
+  await expect(page.locator("#field-go-upload")).toBeVisible();
 });
 
 test("outside the regional extract a failed tile is not invented land or depth", async ({
@@ -201,11 +314,57 @@ test("outside the regional extract a failed tile is not invented land or depth",
   );
   await open(page, 800, 600, [["Pacific site", -151.5, -16.5]], [0]);
   await expect(page.locator("#field-chart-status")).toContainText(
-    "No bundled bathymetry here",
+    "basemap tiles unavailable",
   );
   await expect(page.locator("#field-chart-status")).toContainText(
-    "tiles unavailable",
+    "Ocean bathymetry unavailable",
   );
+  await page.context().setOffline(true);
+  await expect(page.locator("#field-chart-status")).toContainText("Offline");
   await expect(page.locator("#field-inspect")).toBeHidden();
   await expect(page.locator("#field-reticle")).toBeHidden();
+});
+
+test("live NOAA grid is drawn by WebGL in three basins and refines off Monterey", async ({
+  page,
+}) => {
+  test.skip(
+    process.env.LIVE_OCEAN_TILES !== "1",
+    "Explicit opt-in: public internet services; no private dive coordinates.",
+  );
+  await open(page, 520, 460, [], [], { liveChart: true });
+  await page.waitForFunction(() =>
+    window.chartUnderTest?.getLayer("field-bathymetry"),
+  );
+  for (const [center, zoom, source, min, max] of [
+    [[-35, 0], 6, "ETOPO", 4000, 5000],
+    [[-145, 0], 8, "ETOPO", 3600, 4800],
+    [[75, -20], 8, "ETOPO", 4200, 5000],
+    [[-122.025, 36.78], 12, "Monterey", 900, 1100],
+    [[-122.025, 36.78], 15, "Monterey", 900, 1100],
+  ]) {
+    await page.evaluate(
+      ({ center, zoom }) => chartUnderTest.jumpTo({ center, zoom }),
+      { center, zoom },
+    );
+    const status = page.locator("#field-chart-status");
+    await expect(status).toContainText(source, { timeout: 25000 });
+    const depth = Number(
+      (await status.textContent())
+        .match(/([\d,]+) m below/)[1]
+        .replaceAll(",", ""),
+    );
+    expect(depth).toBeGreaterThan(min);
+    expect(depth).toBeLessThan(max);
+    // The local paper/sea/transparent fallback is never blue at this intensity.
+    await expect
+      .poll(
+        async () => {
+          const [r, g, b] = await gpuPixel(page);
+          return r < 100 && b > g && g > r;
+        },
+        { timeout: 20000 },
+      )
+      .toBe(true);
+  }
 });

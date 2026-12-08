@@ -1,4 +1,12 @@
-import { attachChart } from "./field-cartography.js";
+import {
+  attachChart,
+  chartMap,
+  diagonalMetres,
+  inViewport,
+  latitudeLimit,
+  siteBounds,
+  siteMarker,
+} from "./field-cartography.js";
 import { drawFieldProfile } from "./field-profile.js";
 
 const by = (id) => document.getElementById(`field-${id}`);
@@ -34,7 +42,7 @@ export function createFieldAtlas(navigate) {
   const picks = new Set(),
     markers = new Map();
   let map,
-    layer,
+    unavailable = false,
     dives = [],
     profiles = new Map(),
     locations = new Map(),
@@ -48,46 +56,60 @@ export function createFieldAtlas(navigate) {
     lastBoundsKey = "";
   function fit(opening = false) {
     if (!map || !map.getContainer().clientWidth) return;
-    const coords = [...groups.values()].map((g) => g.latlng);
+    const coords = [...groups.values()].map((g) => g.coords);
     if (coords.length) {
-      const bounds = L.latLngBounds(coords),
-        size = map.getSize();
+      const bounds = siteBounds(coords),
+        { clientWidth: w, clientHeight: h } = map.getContainer();
       if (
         opening &&
         mobile.matches &&
         coords.length > 1 &&
-        bounds.getNorthEast().distanceTo(bounds.getSouthWest()) < 60000
+        bounds[1][0] - bounds[0][0] < 180 &&
+        diagonalMetres(bounds) < 60000
       ) {
         // Start near the median logged dive on narrow screens; Fit always reveals every site.
+        const midLng = (bounds[0][0] + bounds[1][0]) / 2;
         const points = [...groups.values()].flatMap((g) =>
-          g.dives.map(() => g.latlng),
+          g.dives.map(() => [
+            g.coords[0] + 360 * Math.round((midLng - g.coords[0]) / 360),
+            g.coords[1],
+          ]),
         );
         const median = (axis) => {
           const values = points.map((p) => p[axis]).sort((a, b) => a - b),
             mid = (values.length - 1) / 2;
           return (values[Math.floor(mid)] + values[Math.ceil(mid)]) / 2;
         };
-        map.setView([median(0), median(1)], 12, { animate: false });
+        map.jumpTo({ center: [median(0), median(1)], zoom: 11 });
+      } else if (coords.length === 1) {
+        map.jumpTo({ center: coords[0], zoom: 11.75 });
       } else
         map.fitBounds(bounds, {
-          padding: [Math.min(220, size.x * 0.15), Math.min(120, size.y * 0.15)],
-          maxZoom: 12.75,
-          animate: false,
+          padding: {
+            left: Math.min(220, w * 0.15),
+            right: Math.min(220, w * 0.15),
+            top: Math.min(120, h * 0.15),
+            bottom: Math.min(120, h * 0.15),
+          },
+          maxZoom: 11.75,
+          duration: 0,
         });
-    } else map.setView([18, 0], 2, { animate: false });
+    } else map.jumpTo({ center: [0, 18], zoom: 1 });
     fitPending = false;
   }
   function visibleGroups() {
-    return map
-      ? [...groups.values()].filter((g) => map.getBounds().contains(g.latlng))
-      : [];
+    if (!map) return [];
+    const bounds = map.getBounds();
+    return [...groups.values()].filter((g) => inViewport(bounds, g.coords));
   }
   function summary() {
     const visible = visibleGroups(),
       count = visible.reduce((sum, g) => sum + g.dives.length, 0);
     by("count").textContent = count
       ? `${count} ${count === 1 ? "dive" : "dives"} in view`
-      : "No dives in view";
+      : unavailable
+        ? "Map unavailable · Find dives"
+        : "No dives in view";
     by("sites").textContent =
       visible.length === 1
         ? visible[0].label
@@ -181,23 +203,21 @@ export function createFieldAtlas(navigate) {
     }
   }
   function rebuildMarkers() {
-    if (!layer) return;
-    layer.clearLayers();
+    if (!map) return;
+    for (const marker of markers.values()) marker.remove();
     markers.clear();
     for (const g of groups.values()) {
-      const content = document.createElement("div");
+      const content = document.createElement("button");
+      content.type = "button";
+      content.className = "field-pin";
+      content.title = g.label;
       text("span", "", content, "dot");
       text("span", g.label, content, "pin-label");
-      const marker = L.marker(g.latlng, {
-        title: g.label,
-        icon: L.divIcon({
-          className: "field-pin",
-          html: content,
-          iconSize: [38, 38],
-          iconAnchor: [19, 19],
-        }),
-      });
-      marker.on("click", () => pickGroup(g, marker.getElement())).addTo(layer);
+      const marker = siteMarker(map, g.coords, content);
+      content.onclick = (event) => {
+        event.stopPropagation();
+        pickGroup(g, content);
+      };
       markers.set(g.key, marker);
     }
     paintMarkers();
@@ -430,8 +450,8 @@ export function createFieldAtlas(navigate) {
     "header button:last-child",
   ).onclick = closeDetail;
   chooser.querySelector("button").onclick = closeChoice;
-  by("plus").onclick = () => map.zoomIn();
-  by("minus").onclick = () => map.zoomOut();
+  by("plus").onclick = () => map?.zoomIn({ duration: 200 });
+  by("minus").onclick = () => map?.zoomOut({ duration: 200 });
   by("fit").onclick = () => fit();
   document.addEventListener("keydown", (event) => {
     if (
@@ -472,31 +492,30 @@ export function createFieldAtlas(navigate) {
   });
   return {
     show() {
-      if (!map) {
-        map = L.map(by("map"), {
-          zoomControl: false,
-          attributionControl: false,
-          minZoom: 2,
-          maxZoom: 18,
-          zoomSnap: 0.05,
-          zoomDelta: 1,
-          maxBounds: [
-            [-85, -180],
-            [85, 180],
-          ],
-          maxBoundsViscosity: 1,
-        }).setView([18, 0], 2);
-        layer = L.layerGroup().addTo(map);
+      if (!map && !unavailable) {
+        try {
+          map = chartMap(by("map"));
+        } catch (error) {
+          unavailable = true;
+          console.warn("Field Atlas WebGL initialization failed", error);
+          const status = by("chart-status");
+          status.parentElement.hidden = false;
+          status.parentElement.querySelector("small").hidden = true;
+          status.textContent =
+            "WebGL 2 chart unavailable on this device. Use Find to explore your logbook.";
+          by("depth-title").textContent = "Chart unavailable";
+          by("inspect").hidden = true;
+          for (const control of ["plus", "minus", "fit"])
+            by(control).disabled = true;
+          sync();
+          return;
+        }
         attachChart(map, by("chart-status"));
-        L.control.scale({ position: "bottomleft", imperial: false }).addTo(map);
-        map.on("moveend zoomend", () => {
-          summary();
-          paintMarkers();
-        });
+        map.on("moveend", summary);
         map.on("click", closeChoice);
         rebuildMarkers();
       }
-      map.invalidateSize({ pan: false });
+      map?.resize();
       if (fitPending) fit(true);
       sync();
     },
@@ -521,14 +540,19 @@ export function createFieldAtlas(navigate) {
       locations = new Map(mappings.map((m) => [m.key, m]));
       profiles = new Map(profileRecords.map((p) => [p.diveId, p.samples]));
       groups = new Map();
+      let polarSites = false;
       for (const d of dives) {
         const loc = locations.get(d.mappingKey);
         if (!loc) continue;
+        if (Math.abs(loc.latitude) > latitudeLimit) {
+          polarSites = true;
+          continue;
+        }
         if (!groups.has(loc.key))
           groups.set(loc.key, {
             key: loc.key,
             label: loc.site || name(d),
-            latlng: [loc.latitude, loc.longitude],
+            coords: [loc.longitude, loc.latitude],
             dives: [],
           });
         groups.get(loc.key).dives.push(d);
@@ -536,7 +560,7 @@ export function createFieldAtlas(navigate) {
       const ids = new Set(dives.map((d) => d.id));
       for (const id of picks) if (!ids.has(id)) picks.delete(id);
       const key = JSON.stringify(
-        [...groups.values()].map((g) => [g.key, ...g.latlng]),
+        [...groups.values()].map((g) => [g.key, ...g.coords]),
       );
       if (key !== lastBoundsKey) {
         fitPending = true;
@@ -547,14 +571,30 @@ export function createFieldAtlas(navigate) {
       if (!cloud.online && cloud.revision !== null) {
         notice.textContent = "Offline library · Read only";
         notice.onclick = openAccount;
+      } else if (
+        cloud.session.status === "access_unavailable" ||
+        (!cloud.online &&
+          cloud.session.user &&
+          ["approved", "owner"].includes(cloud.session.status))
+      ) {
+        notice.textContent = "Library access unavailable · Account";
+        notice.onclick = openAccount;
       } else if (!["approved", "owner"].includes(cloud.session.status)) {
-        notice.textContent = cloud.session.user
-          ? "Owner invitation required · Account"
-          : "Sign in with Microsoft";
+        notice.textContent =
+          cloud.session.status === "unverified"
+            ? cloud.busy
+              ? "Checking Microsoft sign-in…"
+              : "Sign-in status unavailable · Account"
+            : cloud.session.user
+              ? "Owner invitation required · Account"
+              : "Sign in with Microsoft";
         notice.onclick = openAccount;
       } else if (!dives.length) {
         notice.textContent = "Your library is empty · Add dives in Settings";
         notice.onclick = () => openSettings();
+      } else if (polarSites) {
+        notice.textContent = "Sites beyond 85.05° N/S · Use Find";
+        notice.onclick = () => openPicker();
       } else if (!groups.size) {
         notice.textContent = "No mapped sites · Find dives or add coordinates";
         notice.onclick = () => openPicker();

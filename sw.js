@@ -1,4 +1,4 @@
-const CACHE_NAME = "diveatlas-shell-v39";
+const CACHE_NAME = "diveatlas-shell-v40";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -8,6 +8,11 @@ const APP_SHELL = [
   "./chart/fuerteventura.json",
   "./chart/world-land.json",
   "./vendor/field-vector.js",
+  "./vendor/maplibre-gl.mjs",
+  "./vendor/maplibre-gl-worker.mjs",
+  "./vendor/maplibre-gl.css",
+  "./src/field-region.js",
+  "./src/field-bathymetry.js",
   "./src/field-atlas.js",
   "./src/field-cartography.js",
   "./src/field-profile.js",

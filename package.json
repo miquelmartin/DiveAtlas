@@ -23,6 +23,7 @@
     "jose": "6.2.18"
   },
   "devDependencies": {
+    "maplibre-gl": "6.20.0",
     "@mapbox/vector-tile": "2.0.4",
     "esbuild": "0.28.1",
     "pbf": "4.0.1",

@@ -64,7 +64,7 @@ secret-management path:
 The template supplies `LIBRARY_STORAGE_URL`, `AZURE_CLIENT_ID`, and the
 identity-based `AzureWebJobsStorage__*` settings. Never commit credentials or
 put real settings in `local.settings.json` under version control. Missing owner
-or identity configuration fails closed with API 503 for access-dependent endpoints. A verified absence of a session can return anonymous status without an owner; it grants no access. First login, email address,
+or identity configuration fails closed for access-dependent endpoints. Session discovery reports an absent cookie as anonymous; a verified caller whose access cannot be checked gets `access_unavailable` and can still sign out. Neither state grants library access. First login, email address,
 display name, CLI account and token-supplied roles never establish ownership.
 Only the configured verified tenant/object pair is the owner.
 
@@ -97,7 +97,7 @@ Every cookie-authenticated mutation requires an exact matching `Origin` and
 | `GET /api/auth/login` | Redirect to Microsoft; fixed callback, no arbitrary return URL |
 | `GET /api/auth/identity` | Show only the verified caller's tenant/object IDs after Microsoft sign-in; assigns no role |
 | `POST /api/auth/logout` | Expire local app session; `{status:"unauthenticated"}` |
-| `GET /api/session` | `{status,user,csrfToken}`; status is `unauthenticated`, `uninvited`, `approved`, `owner` or `denied`; user is `null` or `{id,name}` |
+| `GET /api/session` | `{status,user,csrfToken}`; status is `unauthenticated`, `access_unavailable`, `uninvited`, `approved`, `owner` or `denied`; user is `null` or `{id,name}` |
 | `POST /api/access/redeem` | `{token}`; consume one owner-issued, seven-day invitation and return `{status:"approved"}` |
 | `GET /api/admin/access` | Owner only: `{users,invitations}`; invitation secrets are never returned |
 | `POST /api/admin/invitations` | Owner only, `{}`; return `{token,expiresAt}` once |

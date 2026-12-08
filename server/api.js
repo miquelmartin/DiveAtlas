@@ -34,13 +34,19 @@ export function createApi({ loadAccess, auth, origin, log = console.error }) {
       if (!session && path === "/api/session" && method === "GET") {
         return respond(200, { status: "unauthenticated", user: null, csrfToken: null });
       }
-      const { ownerId, store } = loadAccess();
-      if (!ownerId || !store) throw new Error("Explicit owner and library storage are required");
-      let access;
-      if (session) {
-        access = session.user.id === ownerId
-          ? { status: "owner", ...session.user }
-          : (await store.getUser(session.user.id)) ?? { ...session.user, status: "uninvited" };
+      let ownerId, store, access;
+      try {
+        ({ ownerId, store } = loadAccess());
+        if (!ownerId || !store) throw new Error("Explicit owner and library storage are required");
+        if (session) {
+          access = session.user.id === ownerId
+            ? { status: "owner", ...session.user }
+            : (await store.getUser(session.user.id)) ?? { ...session.user, status: "uninvited" };
+        }
+      } catch (error) {
+        if (!session || path !== "/api/session" || method !== "GET") throw error;
+        log("Session verified but library access unavailable", { name: error.name, code: error.code });
+        return respond(200, { status: "access_unavailable", user: session.user, csrfToken: session.csrfToken });
       }
       if (path === "/api/session" && method === "GET") {
         return respond(200, {

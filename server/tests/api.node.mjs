@@ -58,13 +58,19 @@ beforeEach(() => {
   handler = createApi({ loadAccess: () => ({ store, ownerId: "owner" }), auth, origin, log: () => {} });
 });
 
-test("owner bootstrap permits only anonymous session discovery, not library or authenticated access",async()=>{
-  const handle=createApi({ origin, auth:{session:async r=>r.headers.has("x-test-user")?{user:{id:"caller"}}:null},
-    loadAccess:()=>{throw new Error("Owner not configured");},log:()=>{} });
-  const request=(path,signedIn=false)=>handle(new Request(`${origin}/api/${path}`,{headers:signedIn?{"x-test-user":"caller"}:{}}));
-  assert.deepEqual((await request("session")).jsonBody,{status:"unauthenticated",user:null,csrfToken:null});
-  for(const [path,signedIn] of [["session",true],["library",false],["library",true],["admin/access",true]]){
-    assert.equal((await request(path,signedIn)).status,503);
+test("owner bootstrap and access-store outages preserve verified identity but grant no access", async () => {
+  const signedIn = { user: { id: "caller", name: "Diver" }, csrfToken: "logout-token" };
+  const fail = () => { throw new Error("Access unavailable"); };
+  for (const loadAccess of [fail, () => ({ ownerId: "owner", store: { getUser: fail } })]) {
+    const handle = createApi({ origin, auth: { session: async r => r.headers.has("x-test-user") ? signedIn : null }, loadAccess, log: () => {} });
+    const request = (path, user = false, method = "GET") => handle(new Request(`${origin}/api/${path}`, { method, headers: user ? { "x-test-user": "caller" } : {} }));
+    assert.deepEqual((await request("session")).jsonBody, { status: "unauthenticated", user: null, csrfToken: null });
+    const response = await request("session", true);
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.jsonBody, { status: "access_unavailable", ...signedIn });
+    for (const [path, method] of [["library","GET"],["admin/access","GET"],["sources","PUT"],["access/redeem","POST"],["admin/invitations","POST"]]) {
+      assert.equal((await request(path, true, method)).status, 503);
+    }
   }
 });
 

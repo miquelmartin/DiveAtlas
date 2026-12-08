@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import { elevationAt } from "../src/field-cartography.js";
+import { elevationAt } from "../src/field-region.js";
 
 it("keeps the approved source geometry and reads only measured native cells inside the extract", async () => {
   const [bytes, geometry] = await Promise.all(

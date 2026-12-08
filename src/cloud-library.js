@@ -21,6 +21,8 @@ export class ApiError extends Error {
   }
 }
 
+class NetworkError extends Error {}
+
 export class CloudLibrary {
   constructor({ fetcher = globalThis.fetch.bind(globalThis), cache = new CloudCache(), onChange = () => {} } = {}) {
     this.fetcher = fetcher;
@@ -68,10 +70,16 @@ export class CloudLibrary {
     }
     if (file) headers["X-Source-Name"] = encodeURIComponent(file.name);
     if (revision !== undefined) headers["If-Match"] = revision;
-    const response = await this.fetcher(path, {
-      method, headers, credentials: "same-origin", cache: "no-store",
-      ...(file ? { body: file } : body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    let response;
+    try {
+      response = await this.fetcher(path, {
+        method, headers, credentials: "same-origin", cache: "no-store",
+        ...(file ? { body: file } : body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch (error) {
+      if (error instanceof TypeError) throw new NetworkError(error.message, { cause: error });
+      throw error;
+    }
     if (response.status === 401 || response.status === 403) {
       await this.forget("Sign-in or access is no longer valid. Cached data has been removed.");
     }
@@ -88,8 +96,9 @@ export class CloudLibrary {
     const epoch = this.epoch;
     const session = await this.request("/api/session");
     if (this.epoch !== epoch) throw new Error("Account changed while verifying. Refresh to sign in again.");
-    if (!["unauthenticated", "uninvited", "approved", "owner", "denied"].includes(session.status) ||
-        (session.status !== "unauthenticated" && typeof session.user?.id !== "string")) {
+    if (!["unauthenticated", "uninvited", "approved", "owner", "denied", "access_unavailable"].includes(session.status) ||
+        (session.status === "unauthenticated" ? session.user !== null || session.csrfToken !== null
+          : !session.user?.id || typeof session.user.id !== "string" || typeof session.csrfToken !== "string")) {
       throw new Error("Invalid session response");
     }
     if (previousId && previousId !== session.user?.id) {
@@ -113,11 +122,14 @@ export class CloudLibrary {
     this.message = "Checking sign-in and refreshing cloud library...";
     this.onChange();
     let epoch = this.epoch;
+    let verified = false;
     try {
       const session = await this.verifySession();
+      verified = true;
       epoch = this.epoch;
       if (!["approved", "owner"].includes(session.status)) {
-        this.message = session.status === "uninvited" ? "An invitation from the owner is required. Enter your invitation token below."
+        this.message = session.status === "access_unavailable" ? "Signed in with Microsoft. Library access cannot be verified yet. Refresh once setup or service is available."
+          : session.status === "uninvited" ? "An invitation from the owner is required. Enter your invitation token below."
           : session.status === "denied" ? "Access has been revoked. A new owner-issued invitation is required."
             : "Sign in with Microsoft to access your private library.";
         return;
@@ -139,10 +151,13 @@ export class CloudLibrary {
       this.message = "Cloud library up to date. Changes require a connection.";
     } catch (error) {
       this.online = false;
+      if (!verified && this.epoch === epoch) {
+        this.session = { status: "unverified", user: null, csrfToken: null };
+      }
       const cached = await this.cache.read();
-      if (cached && this.epoch === epoch &&
-          (!this.session.user || this.session.user.id === cached.user.id) &&
-          !(error instanceof ApiError && [401, 403].includes(error.status))) {
+      if (cached && error instanceof NetworkError && this.epoch === epoch &&
+          ["unverified", "approved", "owner"].includes(this.session.status) &&
+          (!this.session.user || this.session.user.id === cached.user.id)) {
         validateBackup(cached.backup);
         this.backup = cached.backup;
         this.revision = cached.revision;
@@ -253,14 +268,14 @@ export class CloudLibrary {
   async signOut() {
     try {
       await this.request("/api/auth/logout", { method: "POST", body: {} });
-      await this.forget();
     } catch (error) {
-      if (error.status === 401) {
-        await this.forget();
-        return;
+      if (error.status !== 401) {
+        await this.forget("Local cache removed, but server sign-out is unconfirmed. Reconnect and sign out again.");
+        throw new Error(this.message);
       }
-      await this.forget("Local cache removed, but server sign-out is unconfirmed. Reconnect and sign out again.");
-      throw new Error(this.message);
     }
+    await this.forget();
+    this.session = { status: "unauthenticated", user: null, csrfToken: null };
+    this.onChange();
   }
 }

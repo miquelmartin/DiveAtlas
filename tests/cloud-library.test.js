@@ -85,12 +85,30 @@ describe("cloud-authoritative libraries", () => {
       if (user === "b") throw new TypeError("Unavailable");
       return response({ backup: empty(), revision: "a1" });
     });
+
     await cloud.refresh();
     user = "b";
     await cloud.refresh();
     expect(cloud.session.user.id).toBe("b");
     expect(cloud.revision).toBeNull();
     expect(await cache.read()).toBeUndefined();
+  });
+
+  it("does not mistake a failed or malformed session response for offline permission or a verified login", async () => {
+    const { cloud, fetcher } = client(path => response(path === "/api/session" ? account() : { backup: empty(), revision: "r1" }));
+    await cloud.refresh();
+    for (const invalid of [response({error:{message:"Session verification failed"}},503), response({...account(),status:"unauthenticated"})]) {
+      fetcher.mockResolvedValueOnce(invalid);
+      await cloud.refresh();
+      expect(cloud.session.user).toBeNull();
+      expect(cloud.revision).toBeNull();
+      expect(cloud.writable).toBe(false);
+    }
+    fetcher.mockResolvedValueOnce(response(account())).mockResolvedValueOnce(response({error:{message:"Storage unavailable"}},503));
+    await cloud.refresh();
+    expect(cloud.session.user.id).toBe("a");
+    expect(cloud.revision).toBeNull();
+    expect(cloud.writable).toBe(false);
   });
 
   it("clears cached data on revocation and on offline sign-out", async () => {
