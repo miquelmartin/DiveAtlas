@@ -1,0 +1,10 @@
+# Field Atlas map data
+
+The global overview in `world-land.json` is [Natural Earth 1:110m land](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_land.geojson), public domain. The detailed worldwide basemap is drawn from live Shortbread vector tiles at `https://tiles.versatiles.org/tiles/osm/{z}/{x}/{y}`. It sends tile indices, not dive records. The local decoder is built with `node scripts/bundle-field-vector.mjs` after `npm ci`; dependency notices are in `vendor/field-vector-LICENSE.txt`.
+
+The two regional extracts are from the approved northern Fuerteventura chart:
+
+- `fuerteventura.json`: Mercator paths on an 1850 × 1630 frame, west −14.135°, north 28.88°, at 4000 units per projected degree. Coastline, land cover, settlements and roads © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) via [VersaTiles](https://versatiles.org/), under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The numbered paths are generalised EMODnet bathymetric contours, not native cell measurements.
+- `fuerteventura.f32`: unmodified sample values from [EMODnet Digital Bathymetry 2024](https://doi.org/10.12770/cf51df64-56f9-4a99-b1aa-36b8d7b743a1). European Union; EMODnet High Resolution Seabed Mapping project (IV); [terms](https://emodnet.ec.europa.eu/en/terms-use-emodnet-online-services-data-and-data-products), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cropped from the [official elevation grid](https://erddap.emodnet.eu/erddap/griddap/bathymetry_dtm_2024.html), then reprojected and colour-styled on display. Little-endian float32 metres relative to LAT; **449 columns × 353 rows**, west-to-east, south-to-north, row-major. Outer southwest edge is (−14.137500000016706°, 28.514583333322747°); step is 1/960° on each axis. NaN means unavailable, not zero.
+
+The vector and native-grid extents differ. Neither represents global bathymetric coverage. Cell spacing is not survey accuracy. **Not for navigation or safety at sea.**

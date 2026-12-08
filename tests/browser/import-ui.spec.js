@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { mockCloud } from "./cloud-api.js";
 
 const representative = join(process.cwd(), "tests", "fixtures", "representative.uddf");
 const malformed = join(process.cwd(), "tests", "fixtures", "malformed.uddf");
@@ -22,6 +23,7 @@ async function openAppMenu(page) {
 }
 
 test.beforeEach(async ({ page }) => {
+  await mockCloud(page);
   await page.route("https://gc.zgo.at/count.js", (route) =>
     route.fulfill({
       contentType: "application/javascript",
@@ -36,17 +38,18 @@ test.beforeEach(async ({ page }) => {
 async function openProductionShell(page) {
   const errors = [];
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    if (message.type() === "error") errors.push(`${message.text()} (${message.location().url})`);
   });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload();
+  await expect(page.locator("#workspace")).toHaveAttribute("aria-busy","false");
+  await page.locator("#field-settings").click();
+  await page.locator("#field-go-data").click();
   await expect(page.locator("#dive-selection-status")).toHaveText(
     "No dive files selected.",
   );
-  await expect(page.locator("#welcome-dialog")).toBeVisible();
-  await page.getByRole("button", { name: "Let's go!" }).click();
   const appMenu = await openAppMenu(page);
   await expect(appMenu.getByRole("button", { name: "Auto" })).toHaveAttribute(
     "aria-pressed",
@@ -74,17 +77,22 @@ async function openProductionShell(page) {
   await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
   await expect(page.locator(".app-brand img")).toHaveJSProperty("complete", true);
   expect(await page.locator(".app-brand img").evaluate((image) => image.naturalWidth)).toBe(192);
+  await (await openAppMenu(page)).getByRole("button", { name: "Settings" }).click();
+  await expect(page.locator("#settings-workspace")).toBeVisible();
   return errors;
 }
 
-test("empty libraries open the data workspace with a dismissible welcome dialog", async ({
+test("empty libraries open Field Atlas with help accessible from Settings", async ({
   page,
 }) => {
   const goatCounterScript = page.waitForRequest("https://gc.zgo.at/count.js");
   await page.goto("/");
   await expect((await goatCounterScript).url()).toBe("https://gc.zgo.at/count.js");
   const dialog = page.locator("#welcome-dialog");
-  await expect(page.locator("#data-workspace")).toBeVisible();
+  await expect(page.locator("#atlas-workspace")).toBeVisible();
+  await expect(page.locator("#field-notice")).toContainText("Your library is empty");
+  await page.locator("#field-settings").click();
+  await page.locator("#field-help").click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("This is your Dive Atlas");
   await expect(dialog).toContainText("DiveAtlas needs two inputs:");
@@ -112,7 +120,7 @@ test("empty libraries open the data workspace with a dismissible welcome dialog"
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(screenshotDialog).not.toBeVisible();
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("no dive files or dive records are ever sent");
+  await expect(dialog).toContainText("private cloud library");
   await expect(dialog.getByRole("link", { name: "privacy notice" })).toHaveAttribute(
     "href",
     "PRIVACY.md",
@@ -134,11 +142,15 @@ test("empty libraries open the data workspace with a dismissible welcome dialog"
   await page.mouse.click(2, 2);
   await expect(dialog).not.toBeVisible();
   await page.reload();
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await page.locator("#field-settings").click();
+  await page.locator("#field-help").click();
   await page.getByRole("button", { name: "Close welcome dialog" }).click();
   await expect(dialog).not.toBeVisible();
   await page.reload();
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await page.locator("#field-settings").click();
+  await page.locator("#field-help").click();
   await page.getByRole("button", { name: "Let's go!" }).click();
   await expect(dialog).not.toBeVisible();
 });
@@ -165,31 +177,11 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
   await expect(page.locator("#mapping-count")).toHaveText("2");
   await expect(page.locator("#mapping-table-body")).toContainText("Blue Wall");
   await expect(page.locator("#mapping-table-body")).toContainText("Spain");
-  const dataHierarchy = await page.locator("#data-workspace").evaluate((workspace) => ({
-    metricsBeforeImports: Boolean(
-      workspace.querySelector(".summary-grid").compareDocumentPosition(
-        workspace.querySelector(".import-section"),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ),
-    importSectionIsCard: workspace.querySelector(".import-section").classList.contains("card"),
-    importCards: workspace.querySelectorAll(".import-section > .import-grid > .card").length,
-    clearAllInMaintenance:
-      workspace.querySelector(".maintenance-danger #clear-all-data") !== null,
-  }));
-  expect(dataHierarchy).toEqual({
-    metricsBeforeImports: true,
-    importSectionIsCard: false,
-    importCards: 2,
-    clearAllInMaintenance: true,
-  });
-  const dataCardHeadings = await page.locator(".data-table-grid > .card h3").allTextContents();
-  expect(dataCardHeadings.indexOf("Known locations")).toBeLessThan(
-    dataCardHeadings.indexOf("Imported dives"),
-  );
-  const tableCards = await page.locator(".data-table-grid > .card").evaluateAll((cards) =>
-    cards.map((card) => card.getBoundingClientRect().top),
-  );
-  expect(Math.abs(tableCards[0] - tableCards[1])).toBeLessThan(2);
+  await expect(page.locator("#settings-workspace #mapping-table-body")).toBeVisible();
+  await expect(page.locator("#settings-workspace #mapping-search")).toBeVisible();
+  await expect(page.locator("#settings-workspace #unmatched-heading")).toBeVisible();
+  await expect(page.locator("#settings-workspace #coordinate-file")).toBeVisible();
+  await expect(page.locator("#data-workspace #dive-files, #data-workspace #mapping-heading")).toHaveCount(0);
   await page.locator("#coordinate-file").setInputFiles({
     name: "updated-mappings.csv",
     mimeType: "text/csv",
@@ -206,7 +198,7 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
   await expect(page.locator("#dive-import-results")).toContainText("malformed XML");
   await (await openAppMenu(page)).getByRole("button", { name: "View" }).click();
   await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
-  await expect(page.locator(".leaflet-marker-icon")).toHaveCount(1);
+  await expect(page.locator("#map .leaflet-marker-icon")).toHaveCount(1);
   await (await openAppMenu(page)).getByRole("button", { name: "Dark" }).click();
   await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -234,6 +226,8 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
   ]);
   await page.reload();
   await expect(page.locator("#welcome-dialog")).not.toBeVisible();
+  await page.locator("#field-settings").click();
+  await page.locator("#field-go-view").click();
   const restoredMenu = await openAppMenu(page);
   await expect(restoredMenu.getByRole("button", { name: "Dark" })).toHaveAttribute(
     "aria-pressed",
@@ -245,7 +239,7 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
     "aria-pressed",
     "true",
   );
-  await expect(page.locator(".leaflet-marker-icon")).toHaveCount(1);
+  await expect(page.locator("#map .leaflet-marker-icon")).toHaveCount(1);
   await restoredMenu.getByRole("button", { name: "Auto" }).click();
   expect(await page.evaluate(() => localStorage.getItem("diveatlas-theme"))).toBeNull();
   await (await openAppMenu(page)).getByRole("button", { name: "Data" }).click();
@@ -286,6 +280,7 @@ test("mobile file selection imports and the three view panels stack", async ({ p
   ]);
   await coordinateChooser.setFiles(sampleMappings);
   await expect(page.locator("#coordinate-import-results")).toContainText("2 mapping(s) added");
+  await (await openAppMenu(page)).getByRole("button", { name: "Data" }).click();
   const backupPicker = page.locator("#backup-file");
   await expect(backupPicker).toBeVisible();
   const [backupChooser] = await Promise.all([
@@ -298,7 +293,7 @@ test("mobile file selection imports and the three view panels stack", async ({ p
     buffer: Buffer.from("{}"),
   });
   await expect(page.locator("#restore-backup")).toBeEnabled();
-  const dataColumns = await page.locator(".data-table-grid").evaluate(
+  const dataColumns = await page.locator("#data-workspace .data-table-grid").evaluate(
     (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length,
   );
   expect(dataColumns).toBe(1);
@@ -530,7 +525,7 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
     .click();
   await page.locator("#map").click({ position: { x: 10, y: 10 } });
   await expect(page.locator(".marker-cluster")).toHaveCount(1);
-  await expect(page.locator(".leaflet-marker-icon:not(.marker-cluster)")).toHaveCount(1);
+  await expect(page.locator("#map .leaflet-marker-icon:not(.marker-cluster)")).toHaveCount(1);
   await expect(page.locator(".dive-map-marker")).toHaveCount(1);
   await expect(page.locator(".dive-map-marker")).toHaveText("");
   await expect(page.locator('.leaflet-tile[src*="server.arcgisonline.com"]').first()).toBeAttached();
@@ -1071,7 +1066,7 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
     page.locator("#map").boundingBox(),
     page.locator(".dive-map-marker").boundingBox(),
   ]);
-  await page.locator(".leaflet-marker-icon").evaluateAll((markers) => {
+  await page.locator("#map .leaflet-marker-icon").evaluateAll((markers) => {
     markers.forEach((marker) => {
       marker.style.pointerEvents = "none";
     });
@@ -1096,7 +1091,7 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
   await page.getByText("Seamarks", { exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Seamarks" })).toBeChecked();
 
-  const farMarker = page.locator(".leaflet-marker-icon:not(.marker-cluster)");
+  const farMarker = page.locator("#map .leaflet-marker-icon:not(.marker-cluster)");
   await farMarker.click();
   await expect(page.locator("#profile-chart .profile-line")).toHaveCount(1);
   await page.getByRole("button", { name: /Dive 42,/ }).click();
@@ -1127,7 +1122,7 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
     Math.min(mapBox.y + mapBox.height, chartBox.y + chartBox.height),
   );
 
-  await farMarker.dblclick();
+  await page.locator(".leaflet-control-zoom-in").click({ clickCount: 3 });
   await expect(page.locator("#view-result-count")).toContainText("of 4 dives in map view");
   const visibleDiveCount = await page.locator(".dive-row").count();
   expect(visibleDiveCount).toBeLessThan(3);

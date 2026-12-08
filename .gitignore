@@ -4,3 +4,8 @@ playwright-report/
 test-results/
 .DS_Store
 Thumbs.db
+dist-functions/
+local.settings.json
+.env
+.env.*
+!.env.example

@@ -4,13 +4,28 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "main": "server/functions.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
     "test:browser": "playwright test",
-    "check": "npm run test && node scripts/static-check.mjs && npm run test:browser"
+    "test:server": "node --test server/tests/*.node.mjs",
+    "package:functions": "node scripts/package-functions.mjs",
+    "check": "npm run test && npm run test:server && node scripts/static-check.mjs && npm run test:browser"
+  },
+  "dependencies": {
+    "@azure/functions": "4.17.1",
+    "@azure/identity": "4.14.1",
+    "@azure/storage-blob": "12.34.0",
+    "jose": "6.2.18"
   },
   "devDependencies": {
+    "@mapbox/vector-tile": "2.0.4",
+    "esbuild": "0.28.1",
+    "pbf": "4.0.1",
     "@playwright/test": "1.61.0",
     "@rapideditor/country-coder": "5.6.1",
     "fake-indexeddb": "6.2.2",

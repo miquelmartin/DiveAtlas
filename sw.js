@@ -1,8 +1,16 @@
-const CACHE_NAME = "diveatlas-shell-v36";
+const CACHE_NAME = "diveatlas-shell-v39";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
+  "./field-atlas.css",
+  "./chart/fuerteventura.f32",
+  "./chart/fuerteventura.json",
+  "./chart/world-land.json",
+  "./vendor/field-vector.js",
+  "./src/field-atlas.js",
+  "./src/field-cartography.js",
+  "./src/field-profile.js",
   "./manifest.webmanifest",
   "./samples/bajon-del-rio.uddf",
   "./samples/ss-thistlegorm.uddf",
@@ -23,6 +31,8 @@ const APP_SHELL = [
   "./vendor/images/marker-shadow.png",
   "./src/app.js",
   "./src/backup.js",
+  "./src/cloud-cache.js",
+  "./src/cloud-library.js",
   "./src/config.js",
   "./src/country.js",
   "./src/db.js",
@@ -38,7 +48,9 @@ const APP_SHELL = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) =>
+    cache.addAll(APP_SHELL.map((asset) => new Request(new URL(asset, self.location.href), { cache: "reload" }))),
+  ));
   self.skipWaiting();
 });
 
@@ -56,6 +68,9 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Never cache auth, API responses, or arbitrary protected routes.
+  const shellUrls = APP_SHELL.map((asset) => new URL(asset, self.location.href).href);
+  if (url.search || !shellUrls.includes(url.href)) return;
   event.respondWith(
     caches.match(event.request).then(
       (cached) =>

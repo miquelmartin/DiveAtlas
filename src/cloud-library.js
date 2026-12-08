@@ -1,0 +1,266 @@
+import { APP_VERSION, BACKUP_FORMAT, BACKUP_VERSION } from "./config.js";
+import { createBackup, validateBackup } from "./backup.js";
+import { openDatabase, replaceLibrary } from "./db.js";
+import { CloudCache } from "./cloud-cache.js";
+
+function emptyBackup() {
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    appVersion: APP_VERSION,
+    createdAt: new Date().toISOString(),
+    data: { dives: [], profiles: [], mappings: [], imports: [], settings: [] },
+  };
+}
+
+export class ApiError extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export class CloudLibrary {
+  constructor({ fetcher = globalThis.fetch.bind(globalThis), cache = new CloudCache(), onChange = () => {} } = {}) {
+    this.fetcher = fetcher;
+    this.cache = cache;
+    this.onChange = onChange;
+    this.session = { status: "unverified", user: null, csrfToken: null };
+    this.backup = emptyBackup();
+    this.revision = null;
+    this.online = false;
+    this.busy = false;
+    this.message = "Checking Microsoft sign-in...";
+    this.epoch = 0;
+    this.channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("diveatlas-account");
+    this.channel?.addEventListener("message", () => {
+      this.reset("Account changed in another tab. Refresh to verify your identity.");
+      this.onChange();
+    });
+  }
+
+  get writable() {
+    return this.online && !this.busy && ["approved", "owner"].includes(this.session.status);
+  }
+
+  reset(message) {
+    this.epoch += 1;
+    this.session = { status: "unverified", user: null, csrfToken: null };
+    this.backup = emptyBackup();
+    this.revision = null;
+    this.online = false;
+    this.message = message;
+  }
+
+  async forget(message = "Signed out. This device's cloud cache has been removed.") {
+    this.reset(message);
+    this.onChange();
+    await this.cache.clear();
+    this.channel?.postMessage("invalidate");
+  }
+
+  async request(path, { method = "GET", body, revision, file } = {}) {
+    const headers = { Accept: "application/json" };
+    if (method !== "GET") {
+      headers["Content-Type"] = file ? "application/octet-stream" : "application/json";
+      headers["X-CSRF-Token"] = this.session.csrfToken ?? "";
+    }
+    if (file) headers["X-Source-Name"] = encodeURIComponent(file.name);
+    if (revision !== undefined) headers["If-Match"] = revision;
+    const response = await this.fetcher(path, {
+      method, headers, credentials: "same-origin", cache: "no-store",
+      ...(file ? { body: file } : body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (response.status === 401 || response.status === 403) {
+      await this.forget("Sign-in or access is no longer valid. Cached data has been removed.");
+    }
+    const payload = await response.json();
+    if (!response.ok) {
+      throw new ApiError(payload.error?.message ?? `Request failed (${response.status})`, response.status, payload.error?.code);
+    }
+    return payload;
+  }
+
+  async verifySession() {
+    const previousId = this.session.user?.id;
+    const previousStatus = this.session.status;
+    const epoch = this.epoch;
+    const session = await this.request("/api/session");
+    if (this.epoch !== epoch) throw new Error("Account changed while verifying. Refresh to sign in again.");
+    if (!["unauthenticated", "uninvited", "approved", "owner", "denied"].includes(session.status) ||
+        (session.status !== "unauthenticated" && typeof session.user?.id !== "string")) {
+      throw new Error("Invalid session response");
+    }
+    if (previousId && previousId !== session.user?.id) {
+      await this.forget("Microsoft account changed.");
+    }
+    this.session = session;
+    if (!["approved", "owner"].includes(session.status)) {
+      if (["approved", "owner"].includes(previousStatus)) this.epoch += 1;
+      this.backup = emptyBackup();
+      this.revision = null;
+      await this.cache.clear();
+      this.channel?.postMessage("invalidate");
+    }
+    return session;
+  }
+
+  async refresh() {
+    if (this.busy) throw new Error("Wait for the current library change to finish.");
+    this.busy = true;
+    this.online = false;
+    this.message = "Checking sign-in and refreshing cloud library...";
+    this.onChange();
+    let epoch = this.epoch;
+    try {
+      const session = await this.verifySession();
+      epoch = this.epoch;
+      if (!["approved", "owner"].includes(session.status)) {
+        this.message = session.status === "uninvited" ? "An invitation from the owner is required. Enter your invitation token below."
+          : session.status === "denied" ? "Access has been revoked. A new owner-issued invitation is required."
+            : "Sign in with Microsoft to access your private library.";
+        return;
+      }
+      const previousCache = await this.cache.read();
+      if (previousCache && previousCache.user.id !== session.user.id) this.channel?.postMessage("invalidate");
+      const token = await this.cache.bind(session.user.id);
+      const library = await this.request("/api/library");
+      validateBackup(library.backup);
+      if (typeof library.revision !== "string") throw new Error("Invalid library revision");
+      if (this.session.user?.id !== session.user.id || this.epoch !== epoch) {
+        throw new Error("Account changed while loading. Refresh to verify your identity.");
+      }
+      const entry = { ...library, user: session.user, cachedAt: new Date().toISOString() };
+      await this.cache.write(entry, token);
+      this.backup = library.backup;
+      this.revision = library.revision;
+      this.online = true;
+      this.message = "Cloud library up to date. Changes require a connection.";
+    } catch (error) {
+      this.online = false;
+      const cached = await this.cache.read();
+      if (cached && this.epoch === epoch &&
+          (!this.session.user || this.session.user.id === cached.user.id) &&
+          !(error instanceof ApiError && [401, 403].includes(error.status))) {
+        validateBackup(cached.backup);
+        this.backup = cached.backup;
+        this.revision = cached.revision;
+        this.message = `Offline/stale cached library for ${cached.user.name}. Identity is not verified offline. Last saved ${cached.cachedAt}. ${error.message}`;
+      } else {
+        this.backup = emptyBackup();
+        this.revision = null;
+        this.message = `Cloud library unavailable: ${error.message}`;
+      }
+    } finally {
+      this.busy = false;
+      this.onChange();
+    }
+  }
+
+  async mutate(operation, { archiveSources = false, clearSources = false } = {}) {
+    if (!this.writable) throw new Error("Connect, sign in, and refresh your approved library before making changes.");
+    const userId = this.session.user.id;
+    let revision = this.revision;
+    const epoch = this.epoch;
+    this.busy = true;
+    this.onChange();
+    const name = `diveatlas-staging-${crypto.randomUUID()}`;
+    let database;
+    try {
+      await this.verifySession();
+      if (this.session.user?.id !== userId || !["approved", "owner"].includes(this.session.status) || this.epoch !== epoch) {
+        throw new Error("Account or approval changed. Refresh before trying again.");
+      }
+      const token = await this.cache.bind(userId);
+      database = openDatabase(globalThis.indexedDB, name);
+      await replaceLibrary(this.backup.data, database);
+      const checkAccount = () => {
+        if (this.epoch !== epoch || this.session.user?.id !== userId) throw new Error("Account changed during import");
+      };
+      let archive;
+      if (archiveSources) {
+        checkAccount();
+        const started = await this.request("/api/sources/begin", { method: "POST", revision });
+        if (typeof started.revision !== "string") throw new Error("Source archive was not confirmed");
+        revision = started.revision;
+        archive = {
+          upload: async (file) => {
+            checkAccount();
+            const result = await this.request("/api/sources", { method: "PUT", revision, file });
+            if (typeof result.sourceHash !== "string" || !/^[0-9a-f]{64}$/.test(result.sourceHash)) {
+              throw new Error("Server did not confirm the original file hash");
+            }
+            return result.sourceHash;
+          },
+          record: (body) => {
+            checkAccount();
+            return this.request("/api/sources/result", { method: "POST", revision, body });
+          },
+        };
+      }
+      const outcome = await operation(database, archive);
+      const backup = await createBackup(database);
+      validateBackup(backup);
+      if (this.epoch !== epoch) throw new Error("Account changed. No library changes were submitted.");
+      const saved = await this.request("/api/library", { method: "PUT", body: { backup, ...(clearSources ? { clearSources } : {}) }, revision });
+      if (typeof saved.revision !== "string") throw new Error("Invalid saved library revision; refresh before trying again.");
+      if (this.epoch !== epoch) throw new Error("Account changed while saving. Refresh to check the cloud library.");
+      await this.cache.write({ backup, revision: saved.revision, user: this.session.user, cachedAt: new Date().toISOString() }, token);
+      this.backup = backup;
+      this.revision = saved.revision;
+      this.message = "Saved to your private cloud library.";
+      return outcome;
+    } catch (error) {
+      this.online = false;
+      this.message = error.status === 412
+        ? "Another device changed the library. Refresh, review its changes, then repeat your import or change. Nothing was overwritten."
+        : `Change not confirmed: ${error.message} Refresh before trying again.`;
+      throw new Error(this.message);
+    } finally {
+      try {
+        if (database) {
+          (await database).close();
+          await new Promise((resolve, reject) => {
+            const request = indexedDB.deleteDatabase(name);
+            request.onsuccess = resolve;
+            request.onerror = () => reject(request.error);
+            request.onblocked = () => reject(new Error("Temporary import storage could not be removed"));
+          });
+        }
+      } finally {
+        this.busy = false;
+        this.onChange();
+      }
+    }
+  }
+
+  async access(path, body) {
+    if (!this.online && !["uninvited", "denied", "owner"].includes(this.session.status)) {
+      throw new Error("Connect and verify your Microsoft account first.");
+    }
+    const epoch = this.epoch;
+    const userId = this.session.user?.id;
+    await this.verifySession();
+    if (this.epoch !== epoch || this.session.user?.id !== userId) {
+      throw new Error("Account changed. Refresh before managing access.");
+    }
+    const response = await this.request(path, { method: "POST", body });
+    if (this.epoch !== epoch) throw new Error("Account changed while managing access. Refresh to check the result.");
+    return response;
+  }
+
+  async signOut() {
+    try {
+      await this.request("/api/auth/logout", { method: "POST", body: {} });
+      await this.forget();
+    } catch (error) {
+      if (error.status === 401) {
+        await this.forget();
+        return;
+      }
+      await this.forget("Local cache removed, but server sign-out is unconfirmed. Reconnect and sign out again.");
+      throw new Error(this.message);
+    }
+  }
+}

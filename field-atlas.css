@@ -1,0 +1,736 @@
+.field-home {
+  overflow: hidden;
+}
+.field-home > .app-header,
+.field-home > .account-panel {
+  display: none;
+}
+.field-home #workspace {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+}
+.field-screen,
+.field-dialog {
+  color-scheme: light;
+  --ink: #193f3b;
+  --muted: #547169;
+  --rule: #ccd8c9;
+  --paper: #fcfbf2;
+  --rust: #b9492c;
+  color: var(--ink);
+  font:
+    15px/1.45 "Segoe UI",
+    Arial,
+    sans-serif;
+}
+#atlas-workspace {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+#field-stage,
+#field-map {
+  position: absolute;
+  inset: 0;
+}
+#field-map {
+  background: #b0d1c9;
+  z-index: 0;
+}
+#field-map.field-detailed {
+  background: repeating-linear-gradient(45deg, #dee3d5 0 3px, #e8eadf 3px 8px);
+}
+#field-map .leaflet-control-scale {
+  margin: 0 0 14px 16px;
+}
+#field-map .leaflet-control-scale-line {
+  background: transparent;
+  border-color: #264c43;
+  color: #193f3b;
+  text-shadow: 0 1px 2px white;
+}
+.field-screen button,
+.field-dialog button {
+  font:
+    600 13px "Segoe UI",
+    Arial,
+    sans-serif;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  color: var(--ink);
+  background: var(--paper);
+  min-height: 32px;
+  padding: 0 10px;
+  box-shadow: none;
+}
+.field-screen button:disabled,
+.field-dialog button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.field-screen button:focus-visible,
+.field-screen input:focus-visible,
+.field-dialog :focus-visible {
+  outline: 3px solid var(--rust);
+  outline-offset: 2px;
+}
+.field-screen h1,
+.field-screen h2,
+.field-screen p,
+.field-dialog h2,
+.field-dialog h3 {
+  margin: 0;
+  color: inherit;
+}
+.field-brand {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  color: #153a36;
+  text-shadow:
+    0 0 3px #f7fae6,
+    0 1px 3px #fbfbe9,
+    1px 0 1px #fbfbe9;
+}
+.field-brand h1 {
+  font-size: 26px;
+  line-height: 1.04;
+  letter-spacing: -1.3px;
+  font-weight: 720;
+}
+.field-brand p {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  margin-top: 3px;
+}
+#field-sites:not(:empty)::before {
+  content: " · ";
+}
+.field-utilities,
+.field-actions,
+.field-maptools {
+  position: absolute;
+  display: flex;
+  gap: 6px;
+}
+.field-utilities {
+  right: 16px;
+  top: 14px;
+}
+.field-actions {
+  left: 16px;
+  top: 70px;
+}
+.field-screen .field-actions button,
+.field-utilities button,
+.field-maptools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  background: #fcfbf2f5;
+  box-shadow: 0 6px 24px #0f352c20;
+}
+.field-utilities button {
+  width: 39px;
+  height: 39px;
+  padding: 8px;
+}
+.field-screen button svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+.field-utilities button svg {
+  width: 21px;
+  height: 21px;
+}
+.field-actions b,
+#field-explore b {
+  background: #faeadd;
+  padding: 1px 5px;
+}
+.field-maptools {
+  right: 16px;
+  bottom: 37px;
+  gap: 0;
+  flex-direction: column;
+}
+.field-maptools button {
+  width: 38px;
+  padding: 0;
+  font-size: 21px;
+}
+.field-maptools button + button {
+  border-top: 0;
+}
+.field-screen:has(#field-detail:not([hidden])) .field-maptools {
+  flex-direction: row;
+}
+.field-screen #field-credits {
+  position: absolute;
+  bottom: 6px;
+  right: 16px;
+  min-height: 0;
+  font:
+    11px/1.3 "Segoe UI",
+    sans-serif;
+  text-decoration: underline;
+  padding: 3px 4px;
+  background: #fafbf1eb;
+  color: #213d37;
+  border: 0;
+}
+.field-screen .field-chartkey,
+.field-screen #field-notice {
+  position: absolute;
+  left: 16px;
+  bottom: 48px;
+  max-width: 235px;
+  padding: 8px 11px;
+  background: #fcfbf2ef;
+  border: 1px solid var(--rule);
+  font-size: 12px;
+  box-shadow: 0 6px 24px #0f352c20;
+}
+.field-chartkey strong,
+.field-chartkey small,
+.field-chartkey .field-ramp {
+  display: block;
+}
+.field-chartkey small {
+  color: var(--muted);
+}
+.field-chartkey button {
+  padding: 0;
+  text-decoration: underline;
+  border: 0;
+  background: none;
+  min-height: 22px;
+}
+.field-ramp {
+  height: 7px;
+  margin: 6px 0;
+  background: linear-gradient(to right, #e1efda, #78bcac, #183f58);
+}
+#field-reticle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  font-size: 26px;
+  color: #152f35;
+  text-shadow: 0 1px white;
+}
+.field-screen #field-notice {
+  bottom: auto;
+  top: 114px;
+  text-align: left;
+  max-width: min(310px, 80vw);
+}
+.field-screen:has(#field-picker:not([hidden]))
+  :is(#field-notice, .field-chartkey) {
+  display: none;
+}
+.field-native {
+  image-rendering: pixelated;
+}
+.field-place span,
+.field-sounding {
+  white-space: nowrap;
+  pointer-events: none;
+  font:
+    600 12px "Segoe UI",
+    sans-serif;
+  color: #314f48;
+  text-shadow:
+    0 1px 3px #f2ecd3,
+    1px 0 2px #f2ecd3;
+}
+.field-place span {
+  display: block;
+  width: max-content;
+  transform: translate(-50%, -50%);
+}
+.field-place .field-geographic-label {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: #56746c;
+}
+.field-sounding {
+  font-size: 10px;
+  color: #4b7771;
+}
+.field-grid-active .field-sounding {
+  display: none;
+}
+.field-grid-active .leaflet-image-layer path {
+  vector-effect: non-scaling-stroke;
+}
+.field-pin {
+  display: grid;
+  place-items: center;
+}
+.field-pin .dot {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #245653;
+  background: var(--paper);
+  box-shadow: 0 1px 5px #24372f38;
+  font:
+    730 12px "Segoe UI",
+    sans-serif;
+}
+.field-pin.picked .dot {
+  width: 29px;
+  height: 29px;
+  background: var(--rust);
+  color: white;
+  border-color: var(--paper);
+  outline: 2px solid var(--rust);
+}
+.field-pin .pin-label {
+  position: absolute;
+  bottom: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font:
+    650 11px "Segoe UI",
+    sans-serif;
+  padding: 3px 6px;
+  background: #fcfbf2f5;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  pointer-events: none;
+}
+.field-paper,
+.field-dialog {
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  box-shadow: 0 10px 32px #102e3033;
+  border-radius: 0;
+}
+.field-paper {
+  position: absolute;
+}
+.field-paper header,
+.field-dialog > header,
+.field-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.field-paper header button,
+.field-dialog > header button {
+  border: 0;
+  background: none;
+  font-size: 22px;
+  padding: 0;
+  width: 32px;
+}
+#field-picker {
+  left: 16px;
+  top: 116px;
+  width: 262px;
+  max-height: calc(100% - 146px);
+  padding: 9px 10px 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 3;
+}
+#field-picker h2 {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+#field-query {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  margin: 5px 0;
+  padding: 5px 7px;
+  width: 100%;
+  min-height: 32px;
+  font-size: 13px;
+}
+.field-between {
+  font-size: 11px;
+  color: var(--muted);
+}
+.field-screen .field-link {
+  font-size: 11px;
+  text-decoration: underline;
+  min-height: 24px;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+}
+#field-rows {
+  overflow: auto;
+  max-height: min(34vh, 330px);
+}
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 1px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  cursor: pointer;
+}
+.field-row input {
+  appearance: none;
+  border: 1.5px solid var(--muted);
+  border-radius: 0;
+  background: var(--paper);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  margin: 0 2px;
+  display: grid;
+  place-items: center;
+}
+.field-row:has(:checked) {
+  background: #faeadd;
+}
+.field-row input:checked {
+  background: var(--rust);
+  border-color: var(--rust);
+}
+.field-row input:checked::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border: solid white;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg) translateY(-1px);
+}
+.field-row strong,
+.field-row small {
+  display: block;
+}
+.field-row small {
+  font-size: 10px;
+  color: var(--muted);
+}
+.field-row .field-metric {
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+}
+#field-picker footer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+}
+#field-picker footer button {
+  font-size: 12px;
+  padding: 0 6px;
+}
+#field-picker #field-done {
+  margin-left: auto;
+}
+#field-picker #field-open-detail {
+  background: #f4d396;
+}
+#field-detail {
+  right: 16px;
+  top: 66px;
+  width: clamp(290px, 32%, 428px);
+  max-height: calc(100% - 140px);
+  padding: 18px 20px;
+  overflow: auto;
+  z-index: 2;
+}
+#field-detail header span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#field-detail h1 {
+  font-size: 28px;
+  letter-spacing: -1px;
+  line-height: 1.12;
+}
+#field-detail h2 {
+  font-size: 16px;
+  border-top: 1px solid var(--rule);
+  margin: 12px 0 7px;
+  padding-top: 10px;
+}
+#field-detail svg {
+  width: 100%;
+  display: block;
+}
+#field-detail svg text {
+  font:
+    11px "Segoe UI",
+    sans-serif;
+  fill: var(--muted);
+}
+#field-detail p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 4px 0 10px;
+}
+.field-series {
+  font-size: 11px;
+  margin-right: 8px;
+}
+.field-series::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  border-top: 2px solid var(--series);
+  margin: 0 3px;
+}
+.field-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: var(--rule);
+  border: 1px solid var(--rule);
+}
+.field-facts > div {
+  padding: 9px;
+  background: var(--paper);
+  font-size: 11px;
+}
+.field-facts strong {
+  display: block;
+  font-size: 17px;
+}
+#field-detail table {
+  border-collapse: collapse;
+  font-size: 12px;
+  color: var(--ink);
+  width: 100%;
+}
+#field-detail th,
+#field-detail td {
+  background: transparent;
+  color: inherit;
+  padding: 5px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+}
+#field-detail-back,
+#field-picker-back,
+#field-picker header small,
+#field-explore,
+#field-chooser {
+  display: none;
+}
+.field-dialog {
+  position: fixed;
+  inset: 64px 16px auto auto;
+  margin: 0;
+  width: min(385px, calc(100% - 32px));
+  max-height: 80dvh;
+  overflow: auto;
+  padding: 20px;
+}
+.field-dialog::backdrop {
+  background: #152b2d42;
+}
+.field-dialog h2 {
+  font-size: 25px;
+}
+.field-dialog h3 {
+  font-size: 16px;
+}
+.field-dialog section,
+.field-dialog .account-panel {
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: none;
+  display: block;
+}
+.field-dialog p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 6px 0 10px;
+}
+.field-dialog a {
+  color: #245653;
+}
+.field-settings-links button {
+  display: block;
+  width: 100%;
+  border: 0;
+  text-align: left;
+  padding: 6px 0;
+}
+.field-screen [hidden],
+.field-dialog [hidden],
+#atlas-workspace[hidden] {
+  display: none !important;
+}
+@media (max-width: 760px) {
+  .field-brand {
+    left: 12px;
+    top: 12px;
+    gap: 6px;
+  }
+  .field-brand img {
+    width: 38px;
+    height: 38px;
+  }
+  .field-brand h1 {
+    font-size: 22px;
+  }
+  .field-brand p {
+    font-size: 12px;
+  }
+  #field-sites {
+    display: none;
+  }
+  .field-utilities {
+    right: 12px;
+    top: 12px;
+  }
+  .field-utilities button {
+    width: 40px;
+    height: 40px;
+  }
+  .field-actions {
+    left: 12px;
+    top: 63px;
+  }
+  .field-screen .field-actions button {
+    min-height: 40px;
+    font-size: 12px;
+  }
+  .field-maptools,
+  .field-screen:has(#field-detail:not([hidden])) .field-maptools {
+    right: 12px;
+    bottom: 94px;
+    flex-direction: column;
+  }
+  .field-screen #field-explore {
+    display: block;
+    position: absolute;
+    right: 12px;
+    bottom: 38px;
+    min-height: 44px;
+    background: #214540;
+    color: #fffbea;
+  }
+  #field-explore b {
+    background: #365951;
+    color: white;
+  }
+  #field-chooser {
+    display: block;
+    left: 12px;
+    bottom: 89px;
+    width: min(254px, calc(100% - 76px));
+    padding: 8px 12px;
+    z-index: 1;
+    max-height: 45%;
+    overflow: auto;
+  }
+  .field-screen .field-chartkey {
+    left: 12px;
+    max-width: min(162px, 45%);
+    padding: 6px 8px;
+  }
+  .field-screen:has(#field-chooser:not([hidden])) .field-chartkey {
+    display: none;
+  }
+  #field-picker,
+  #field-detail {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    z-index: 4;
+    padding: 18px;
+  }
+  #field-picker h2,
+  #field-detail h1 {
+    font-size: 28px;
+  }
+  #field-rows {
+    flex: 1;
+    max-height: none;
+  }
+  .field-row {
+    min-height: 49px;
+    font-size: 14px;
+  }
+  .field-row small {
+    font-size: 12px;
+  }
+  #field-detail-back,
+  #field-picker-back {
+    display: block;
+    width: auto;
+    font-size: 14px;
+  }
+  #field-picker header small {
+    display: block;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    font-size: 10px;
+    font-weight: 700;
+    margin-top: 8px;
+  }
+  #field-picker header .field-dismiss,
+  #field-detail header button:last-child {
+    display: none;
+  }
+  .field-pin .pin-label {
+    top: 36px;
+    bottom: auto;
+  }
+  #field-picker footer {
+    margin-top: auto;
+    min-height: 60px;
+  }
+  #field-settings-dialog {
+    inset: 0;
+    margin: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+  }
+  #field-detail table {
+    font-size: 13px;
+  }
+}

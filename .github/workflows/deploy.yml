@@ -1,0 +1,58 @@
+name: Deploy Azure Functions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: azure-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check
+      - run: npm run package:functions
+      - run: npm ci --omit=dev
+        working-directory: dist-functions
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify configured deployment target
+        env:
+          SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          FUNCTION_APP: ${{ vars.AZURE_FUNCTION_APP_NAME }}
+        run: |
+          test -n "$SUBSCRIPTION" && test -n "$RESOURCE_GROUP" && test -n "$FUNCTION_APP"
+          az functionapp show --subscription "$SUBSCRIPTION" --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" \
+            --query '{name:name,location:location,host:defaultHostName}' -o json
+      - uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ vars.AZURE_FUNCTION_APP_NAME }}
+          package: dist-functions
+          sku: flexconsumption
+          remote-build: false
+      - name: Check public session contract
+        env:
+          APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+        run: |
+          test -n "$APP_ORIGIN"
+          curl --fail --retry 5 --retry-all-errors --retry-delay 10 "$APP_ORIGIN/api/session" \
+            | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;const v=JSON.parse(s);if(v.status!=="unauthenticated"||v.user!==null||v.csrfToken!==null)process.exit(1)'
