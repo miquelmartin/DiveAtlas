@@ -8,8 +8,6 @@ import { createBackup, restoreBackup } from "./backup.js";
 import { CloudLibrary } from "./cloud-library.js";
 import { publicChartCache } from "./public-chart-cache.js";
 import { importSources } from "./importer.js";
-import { enrichMappingCountry, UNASSIGNED_COUNTRY } from "./country.js";
-import { initializeMap, renderMap, updateMapSelection } from "./map.js";
 import { renderProfileChart } from "./profile-chart.js";
 import { renderSelectionStatistics } from "./statistics-chart.js";
 import { createFieldAtlas } from "./field-atlas.js";
@@ -30,7 +28,6 @@ const state = {
   mapBounds: null,
   showOutsideMap: false,
   cancelled: false,
-  mapInitialized: false,
   pendingDiveFiles: [],
   pendingCoordinateFile: null,
   diveImporting: false,
@@ -42,9 +39,11 @@ const state = {
   accountEpoch: 0,
 };
 
+let dashboardMap, libraryRefresh;
 const cloud = new CloudLibrary({ onChange: () => {
   renderAccount();
-  void refreshLibrary().catch(showCloudError);
+  libraryRefresh = refreshLibrary();
+  void libraryRefresh.catch(showCloudError);
 } });
 
 const elements = Object.fromEntries(
@@ -156,17 +155,24 @@ function setWorkspace(name) {
   document.getElementById("workspace").setAttribute("aria-busy", "false");
   if (name === "atlas") fieldAtlas.show();
   if (name === "view") setTimeout(() => globalThis.dispatchEvent(new Event("resize")), 0);
-  if (name === "view" && !state.mapInitialized) {
-    initializeMap(elements.map, {
-      onBoundsChange: (bounds) => {
-        void handleMapBoundsChange(bounds);
-      },
-      onMarkerSelect: (ids) => void toggleViewDives(ids),
+  if (name === "view" && !dashboardMap) {
+    void openDashboardMap().catch(error => {
+      elements.map.textContent = `Dashboard map unavailable: ${error.message}`;
+      renderView({ updateMap: false });
     });
-    state.mapInitialized = true;
-    state.mapBounds = null;
-    renderView({ fitMap: true });
   }
+}
+
+async function openDashboardMap() {
+  const module = await import("./map.js");
+  if (dashboardMap || document.getElementById("view-workspace").hidden) return;
+  module.initializeMap(elements.map, {
+    onBoundsChange: (bounds) => void handleMapBoundsChange(bounds),
+    onMarkerSelect: (ids) => void toggleViewDives(ids),
+  });
+  dashboardMap = module;
+  state.mapBounds = null;
+  renderView({ fitMap: true });
 }
 
 function mappingLookup() {
@@ -509,7 +515,7 @@ function renderMappingTable() {
         site.scope = "row";
         site.textContent = mapping.site;
         row.append(site);
-        cell(row, mapping.country || UNASSIGNED_COUNTRY);
+        cell(row, mapping.country);
         cell(row, mapping.latitude.toFixed(5));
         cell(row, mapping.longitude.toFixed(5));
         cell(row, mapping.confidence);
@@ -834,13 +840,13 @@ function renderView({ updateMap = true, fitMap = false, mapFitDiveIds = null } =
     groups.get(mapping.key).dives.push(dive);
   });
   if (updateMap) {
-    renderMap([...groups.values()], {
+    dashboardMap?.renderMap([...groups.values()], {
       fit: fitMap,
       fitDiveIds: mapFitDiveIds,
       selectedDiveIds: state.selectedViewDives,
     });
   } else {
-    updateMapSelection(state.selectedViewDives);
+    dashboardMap?.updateMapSelection(state.selectedViewDives);
   }
   document.querySelectorAll("[data-sort]").forEach((button) => {
     const active = button.dataset.sort === state.sortField;
@@ -903,15 +909,20 @@ async function updateStorageStatus() {
 }
 
 async function refreshLibrary() {
-  const { dives, mappings } = cloud.backup.data;
-  const enrichedMappings = mappings.map(enrichMappingCountry);
+  const snapshot = cloud.backup, epoch = cloud.epoch;
+  const { dives, mappings } = snapshot.data;
   state.dives = [...dives];
-  state.mappings = enrichedMappings;
+  state.mappings = [...mappings];
   state.dives.sort((a, b) => (b.dateTime || "").localeCompare(a.dateTime || ""));
   state.mappings.sort((a, b) =>
     `${a.location}\u001f${a.site}`.localeCompare(`${b.location}\u001f${b.site}`),
   );
   fieldAtlas.update(state.dives, state.mappings, cloud.backup.data.profiles, cloud);
+  if (mappings.some(mapping => !mapping.country)) {
+    const { enrichMappingCountry } = await import("./country.js");
+    if (cloud.epoch !== epoch || cloud.backup !== snapshot) return;
+    state.mappings = state.mappings.map(enrichMappingCountry);
+  }
   const diveIds = new Set(state.dives.map((dive) => dive.id));
   state.selectedViewDives = new Set(
     [...state.selectedViewDives].filter((id) => diveIds.has(id)),
@@ -921,7 +932,9 @@ async function refreshLibrary() {
   renderSummary();
   renderDiveTable();
   renderMappingTable();
-  renderView({ fitMap: state.mapInitialized });
+  if (dashboardMap || !document.getElementById("view-workspace").hidden) {
+    renderView({ fitMap: Boolean(dashboardMap) });
+  }
   await renderSelectedDiveDetails();
   updateRemovalButtons();
   await updateStorageStatus();
@@ -1249,13 +1262,17 @@ function registerEvents() {
 async function start() {
   registerEvents();
   renderAccount();
-  await cloud.refresh();
-  await refreshLibrary();
-  if (cloud.session.status === "owner" && cloud.online) await renderAccessUsers();
-  const legacy = await getAll("dives");
-  const legacyMappings = await getAll("mappings");
+  const refreshing = cloud.refresh();
+  // Only the bundled public overview starts here. Detailed sources wait for the fitted library viewport.
+  fieldAtlas.show();
+  await refreshing;
+  await libraryRefresh;
+  if (document.body.classList.contains("field-home")) setWorkspace("atlas");
+  if (cloud.session.status === "owner" && cloud.online) {
+    void renderAccessUsers().catch(showCloudError);
+  }
+  const [legacy, legacyMappings] = await Promise.all([getAll("dives"), getAll("mappings")]);
   elements["legacy-migration"].hidden = !legacy.length && !legacyMappings.length;
-  setWorkspace("atlas");
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register(new URL("../sw.js", import.meta.url));
   }

@@ -104,6 +104,7 @@ test("empty libraries open Field Atlas with help accessible from Settings", asyn
   await preview.click();
   const screenshotDialog = page.locator("#welcome-screenshot-dialog");
   await expect(screenshotDialog).toBeVisible();
+  await expect(screenshotDialog.locator("img")).toHaveJSProperty("naturalWidth", 2000);
   const screenshotLayout = await screenshotDialog.locator("img").evaluate((image) => ({
     naturalWidth: image.naturalWidth,
     naturalHeight: image.naturalHeight,

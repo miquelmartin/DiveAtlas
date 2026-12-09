@@ -70,3 +70,38 @@ Median milliseconds, three runs per revision, 960×640 Chromium WebGL2, identica
 Exact revisits used no network and completed in 16–17 ms. On the interrupted Atlantic pan, both loaders cancelled stale work; the changed loader cancelled nine pending reads instead of fifteen. Cold centre readouts arrived in 635 ms (Atlantic) and 637 ms (Monterey), versus 780 and 825 ms. Monterey's six fine tiles completely covered the cold viewport; the released loader waited for seven unused coarse exports. Bitmap preparation was under 50 ms summed across the cold tiles. There is no comparable redundant numeric layer in the open Atlantic: warm pan/zoom there is effectively unchanged.
 
 A separate live pair with the normal browser cache measured cold first/full frames of **1523/2383 → 1282/2336 ms** (Atlantic) and **1888/2559 → 1275/2023 ms** (Monterey). Chromium already avoided duplicate basemap/mask **wire** transfers on the released loader. Monterey cold wire traffic fell from 3.54 MB to 1.64 MB primarily by avoiding numeric exports; Atlantic remained 2.44 MB. Live times vary with provider, network and cache conditions. Where a fine grid actually has holes, a further round trip can still be needed.
+
+### Measuring a page refresh from navigation start
+
+`node scripts/bench-field-navigation.mjs guest` opens the production site without credentials, waits for first coverage and the service worker, then performs four **ordinary page reloads** in the same disposable Chromium profile. It does not route requests, disable the HTTP cache, or clear IndexedDB. Times start at navigation, not camera movement. `world`, `Atlantic` and `Monterey` instead serve the working tree locally; the latter two fit a two-site synthetic approved library with a fixed 300 ms delay on each of the session and library responses. All chart data still comes from real providers on a miss. No real account or previously used browser profile is involved.
+
+The script reports shell/JS timing, DOMContentLoaded/load, FCP, session/library requests, first WebGL frame, first world/depth content, first visible depth colour, target bathymetry coverage, map idle, worker construction/first message, first/last shader compile, public IndexedDB opens/reads and chart traffic. A long first-to-last IDB read interval is **not** disk time: it includes intervening render work. `BENCH_RELOADS` sets the number of reloads. Optionally set `BENCH_CPU_RATE=4` for a controlled CPU slowdown, `BENCH_CPU=1` for a last-reload main-thread profile, `BENCH_NO_READPIXELS=1` to omit the GPU colour probe, `BENCH_HASH=1` for SHA-256s of entire delivered bathymetry tile pixels (separate from timing runs), or `BENCH_HARD=1` for a final Chromium ignore-cache reload.
+
+At release `3f8262c`, four warm production guest navigations on the same default world view (960×640, Chromium/SwiftShader) received HTML from the shell in 2–3 ms, finished DOMContentLoaded/load in 44–90 ms, obtained the anonymous session in 10–13 ms, showed visible depth at 328–394 ms, and reached full detail at 659–714 ms. All nine public source entries were read locally; no tile/catalog requests or duplicate downloads. Cold was different: nine provider requests (~1.21 MB on the wire), with one cold navigation taking 9.29 s including 6.64 s before the first HTML byte. The earlier **391 ms** Atlantic figure started at camera change **after** chart initialization and is not a page-load time.
+
+A separate warm production run with 4× CPU slowdown reproduced **2.68–2.78 s** to full detail with zero provider traffic. An unthrottled main-thread profile with GPU pixel sampling disabled attributed ~319 ms to `CanvasRenderingContext2D.closePath` in the worldwide ocean mask, versus ~3 ms to `digest`. Filling already closes each polygon subpath. Omitting the redundant closes in the local renderer left all ten tested world/Monterey target tiles byte-for-byte identical (RGBA, including island holes).
+
+| Warm full navigation, same local fixture before → after the mask-only change | Full visible detail |
+|---|---:|
+| World, 4 normal reloads (median) | 722 → 404 ms |
+| World, 2 reloads with 4× CPU slowdown | 2514–2808 → 1080–1300 ms |
+| Atlantic fitted library (median) | 947 → 964 ms |
+| Monterey fitted library (median) | 1122 → 1128 ms |
+
+This improves complex worldwide masks, not every map or connection. The fitted fixtures had a different critical path: `/api/session` followed by `/api/library`, both **before** GPU startup, then a single camera fit directly to the correct sites. They did not first download the world view, and warm reloads made zero chart requests. Real signed-in response times, logbook sizes and hardware vary; the fixture delays are not production measurements.
+
+### Owner startup and asset discovery
+
+A supplied owner trace showed a different problem: the 1.12 MB MapLibre module was not discovered until +4.72 s, browser load fired at +6.22 s, then session, library and admin requests preceded worker creation (+7.50 s). The static files were network 200s, not shell hits; no evidence in that trace of a provider tile miss. Browser `load` and chart readiness are different milestones.
+
+To reproduce the sequence without a real owner account, run `node scripts/bench-field-navigation.mjs owner` with `BENCH_RELOADS=3` and `BENCH_HARD=1`. The loopback HTTP/1.1 fixture gives static assets a 150 ms / 1.5 MiB/s link and delays session, library and owner access-list responses by 380, 534 and 404 ms respectively. It is not a replay of the user's network. The last reload bypasses the shell and HTTP cache, **not** IndexedDB.
+
+| Navigation milestone | Normal reload before → after (2 runs) | Cache-bypassed reload before → after |
+|---|---|---|
+| Browser load event | 49–99 → 50–79 ms | 2820 → 1493 ms |
+| First WebGL frame | 1458–1512 → 74–120 ms | 4220 → 1518 ms |
+| Full fitted bathymetry | 1825–1892 → 1363–1401 ms | 4609 → 2813 ms |
+
+On the bypassed reload, the MapLibre request started at **182 ms instead of 1528 ms**. The map worker started at 1490 ms while `/api/session` was still in flight (1474–1861 ms); previously it started after `/api/admin/access` finished. The first map is a bundled public world overview. No private records or detailed provider tiles are used before library resolution. Both versions ultimately fit the same six Monterey tiles, with zero chart-provider traffic on all reloads. Leaflet now loads when the advanced dashboard is opened, the help screenshot when shown, and country lookup only when a mapping needs inference. They remain part of the installable offline shell.
+
+A second bypassed measurement recorded actual resource start/end times for the three HTML module preloads: MapLibre **180–1446 ms**, app **180–413 ms**, cartography **180–365 ms**. Sharing the same start time did not require a change to the host protocol. For a substantially slower real visit, the useful diagnostics are whether the navigation was service-worker-controlled, time of the browser load event versus first map/detail, and the durations (not contents) of session, library and admin requests.

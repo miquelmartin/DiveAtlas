@@ -1,3 +1,5 @@
+import "../vendor/leaflet.js";
+import "../vendor/leaflet.markercluster.js";
 import { TILE_CONFIG } from "./config.js";
 
 let map;

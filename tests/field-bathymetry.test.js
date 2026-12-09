@@ -270,7 +270,6 @@ it("renders only the finest export needed; coarse pixels fill holes, not valid w
     beginPath() {},
     moveTo() {},
     lineTo() {},
-    closePath() {},
     fill() {},
   };
   vi.stubGlobal("OffscreenCanvas", class {

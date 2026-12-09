@@ -41,7 +41,7 @@ export function createFieldAtlas(navigate) {
     settings = by("settings-dialog");
   const picks = new Set(),
     markers = new Map();
-  let map,
+  let map, enableDetail, librarySettled = false,
     unavailable = false,
     dives = [],
     profiles = new Map(),
@@ -101,6 +101,10 @@ export function createFieldAtlas(navigate) {
     if (!map) return [];
     const bounds = map.getBounds();
     return [...groups.values()].filter((g) => inViewport(bounds, g.coords));
+  }
+  function fitAndEnableDetail() {
+    if (fitPending) fit(true);
+    if (librarySettled && !fitPending) enableDetail?.();
   }
   function summary() {
     const visible = visibleGroups(),
@@ -508,16 +512,17 @@ export function createFieldAtlas(navigate) {
           sync();
           return;
         }
-        attachChart(map, by("chart-status"));
+        enableDetail = attachChart(map, by("chart-status"), { deferDetail: true });
         map.on("moveend", summary);
         map.on("click", closeChoice);
         rebuildMarkers();
       }
       map?.resize();
-      if (fitPending) fit(true);
+      if (map) fitAndEnableDetail();
       sync();
     },
     update(records, mappings, profileRecords, cloud) {
+      librarySettled = !cloud.busy;
       if (sessionKey !== cloud.epoch) {
         sessionKey = cloud.epoch;
         picks.clear();
@@ -598,7 +603,7 @@ export function createFieldAtlas(navigate) {
         notice.onclick = () => openPicker();
       } else notice.hidden = true;
       rebuildMarkers();
-      if (map && fitPending) fit(true);
+      if (map) fitAndEnableDetail();
       sync();
     },
   };
