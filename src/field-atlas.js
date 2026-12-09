@@ -36,8 +36,7 @@ export function createFieldAtlas(navigate) {
     picker = by("picker"),
     detail = by("detail"),
     chooser = by("chooser");
-  const account = document.querySelector("body > .account-panel"),
-    accountDialog = by("account-dialog"),
+  const accountDialog = by("account-dialog"),
     settings = by("settings-dialog");
   const picks = new Set(),
     markers = new Map();
@@ -382,7 +381,6 @@ export function createFieldAtlas(navigate) {
     summary();
   }
   function openAccount() {
-    accountDialog.append(account);
     accountDialog.showModal();
   }
   function settingsPage(about) {
@@ -399,9 +397,11 @@ export function createFieldAtlas(navigate) {
   by("account").onclick = openAccount;
   accountDialog.querySelector("header button").onclick = () =>
     accountDialog.close();
-  accountDialog.onclose = () =>
-    document.getElementById("workspace").before(account);
-  by("settings").onclick = () => openSettings();
+  by("go-account").onclick = openAccount;
+  by("settings").onclick = event => {
+    event.currentTarget.focus();
+    openSettings();
+  };
   by("credits").onclick = (event) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
       return;
@@ -411,20 +411,25 @@ export function createFieldAtlas(navigate) {
   by("about").onclick = () => settingsPage(true);
   by("settings-back").onclick = () => settingsPage(false);
   settings.querySelector("header button").onclick = () => settings.close();
-  for (const [id, workspace, focus] of [
-    ["go-upload", "settings", "dive-files"],
-    ["go-mappings", "settings", "mapping-search"],
-    ["go-data", "data", "dive-search"],
-    ["go-view", "view", "view-search"],
+  for (const [id, dialogId] of [
+    ["go-upload", "upload-dialog"],
+    ["go-mappings", "locations-dialog"],
+    ["go-maintenance", "maintenance-dialog"],
   ]) {
-    by(id).onclick = () => {
-      settings.close();
-      navigate(workspace);
-      document.getElementById(focus)?.focus();
+    const dialog = by(dialogId);
+    by(id).onclick = event => {
+      event.currentTarget.focus();
+      dialog.showModal();
+      dialog.querySelector("h2").focus();
     };
+    dialog.querySelector("[data-dialog-back]").onclick = () => dialog.close();
   }
-  by("help").onclick = () => {
+  by("go-view").onclick = () => {
     settings.close();
+    navigate("view");
+    document.getElementById("view-search").focus();
+  };
+  by("help").onclick = () => {
     document.getElementById("welcome-dialog").showModal();
   };
   by("find").onclick = () => openPicker();
@@ -495,6 +500,7 @@ export function createFieldAtlas(navigate) {
     sync();
   });
   return {
+    openSettings,
     show() {
       if (!map && !unavailable) {
         try {

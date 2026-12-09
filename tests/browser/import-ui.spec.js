@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { mockCloud } from "./cloud-api.js";
+import { settingsTool } from "./settings-tools.js";
+import { mockCloud, mockedUpload } from "./cloud-api.js";
 
 const representative = join(process.cwd(), "tests", "fixtures", "representative.uddf");
 const malformed = join(process.cwd(), "tests", "fixtures", "malformed.uddf");
@@ -46,7 +47,7 @@ async function openProductionShell(page) {
   await page.reload();
   await expect(page.locator("#workspace")).toHaveAttribute("aria-busy","false");
   await page.locator("#field-settings").click();
-  await page.locator("#field-go-data").click();
+  await page.locator("#field-go-view").click();
   await expect(page.locator("#dive-selection-status")).toHaveText(
     "No dive files selected.",
   );
@@ -55,7 +56,7 @@ async function openProductionShell(page) {
     "aria-pressed",
     "true",
   );
-  await expect(appMenu.getByRole("button", { name: "Data" })).toHaveAttribute(
+  await expect(appMenu.getByRole("button", { name: "View" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -78,7 +79,8 @@ async function openProductionShell(page) {
   await expect(page.locator(".app-brand img")).toHaveJSProperty("complete", true);
   expect(await page.locator(".app-brand img").evaluate((image) => image.naturalWidth)).toBe(192);
   await (await openAppMenu(page)).getByRole("button", { name: "Settings" }).click();
-  await expect(page.locator("#settings-workspace")).toBeVisible();
+  await page.locator("#field-go-upload").click();
+  await expect(page.locator("#field-upload-dialog")).toBeVisible();
   return errors;
 }
 
@@ -159,30 +161,27 @@ test("empty libraries open Field Atlas with help accessible from Settings", asyn
 test("dedicated file pickers show selection, results, and refreshed tables", async ({ page }) => {
   const errors = await openProductionShell(page);
 
-  await page.locator("#dive-files").setInputFiles(representative);
+  await page.locator("#dive-files").setInputFiles(await mockedUpload(representative));
   await expect(page.locator("#dive-selection-status")).toContainText(
     "1 dive file selected: representative.uddf",
   );
-  await expect(page.locator("#dive-import-status")).toHaveText("Dive import complete");
+  await expect(page.locator("#dive-import-status")).toContainText("saved to your cloud library");
   await expect(page.locator("#dive-import-results")).toContainText("1 dive(s) imported");
   await expect(page.locator("#dive-count")).toHaveText("1");
-  await expect(page.locator("#dive-table-body")).toContainText("Blue Wall");
 
+  await settingsTool(page, "add-locations");
   await page.locator("#coordinate-file").setInputFiles(mappings);
   await expect(page.locator("#coordinate-selection-status")).toHaveText(
-    "mappings.csv selected",
+    "mappings.csv: coordinate import saved to your cloud library.",
   );
   await expect(page.locator("#coordinate-import-results")).toContainText(
     "2 mapping(s) added",
   );
   await expect(page.locator("#mapping-count")).toHaveText("2");
-  await expect(page.locator("#mapping-table-body")).toContainText("Blue Wall");
-  await expect(page.locator("#mapping-table-body")).toContainText("Spain");
-  await expect(page.locator("#settings-workspace #mapping-table-body")).toBeVisible();
-  await expect(page.locator("#settings-workspace #mapping-search")).toBeVisible();
-  await expect(page.locator("#settings-workspace #unmatched-heading")).toBeVisible();
-  await expect(page.locator("#settings-workspace #coordinate-file")).toBeVisible();
-  await expect(page.locator("#data-workspace #dive-files, #data-workspace #mapping-heading")).toHaveCount(0);
+  await expect(page.locator("#mapping-list")).toContainText("Blue Wall");
+  await expect(page.locator("#mapping-list")).toContainText("Spain");
+  await expect(page.locator("#data-workspace, #settings-workspace")).toHaveCount(0);
+  await settingsTool(page, "add-locations");
   await page.locator("#coordinate-file").setInputFiles({
     name: "updated-mappings.csv",
     mimeType: "text/csv",
@@ -193,12 +192,13 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
   await expect(page.locator("#coordinate-import-results")).toContainText(
     "1 existing mapping(s) updated",
   );
-  await expect(page.locator("#mapping-table-body")).toContainText("1.23456");
+  await expect(page.locator("#mapping-list")).toContainText("1.23456");
 
-  await page.locator("#dive-files").setInputFiles(malformed);
+  await settingsTool(page, "upload");
+  await page.locator("#dive-files").setInputFiles(await mockedUpload(malformed));
   await expect(page.locator("#dive-import-results")).toContainText("malformed XML");
-  await (await openAppMenu(page)).getByRole("button", { name: "View" }).click();
-  await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
+  await settingsTool(page, "view");
+  await expect(page.locator("#view-search")).toBeFocused();
   await expect(page.locator("#map .leaflet-marker-icon")).toHaveCount(1);
   await (await openAppMenu(page)).getByRole("button", { name: "Dark" }).click();
   await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
@@ -243,10 +243,10 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
   await expect(page.locator("#map .leaflet-marker-icon")).toHaveCount(1);
   await restoredMenu.getByRole("button", { name: "Auto" }).click();
   expect(await page.evaluate(() => localStorage.getItem("diveatlas-theme"))).toBeNull();
-  await (await openAppMenu(page)).getByRole("button", { name: "Data" }).click();
+  await settingsTool(page, "maintenance");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Clear all data" }).click();
-  await expect(page.locator("#data-workspace")).toBeVisible();
+  await expect(page.locator("#field-maintenance-dialog")).toBeVisible();
   await expect(page.locator("#dive-count")).toHaveText("0");
   await expect(page.locator("#mapping-count")).toHaveText("0");
   expect(errors).toEqual([]);
@@ -263,16 +263,17 @@ test("mobile file selection imports and the three view panels stack", async ({ p
     page.waitForEvent("filechooser"),
     divePicker.click(),
   ]);
-  await diveChooser.setFiles(sampleDives);
+  await diveChooser.setFiles(await Promise.all(sampleDives.map(mockedUpload)));
   await expect(page.locator("#dive-count")).toHaveText("2");
   const [repeatDiveChooser] = await Promise.all([
     page.waitForEvent("filechooser"),
     divePicker.click(),
   ]);
-  await repeatDiveChooser.setFiles(sampleDives);
+  await repeatDiveChooser.setFiles(await Promise.all(sampleDives.map(mockedUpload)));
   await expect(page.locator("#dive-import-results")).toContainText(
     "Exact source already imported; skipped",
   );
+  await settingsTool(page, "add-locations");
   const coordinatePicker = page.locator("#coordinate-file");
   await expect(coordinatePicker).toBeVisible();
   const [coordinateChooser] = await Promise.all([
@@ -281,7 +282,7 @@ test("mobile file selection imports and the three view panels stack", async ({ p
   ]);
   await coordinateChooser.setFiles(sampleMappings);
   await expect(page.locator("#coordinate-import-results")).toContainText("2 mapping(s) added");
-  await (await openAppMenu(page)).getByRole("button", { name: "Data" }).click();
+  await settingsTool(page, "maintenance");
   const backupPicker = page.locator("#backup-file");
   await expect(backupPicker).toBeVisible();
   const [backupChooser] = await Promise.all([
@@ -294,12 +295,9 @@ test("mobile file selection imports and the three view panels stack", async ({ p
     buffer: Buffer.from("{}"),
   });
   await expect(page.locator("#restore-backup")).toBeEnabled();
-  const dataColumns = await page.locator("#data-workspace .data-table-grid").evaluate(
-    (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length,
-  );
-  expect(dataColumns).toBe(1);
+  await expect(page.locator("#field-maintenance-dialog")).toBeInViewport();
 
-  await (await openAppMenu(page)).getByRole("button", { name: "View" }).click();
+  await settingsTool(page, "view");
   const panels = await page.locator(".view-dashboard > .dashboard-pane").evaluateAll((items) =>
     items.map((item) => item.getBoundingClientRect()).map(({ top, left, right }) => ({
       top,
@@ -346,7 +344,6 @@ test("dropping a UDDF updates selection and imports through the real UI", async 
   );
   await expect(page.locator("#dive-import-results")).toContainText("1 dive(s) imported");
   await expect(page.locator("#dive-count")).toHaveText("1");
-  await expect(page.locator("#dive-table-body")).toContainText("Blue Wall");
   expect(errors).toEqual([]);
 });
 
@@ -371,6 +368,7 @@ test("coincident dive clusters spiderfy for individual selection", async ({ page
   });
   await page.locator("#dive-files").setInputFiles(dives);
   await expect(page.locator("#dive-count")).toHaveText("10");
+  await settingsTool(page, "add-locations");
   await page.locator("#coordinate-file").setInputFiles({
     name: "coincident-map.csv",
     mimeType: "text/csv",
@@ -378,7 +376,7 @@ test("coincident dive clusters spiderfy for individual selection", async ({ page
       'Location,Site,Latitude,Longitude\n"Example Island, Test Region",Blue Wall,51.456,-0.556',
     ),
   });
-  await (await openAppMenu(page)).getByRole("button", { name: "View" }).click();
+  await settingsTool(page, "view");
   await expect(page.locator(".marker-cluster")).toHaveCount(1);
   const coincidentCluster = page.getByRole("button", { name: "10", exact: true });
   await expect(coincidentCluster).toBeVisible();
@@ -489,6 +487,7 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
   ]);
   await expect(page.locator("#dive-count")).toHaveText("4");
 
+  await settingsTool(page, "add-locations");
   await page.locator("#coordinate-file").setInputFiles({
     name: "map.csv",
     mimeType: "text/csv",
@@ -497,18 +496,9 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
     ),
   });
   await expect(page.locator("#mapping-count")).toHaveText("2");
-  await expect(page.locator(".mapping-location-row")).toHaveCount(1);
-  await expect(page.locator(".mapping-location-count")).toHaveText("2 sites");
-  await expect(page.locator(".mapping-site-row")).toHaveCount(2);
-  await expect(page.locator(".mapping-site-row:visible")).toHaveCount(0);
-  const locationToggle = page.getByRole("button", {
-    name: "Example Island, Test Region 2 sites",
-  });
-  await expect(locationToggle).toHaveAttribute("aria-expanded", "false");
-  await locationToggle.click();
-  await expect(locationToggle).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".mapping-site-row:visible")).toHaveCount(2);
-  await (await openAppMenu(page)).getByRole("button", { name: "View" }).click();
+  await expect(page.locator("#mapping-list li")).toHaveCount(2);
+  await expect(page.locator("#mapping-list")).toContainText("35.67620, 139.65030");
+  await settingsTool(page, "view");
   await expect(page.locator(".marker-cluster")).toHaveCount(1);
   await expect(page.locator(".marker-cluster")).toHaveText("2");
   await page.locator(".marker-cluster").click();

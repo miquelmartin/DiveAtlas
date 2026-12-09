@@ -1,15 +1,10 @@
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { mockCloud } from "./cloud-api.js";
+import { settingsTool } from "./settings-tools.js";
+import { mockCloud, mockedUpload } from "./cloud-api.js";
 
 const fixture = join(process.cwd(), "tests", "fixtures", "representative.uddf");
-
-async function openLibraryTools(page) {
-  await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
-  await page.locator("#field-settings").click();
-  await page.locator("#field-go-data").click();
-}
 
 test("Settings bulk upload retains exact originals and distinguishes upload failures from parser failures", async ({ page }) => {
   const api = await mockCloud(page);
@@ -23,11 +18,8 @@ test("Settings bulk upload retains exact originals and distinguishes upload fail
     { name: "valid.uddf", buffer: good },
   ].map((file) => ({ ...file, mimeType: "application/octet-stream" }));
   await page.goto("/");
-  await openLibraryTools(page);
-  await expect(page.locator("#dive-files")).not.toBeVisible();
-  await page.locator("#app-menu-button").click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.locator("#settings-workspace #dive-files")).toBeVisible();
+  await settingsTool(page, "upload");
+  await expect(page.locator("#dive-files")).toBeVisible();
   await page.locator("#dive-files").setInputFiles(docs);
   const results = page.locator("#dive-import-results");
   await expect(results).toContainText("4 file(s) processed");
@@ -41,8 +33,7 @@ test("Settings bulk upload retains exact originals and distinguishes upload fail
   await page.locator("#dive-files").setInputFiles(docs[3]);
   await expect(results).toContainText("Exact source already imported; skipped");
   expect(api.originals.size).toBe(3);
-  await page.locator("#app-menu-button").click();
-  await page.getByRole("button", { name: "Data", exact: true }).click();
+  await settingsTool(page, "maintenance");
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#clear-all-data").click();
   await expect(page.locator("#dive-count")).toHaveText("0");
@@ -53,7 +44,7 @@ test("Microsoft navigation and invite-only admission gate all mutations", async 
   const api = await mockCloud(page);
   api.session = { status: "unauthenticated", user: null, csrfToken: null };
   await page.goto("/");
-  await openLibraryTools(page);
+  await settingsTool(page, "account");
   await expect(page.locator("#sign-in")).toHaveAttribute("href", "api/auth/login");
   await expect(page.locator("#dive-files")).toBeDisabled();
   api.session = { status: "uninvited", user: { id: "new", name: "New Diver" }, csrfToken: "test-csrf" };
@@ -78,14 +69,14 @@ test("Microsoft navigation and invite-only admission gate all mutations", async 
 test("verified sign-in survives unavailable access without exposing cached data or a second sign-in prompt", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await openLibraryTools(page);
-  await page.locator("#dive-files").setInputFiles(fixture);
+  await settingsTool(page, "upload");
+  await page.locator("#dive-files").setInputFiles(await mockedUpload(fixture));
   await expect(page.locator("#dive-count")).toHaveText("1");
   await expect(page.locator("#sign-in")).toBeHidden();
   api.session.status = "access_unavailable";
   await page.reload();
   await expect(page.locator("#field-notice")).toHaveText("Library access unavailable · Account");
-  await expect(page.locator("#dive-count")).toHaveText("0");
+  await expect(page.locator("#dive-count")).toHaveText("—");
   await page.locator("#field-account").click();
   await expect(page.locator("#account-status")).toContainText("Test Diver - signed in");
   await expect(page.locator("#sign-in")).toBeHidden();
@@ -100,14 +91,14 @@ test("verified sign-in survives unavailable access without exposing cached data 
   api.offline = true;
   await page.reload();
   await expect(page.locator("#workspace")).toHaveAttribute("aria-busy","false");
-  await expect(page.locator("#dive-count")).toHaveText("0");
+  await expect(page.locator("#dive-count")).toHaveText("—");
 });
 
 test("cloud changes survive reload, offline cache is read-only, and logout clears other tabs", async ({ page, context }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await openLibraryTools(page);
-  await page.locator("#dive-files").setInputFiles(fixture);
+  await settingsTool(page, "upload");
+  await page.locator("#dive-files").setInputFiles(await mockedUpload(fixture));
   await expect(page.locator("#dive-count")).toHaveText("1");
   expect(api.backup.data.profiles).toHaveLength(1);
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -122,7 +113,7 @@ test("cloud changes survive reload, offline cache is read-only, and logout clear
   const cachedUrls = await page.evaluate(async () =>
     (await Promise.all((await caches.keys()).map(async (key) => (await (await caches.open(key)).keys()).map((request) => request.url)))).flat());
   expect(cachedUrls.some((url) => new URL(url).pathname.startsWith("/api/"))).toBe(false);
-  await openLibraryTools(page);
+  await settingsTool(page, "account");
   api.offline = false;
   await page.locator("#refresh-cloud").click();
   await expect(page.locator("#dive-files")).toBeEnabled();
@@ -133,46 +124,49 @@ test("cloud changes survive reload, offline cache is read-only, and logout clear
   await second.goto("/");
   await expect(second.locator("#dive-count")).toHaveText("1");
   await page.locator("#sign-out").click();
-  await expect(page.locator("#dive-count")).toHaveText("0");
-  await expect(second.locator("#dive-count")).toHaveText("0");
+  await expect(page.locator("#dive-count")).toHaveText("—");
+  await expect(second.locator("#dive-count")).toHaveText("—");
   await expect(second.locator("#cloud-status")).toContainText("Account changed");
 });
 
 test("revision conflict retains cache and switching account never reveals prior data", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await openLibraryTools(page);
+  await settingsTool(page, "account");
+  await settingsTool(page, "upload");
   api.conflict = true;
-  await page.locator("#dive-files").setInputFiles(fixture);
+  await page.locator("#dive-files").setInputFiles(await mockedUpload(fixture));
   await expect(page.locator("#cloud-status")).toContainText("Another device changed");
   await expect(page.locator("#dive-import-results")).toContainText("Original archived; normalized save not confirmed");
   await expect(page.locator("#dive-count")).toHaveText("0");
   expect(api.writes).toBe(1);
   api.conflict = false;
+  await settingsTool(page, "account");
   await page.locator("#refresh-cloud").click();
-  await expect(page.locator("#dive-files")).toBeEnabled();
-  await page.locator("#dive-files").setInputFiles(fixture);
+  await settingsTool(page, "upload");
+  await page.locator("#dive-files").setInputFiles(await mockedUpload(fixture));
   await expect(page.locator("#dive-count")).toHaveText("1");
+  await settingsTool(page, "account");
   api.session = { status: "uninvited", user: { id: "other-account", name: "Other Diver" }, csrfToken: "other-csrf" };
   await page.locator("#refresh-cloud").click();
-  await expect(page.locator("#dive-count")).toHaveText("0");
-  await expect(page.locator("#dive-table-body")).not.toContainText("Blue Wall");
+  await expect(page.locator("#dive-count")).toHaveText("—");
+  await expect(page.locator("#field-rows")).not.toContainText("Blue Wall");
   api.offline = true;
   await page.reload();
-  await expect(page.locator("#dive-count")).toHaveText("0");
+  await expect(page.locator("#dive-count")).toHaveText("—");
 });
 
 test("legacy libraries are exported explicitly and never uploaded automatically", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await openLibraryTools(page);
+  await settingsTool(page, "account");
   await page.evaluate(async () => {
     const { importSources } = await import("/src/importer.js");
     const text = await (await fetch("/samples/bajon-del-rio.uddf")).text();
     await importSources([new File([text], "legacy.uddf")]);
   });
   await page.reload();
-  await openLibraryTools(page);
+  await settingsTool(page, "account");
   await expect(page.locator("#legacy-migration")).toBeVisible();
   await expect(page.locator("#dive-count")).toHaveText("0");
   expect(api.writes).toBe(0);
@@ -186,7 +180,7 @@ test("owner invitations and revocation are distinct from library contents", asyn
   const api = await mockCloud(page);
   api.session = { status: "owner", user: { id: "owner", name: "Owner" }, csrfToken: "test-csrf" };
   await page.goto("/");
-  await openLibraryTools(page);
+  await settingsTool(page, "account");
   await expect(page.locator("#owner-access")).toBeVisible();
   await expect(page.getByRole("button", { name: "Revoke access" })).toHaveCount(1);
   await page.locator("#create-invitation").click();
@@ -232,13 +226,13 @@ test("the public overview loads during verification; site tiles wait for the lib
 test("cloud restore and deletion keep profiles and import history consistent", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");
-  await openLibraryTools(page);
-  await page.locator("#dive-files").setInputFiles(fixture);
+  await settingsTool(page, "upload");
+  await page.locator("#dive-files").setInputFiles(await mockedUpload(fixture));
   await expect(page.locator("#dive-count")).toHaveText("1");
   const backup = structuredClone(api.backup);
+  await settingsTool(page, "maintenance");
   page.on("dialog", (dialog) => dialog.accept());
-  await page.locator("#select-all-dives").check();
-  await page.locator("#remove-dives").click();
+  await page.locator("#clear-all-data").click();
   await expect(page.locator("#dive-count")).toHaveText("0");
   expect(api.backup.data.profiles).toEqual([]);
   expect(api.backup.data.imports).toEqual([]);

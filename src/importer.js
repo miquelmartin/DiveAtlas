@@ -48,7 +48,7 @@ export class ImportWorkerClient {
 
 async function importDiveFile({ sourceHash, text }, filename, database) {
   if (await hasSourceHash(sourceHash, database)) {
-    return { type: "warning", filename, message: "Exact source already imported; skipped", issues: [], status: "duplicate" };
+    return { type: "warning", disposition: "Duplicate", filename, message: "Exact source already imported; skipped", issues: [], status: "duplicate" };
   }
   const conflicts = [];
   const candidates = new Map();
@@ -75,6 +75,7 @@ async function importDiveFile({ sourceHash, text }, filename, database) {
   conflicts.push(...stored.conflicts);
   return {
     type: conflicts.length || duplicates ? "warning" : "success",
+    disposition: conflicts.length ? "Conflict" : !stored.added && !stored.enriched && duplicates ? "Duplicate" : "Completed",
     filename,
     message: `${stored.added} dive(s) imported${
       stored.enriched ? `; ${stored.enriched} stored dive(s) enriched` : ""
@@ -107,7 +108,10 @@ export async function importSources(
     let archivedHash;
     let parseStatus = "processing_failed";
     try {
-      if (!csv && archive) archivedHash = await archive.upload(file);
+      if (!csv && archive) {
+        archivedHash = await archive.upload(file);
+        onProgress(index, file.name, { archived: true });
+      }
       const processed = await workerClient.process(file, csv ? "csv" : "uddf");
       if (archivedHash && archivedHash !== processed.sourceHash) throw new Error("Original and parsed file hashes differ");
       if (csv) {
@@ -119,6 +123,7 @@ export async function importSources(
         const issueCount = processed.parsed.issues.length + applied.conflicts.length;
         results.push({
           type: issueCount ? "warning" : "success",
+          mappingCount: mappings.length,
           filename: file.name,
           message: `${applied.added} mapping(s) added${
             applied.updated ? `; ${applied.updated} existing mapping(s) updated` : ""

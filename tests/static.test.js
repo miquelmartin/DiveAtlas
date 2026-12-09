@@ -13,7 +13,7 @@ describe("GitHub Pages and offline shell", () => {
     expect(html).toContain('src="src/theme.js"');
     expect(html).toContain('src="icons/logo-192.png"');
     expect(html).toContain('rel="icon" href="icons/logo-192.png" type="image/png"');
-    expect(html).toContain("Your library, across your devices");
+    expect(html).toContain("Total dives in library");
     expect(html).not.toContain("No dive data leaves this device");
     expect(
       [...html.matchAll(/<script[^>]+src="(https?:[^"]+)"/g)].map((match) => match[1]),
@@ -92,9 +92,9 @@ describe("GitHub Pages and offline shell", () => {
   it("keeps data maintenance and compact dashboard hierarchy explicit", async () => {
     const html = await readFile(rootFile("index.html"), "utf8");
     const styles = await readFile(rootFile("styles.css"), "utf8");
-    const settings = html.slice(html.indexOf('id="settings-workspace"'), html.indexOf('id="data-workspace"'));
-    expect(settings).toContain('id="dive-files"');
-    expect(settings).toContain('id="mapping-heading"');
+    expect(html).not.toMatch(/id="(?:settings|data)-workspace"|data-workspace="(?:settings|data)"/);
+    expect(html).toContain('id="field-upload-dialog"');
+    expect(html).toContain('id="field-locations-dialog"');
     expect(html).toContain('class="maintenance-danger"');
     expect(html).toContain('id="clear-all-data" class="danger"');
     expect(html).not.toContain('id="clear-all-data" class="danger danger-filled"');

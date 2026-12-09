@@ -1,79 +1,14 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { BlobStore } from "../storage.js";
+import { memoryBlobStore } from "../../tests/fixtures/memory-blob-store.js";
 import { emptyBackup } from "../library.js";
 
 let store;
-let blobs;
-let sequence;
 let names;
 let archives;
 
 beforeEach(() => {
-  blobs = new Map();
-  sequence = 0;
-  names = [];
-  archives = new Map();
-  const missing = () => Object.assign(new Error("Missing"), { statusCode: 404 });
-  store = new BlobStore({
-    getBlobClient: (name) => ({
-      getProperties: async () => {
-        const blob = blobs.get(name);
-        if (!blob) throw missing();
-        return { etag: blob.etag, metadata: blob.metadata };
-      },
-      setMetadata: async (metadata, { conditions }) => {
-        const blob = blobs.get(name);
-        if (blob?.etag !== conditions.ifMatch) throw Object.assign(new Error("stale"), { statusCode: 412 });
-        blob.metadata = metadata;
-        blob.etag = `"revision-${++sequence}"`;
-        return { etag: blob.etag };
-      },
-      download: async () => {
-        names.push(name);
-        const blob = blobs.get(name);
-        if (!blob) throw Object.assign(new Error("Missing"), { statusCode: 404 });
-        return {
-          etag: blob.etag,
-          metadata: blob.metadata,
-          readableStreamBody: (async function* () { yield Buffer.from(blob.text); })(),
-        };
-      },
-    }),
-    getBlockBlobClient: (name) => ({
-      uploadData: async (bytes, { conditions, metadata }) => {
-        names.push(name);
-        const previous = blobs.get(name);
-        if ((conditions.ifNoneMatch === "*" && previous) ||
-            (conditions.ifMatch && conditions.ifMatch !== previous?.etag)) {
-          throw Object.assign(new Error("Precondition"), { statusCode: 412 });
-        }
-        const etag = `"revision-${++sequence}"`;
-        blobs.set(name, { etag, text: bytes.toString("utf8"), metadata });
-        return { etag };
-      },
-    }),
-  }, {
-    getContainerClient: (name) => ({
-      create: async () => archives.set(name, new Map()),
-      deleteIfExists: async () => archives.delete(name),
-      getBlockBlobClient: (key) => ({
-        uploadData: async (data, options) => {
-          const archive = archives.get(name);
-          if (!archive) throw missing();
-          if (archive.has(key) && options.conditions.ifNoneMatch === "*") {
-            throw Object.assign(new Error("Exists"), { code: "BlobAlreadyExists" });
-          }
-          archive.set(key, { bytes: Buffer.from(data), metadata: options.metadata });
-        },
-        setMetadata: async (metadata) => {
-          const blob = archives.get(name)?.get(key);
-          if (!blob) throw missing();
-          blob.metadata = metadata;
-        },
-      }),
-    }),
-  });
+  ({ store, archives, names } = memoryBlobStore());
 });
 
 test("original bytes and parse receipts are private, immutable, deduplicated and absent from library fetches", async () => {

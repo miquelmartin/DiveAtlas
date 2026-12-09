@@ -134,9 +134,8 @@
             <p class="app-menu-label">Workspace</p>
             <div class="workspace-tabs">
               <button class="tab" type="button" data-workspace="atlas" aria-controls="atlas-workspace" aria-pressed="false">Field Atlas</button>
-              <button class="tab" type="button" data-workspace="data" aria-controls="data-workspace" aria-pressed="false">Data</button>
               <button class="tab" type="button" data-workspace="view" aria-controls="view-workspace" aria-pressed="false">View</button>
-              <button class="tab" type="button" data-workspace="settings" aria-controls="settings-workspace" aria-pressed="false">Settings</button>
+              <button class="tab" type="button" id="dashboard-settings" aria-haspopup="dialog">Settings</button>
             </div>
           </nav>
           <fieldset class="theme-menu">
@@ -150,31 +149,6 @@
         </div>
       </div>
     </header>
-
-    <section class="account-panel" aria-label="Microsoft account and cloud library">
-      <p id="account-status" aria-live="polite">Checking sign-in...</p>
-      <p id="cloud-status" role="status">Connecting to your private cloud library...</p>
-      <div class="button-row">
-        <a id="sign-in" class="button" href="api/auth/login" hidden>Sign in with Microsoft</a>
-        <button id="sign-out" type="button" hidden>Sign out and remove cached library</button>
-        <button id="refresh-cloud" type="button">Refresh cloud library</button>
-      </div>
-      <form id="redeem-invitation" hidden>
-        <label>Owner invitation token <input id="invitation-token" type="text" autocomplete="off" required></label>
-        <button type="submit">Redeem invitation</button>
-      </form>
-      <section id="owner-access" hidden aria-label="Owner access management">
-        <h2>Invitations and access</h2>
-        <ul id="access-users" class="plain-list"></ul>
-        <button id="create-invitation" type="button">Create single-use invitation</button>
-        <p id="created-invitation" aria-live="polite"></p>
-      </section>
-      <p>Moving from GitHub Pages? Download a JSON backup on the old site, then sign in here and restore it using Merge. Nothing is uploaded automatically.</p>
-      <section id="legacy-migration" hidden>
-        <p>An older local library exists on this origin. It is kept separate and has not been uploaded or replaced.</p>
-        <button id="download-legacy" type="button">Download legacy JSON backup</button>
-      </section>
-    </section>
 
     <main id="workspace" aria-busy="true">
       <section id="atlas-workspace" class="workspace field-screen" aria-label="Field Atlas">
@@ -203,168 +177,6 @@
         </section>
         <aside id="field-detail" class="field-paper" aria-label="Dive details" hidden><header><button type="button" id="field-detail-back">‹ Atlas</button><span>Explore · My dives</span><button type="button" aria-label="Close details">×</button></header><div id="field-detail-body"></div></aside>
       </section>
-      <section id="settings-workspace" class="workspace" aria-label="Settings workspace" hidden>
-        <div class="data-workspace-heading">
-          <div>
-            <p class="section-kicker">Private cloud library</p>
-            <h2>Settings</h2>
-          </div>
-          <p class="privacy-chip">Your library, across your devices</p>
-        </div>
-
-        <section class="data-section import-section" aria-labelledby="import-heading">
-          <div class="section-heading">
-            <div>
-              <h2 id="import-heading">Add data</h2>
-              <p>Import dive logs and coordinate mappings through separate, explicit workflows.</p>
-            </div>
-          </div>
-          <div class="import-grid">
-            <section class="card import-panel" aria-labelledby="dive-import-heading">
-              <h3 id="dive-import-heading">Import dives</h3>
-              <p>Select multiple .uddf files. Each original is uploaded privately before parsing, even if it contains no usable dives. Maximum 64 MiB per file.</p>
-              <div id="dive-drop-zone" class="drop-zone">
-                <strong>Add dive files</strong>
-                <span>Drop `.uddf` files here, or use the file picker.</span>
-                <input id="dive-files" class="native-file-picker" type="file" multiple aria-label="Choose dive files">
-              </div>
-              <p id="dive-selection-status" class="selection-status" aria-live="polite">No dive files selected.</p>
-              <button id="cancel-dive-import" type="button" disabled>Cancel after current file</button>
-              <div id="dive-progress-wrap" class="progress-wrap" hidden>
-                <div class="progress-label">
-                  <span id="dive-import-status">Preparing dive import…</span>
-                  <span id="dive-import-count"></span>
-                </div>
-                <progress id="dive-import-progress" max="1" value="0"></progress>
-              </div>
-              <div id="dive-import-results" class="results" aria-live="polite"></div>
-            </section>
-
-            <section class="card import-panel" aria-labelledby="coordinate-import-heading">
-              <h3 id="coordinate-import-heading">Import coordinates</h3>
-              <p>Select one CSV matching the Location/Site coordinate contract. Import starts immediately.</p>
-              <div id="coordinate-drop-zone" class="drop-zone">
-                <strong>Add a coordinate CSV</strong>
-                <span>Drop one `.csv` file here, or use the file picker.</span>
-                <input id="coordinate-file" class="native-file-picker" type="file" aria-label="Choose a coordinate CSV">
-              </div>
-              <p id="coordinate-selection-status" class="selection-status" aria-live="polite">No coordinate file selected.</p>
-              <p>New rows are merged into the coordinate table. Matching rows replace older coordinates.</p>
-              <div id="coordinate-import-results" class="results" aria-live="polite"></div>
-            </section>
-          </div>
-        </section>
-
-        <div class="data-table-grid">
-          <section class="card" aria-labelledby="mapping-heading">
-            <div class="card-heading">
-              <div><h3 id="mapping-heading">Known locations</h3><p>Sites are grouped by location. Matching ignores case and extra whitespace.</p></div>
-            </div>
-            <div class="table-toolbar">
-              <label>Search mappings <input id="mapping-search" type="search" placeholder="Location or site"></label>
-              <button id="remove-mappings" class="danger" type="button" disabled>Remove selected</button>
-            </div>
-            <div class="table-scroll">
-              <table>
-                <thead><tr><th scope="col"><input id="select-all-mappings" type="checkbox" aria-label="Select all visible mappings"></th><th scope="col">Location / Site</th><th scope="col">Country</th><th scope="col">Latitude</th><th scope="col">Longitude</th><th scope="col">Confidence</th></tr></thead>
-                <tbody id="mapping-table-body"></tbody>
-              </table>
-            </div>
-            <p id="mapping-empty" class="empty-state">No coordinate mappings imported yet.</p>
-          </section>
-          <section class="card" aria-labelledby="unmatched-heading">
-            <h3 id="unmatched-heading">Unmatched sites</h3>
-            <p>Dives remain fully available when a coordinate row is missing.</p>
-            <ul id="unmatched-list" class="plain-list"></ul>
-          </section>
-        </div>
-      </section>
-
-      <section id="data-workspace" class="workspace" aria-label="Data workspace" hidden>
-        <div class="data-workspace-heading">
-          <div>
-            <p class="section-kicker">Private cloud library</p>
-            <h2>Manage your dive data</h2>
-            <p>Use Menu → Settings to upload dives or manage site coordinates.</p>
-          </div>
-          <p class="privacy-chip">Your library, across your devices</p>
-        </div>
-        <section class="summary-grid" aria-label="Library summary">
-          <article class="metric"><span>Dives</span><strong id="dive-count">0</strong></article>
-          <article class="metric"><span>Mapped</span><strong id="mapped-count">0</strong></article>
-          <article class="metric"><span>Unmatched</span><strong id="unmatched-count">0</strong></article>
-          <article class="metric"><span>Coordinates</span><strong id="mapping-count">0</strong></article>
-        </section>
-        <div class="data-table-grid">
-          <section class="card" aria-labelledby="dives-heading">
-            <div class="card-heading">
-              <div><h3 id="dives-heading">Imported dives</h3><p>Search, inspect, and remove dives with their profile samples.</p></div>
-            </div>
-            <div class="table-toolbar">
-              <label>Search dives <input id="dive-search" type="search" placeholder="Site, location, date, number"></label>
-              <button id="remove-dives" class="danger" type="button" disabled>Remove selected</button>
-            </div>
-            <div class="table-scroll">
-              <table>
-                <thead><tr><th scope="col"><input id="select-all-dives" type="checkbox" aria-label="Select all visible dives"></th><th scope="col">Dive</th><th scope="col">Date</th><th scope="col">Location / Site</th><th scope="col">Depth</th><th scope="col">Status</th></tr></thead>
-                <tbody id="dive-table-body"></tbody>
-              </table>
-            </div>
-            <p id="dive-empty" class="empty-state">No dives imported yet.</p>
-          </section>
-        </div>
-
-        <section class="data-section maintenance-section" aria-labelledby="maintenance-heading">
-          <div class="section-heading">
-            <div>
-              <h2 id="maintenance-heading">Library maintenance</h2>
-              <p>Manage the offline cache and keep a portable backup of normalized data.</p>
-            </div>
-          </div>
-          <div class="maintenance-grid">
-          <section class="card" aria-labelledby="storage-heading">
-            <h3 id="storage-heading">Storage health</h3>
-            <dl class="details-list">
-              <div><dt>Usage</dt><dd id="storage-usage">Checking…</dd></div>
-              <div><dt>Persistence</dt><dd id="persistence-status">Checking…</dd></div>
-            </dl>
-            <button id="request-persistence" type="button">Request persistent storage</button>
-            <p>Visited Field Atlas tiles are saved on this device for up to 365 days (128 MiB maximum). They can reveal areas you viewed, even after sign-out. The browser may evict them sooner.</p>
-            <button id="clear-public-chart" type="button">Clear saved map tiles</button>
-            <p id="public-chart-status" role="status"></p>
-            <p class="warning-text">Clearing browser data removes the offline cache, not the cloud library. Cached data is not encrypted; sign out on shared devices. JSON backups do not include original UDDF files.</p>
-            <div class="maintenance-danger">
-              <p><strong>Remove this library</strong><br>Deletes every archived original, dive, profile, mapping, and import record from your cloud library on every device. Requires a connection.</p>
-              <button id="clear-all-data" class="danger" type="button">Clear all data</button>
-            </div>
-          </section>
-
-            <section class="card maintenance-backup" aria-labelledby="backup-heading">
-              <div class="card-heading">
-                <div><h3 id="backup-heading">Backup and restore</h3><p>Download a versioned copy of normalized dives, profiles, mappings, and import history.</p></div>
-              </div>
-              <div class="button-row">
-                <button id="download-backup" class="primary" type="button">Download backup</button>
-                <input id="backup-file" class="native-file-picker backup-file-picker" type="file" aria-label="Choose a DiveAtlas backup">
-              </div>
-              <fieldset class="inline-options">
-                <legend>Restore behavior</legend>
-                <label><input type="radio" name="restore-mode" value="merge" checked> Merge without overwriting conflicts</label>
-                <label><input type="radio" name="restore-mode" value="replace"> Replace the entire cloud library</label>
-              </fieldset>
-              <button id="restore-backup" type="button" disabled>Restore selected backup</button>
-              <p id="backup-status" aria-live="polite"></p>
-            </section>
-          </div>
-        </section>
-
-        <section class="privacy-note" aria-labelledby="privacy-heading">
-          <h3 id="privacy-heading">Privacy and network disclosure</h3>
-          <p>Your private dive library is stored in Azure and cached unencrypted on this device for offline viewing. Microsoft handles sign-in. GoatCounter receives aggregate page views, and enabled map providers receive your IP address and viewed area; analytics and map providers do not receive dive records or file contents.</p>
-          <a href="PRIVACY.md">Read the full privacy notice</a>
-        </section>
-      </section>
-
       <section id="view-workspace" class="workspace view-workspace" aria-label="View workspace" hidden>
         <div class="view-dashboard">
           <section class="dashboard-pane dive-list-pane" aria-label="Filtered dives">
@@ -425,13 +237,80 @@
         </div>
       </section>
     </main>
-    <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header></dialog>
+    <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
+      <section class="account-panel" aria-label="Microsoft account and cloud library">
+        <p id="account-status" aria-live="polite">Checking sign-in...</p>
+        <p id="cloud-status" role="status">Connecting to your private cloud library...</p>
+        <div class="button-row">
+          <a id="sign-in" class="button" href="api/auth/login" hidden>Sign in with Microsoft</a>
+          <button id="sign-out" type="button" hidden>Sign out and remove cached library</button>
+          <button id="refresh-cloud" type="button">Refresh cloud library</button>
+        </div>
+        <form id="redeem-invitation" hidden>
+          <label>Owner invitation token <input id="invitation-token" type="text" autocomplete="off" required></label>
+          <button type="submit">Redeem invitation</button>
+        </form>
+        <section id="owner-access" hidden aria-label="Owner access management">
+          <h2>Invitations and access</h2>
+          <ul id="access-users" class="plain-list"></ul>
+          <button id="create-invitation" type="button">Create single-use invitation</button>
+          <p id="created-invitation" aria-live="polite"></p>
+        </section>
+        <p>Moving from GitHub Pages? Download a JSON backup on the old site, then sign in here and restore it using Merge. Nothing is uploaded automatically.</p>
+        <section id="legacy-migration" hidden>
+          <p>An older local library exists on this origin. It is kept separate and has not been uploaded or replaced.</p>
+          <button id="download-legacy" type="button">Download legacy JSON backup</button>
+        </section>
+      </section>
+    </dialog>
+    <dialog id="field-maintenance-dialog" class="field-dialog library-dialog" aria-labelledby="maintenance-heading">
+      <header><h2 id="maintenance-heading" tabindex="-1">Library data &amp; backups</h2><button type="button" data-dialog-back>Back</button></header>
+      <section class="card" aria-labelledby="storage-heading">
+        <h3 id="storage-heading">Storage health</h3>
+        <dl class="details-list">
+          <div><dt>Usage</dt><dd id="storage-usage">Checking…</dd></div>
+          <div><dt>Persistence</dt><dd id="persistence-status">Checking…</dd></div>
+        </dl>
+        <button id="request-persistence" type="button">Request persistent storage</button>
+        <p>Visited Field Atlas tiles are saved on this device for up to 365 days (128 MiB maximum). They can reveal areas you viewed, even after sign-out. The browser may evict them sooner.</p>
+        <button id="clear-public-chart" type="button">Clear saved map tiles</button>
+        <p id="public-chart-status" role="status"></p>
+        <p class="warning-text">Clearing browser data removes the offline cache, not the cloud library. Cached data is not encrypted; sign out on shared devices. JSON backups do not include original UDDF files.</p>
+        <div class="maintenance-danger">
+          <p><strong>Remove this library</strong><br>Deletes every archived original, dive, profile, mapping, and import record from your cloud library on every device. Requires a connection.</p>
+          <button id="clear-all-data" class="danger" type="button">Clear all data</button>
+        </div>
+      </section>
+
+      <section class="card maintenance-backup" aria-labelledby="backup-heading">
+        <div class="card-heading">
+          <div><h3 id="backup-heading">Backup and restore</h3><p>Download a versioned copy of normalized dives, profiles, mappings, and import history.</p></div>
+        </div>
+        <div class="button-row">
+          <button id="download-backup" class="primary" type="button">Download backup</button>
+          <input id="backup-file" class="native-file-picker backup-file-picker" type="file" aria-label="Choose a DiveAtlas backup">
+        </div>
+        <fieldset class="inline-options">
+          <legend>Restore behavior</legend>
+          <label><input type="radio" name="restore-mode" value="merge" checked> Merge without overwriting conflicts</label>
+          <label><input type="radio" name="restore-mode" value="replace"> Replace the entire cloud library</label>
+        </fieldset>
+        <button id="restore-backup" type="button" disabled>Restore selected backup</button>
+        <p id="backup-status" aria-live="polite"></p>
+      </section>
+      <section class="privacy-note" aria-labelledby="privacy-heading">
+        <h3 id="privacy-heading">Privacy and network disclosure</h3>
+        <p>Your private dive library is stored in Azure and cached unencrypted on this device for offline viewing. Microsoft handles sign-in. GoatCounter receives aggregate page views, and enabled map providers receive your IP address and viewed area; analytics and map providers do not receive dive records or file contents.</p>
+        <a href="PRIVACY.md">Read the full privacy notice</a>
+      </section>
+    </dialog>
     <dialog id="field-settings-dialog" class="field-dialog" aria-labelledby="field-settings-heading">
       <header><h2 id="field-settings-heading" tabindex="-1">Settings</h2><button type="button" aria-label="Close settings">×</button></header>
       <div id="field-library-settings">
-        <section><h3>Bulk UDDF upload</h3><p>Archive original files privately and import their dives into your library.</p><button type="button" id="field-go-upload">Import UDDF files</button></section>
-        <section><h3>Dive-site coordinates</h3><p>Import a coordinate CSV, review known locations and match sites to your logbook.</p><button type="button" id="field-go-mappings">Manage coordinate mappings</button></section>
-        <section class="field-settings-links"><button type="button" id="field-go-data">Library data &amp; backups →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About &amp; credits →</button></section>
+        <p id="field-import-availability" role="status">Checking library access…</p>
+        <section><h3>Dive logbook</h3><p>Archive original logs and add dives to your private library.</p><button type="button" id="field-go-upload" aria-haspopup="dialog">Import UDDF files</button></section>
+        <section><h3>Dive-site coordinates</h3><p>Review saved sites, add coordinates from CSV, or remove a mapping.</p><button type="button" id="field-go-mappings" aria-haspopup="dialog">Manage locations</button></section>
+        <section class="field-settings-links"><button type="button" id="field-go-maintenance">Library data &amp; backups →</button><button type="button" id="field-go-account">Account &amp; access →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About &amp; credits →</button></section>
       </div>
       <div id="field-about-page" hidden>
         <section><h3>Map data</h3><p>Coastline, land cover, settlements and roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a>, supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p></section>
@@ -439,6 +318,43 @@
         <p><strong>Not for navigation or safety at sea.</strong></p>
         <button type="button" id="field-settings-back">← Settings</button>
       </div>
+    </dialog>
+    <dialog id="field-upload-dialog" class="field-dialog library-dialog" aria-labelledby="upload-heading">
+      <header><div><small>Private library · Dive logbook</small><h2 id="upload-heading" tabindex="-1">Import dive logs</h2></div><button type="button" data-dialog-back>Back</button></header>
+      <div class="library-total"><span>Total dives in library</span><strong id="dive-count">—</strong></div>
+      <p id="import-availability" role="status">Checking library access…</p>
+      <div id="dive-drop-zone" class="drop-zone library-drop">
+        <strong>Drop your UDDF files here</strong>
+        <span>Multiple files · Up to 64 MiB each</span>
+        <label class="library-picker">Choose dive files<input id="dive-files" type="file" multiple aria-describedby="import-availability" disabled></label>
+      </div>
+      <p>Imports start when you choose or drop files. Originals are archived before parsing; duplicate dives are not added again.</p>
+      <p id="dive-selection-status" aria-live="polite">No dive files selected.</p>
+      <div id="dive-progress-wrap" hidden>
+        <div class="progress-label"><strong id="dive-import-status" role="status"></strong><span id="dive-import-count"></span></div>
+        <progress id="dive-import-progress" max="1" value="0" aria-label="Current file upload"></progress>
+        <button id="cancel-dive-import" type="button" disabled>Cancel after current file</button>
+      </div>
+      <div id="dive-import-results" class="results" aria-live="polite"></div>
+    </dialog>
+    <dialog id="field-locations-dialog" class="field-dialog library-dialog" aria-labelledby="locations-heading">
+      <header><div><small>Private library · Site index</small><h2 id="locations-heading" tabindex="-1">Dive-site coordinates</h2></div><button type="button" data-dialog-back>Back</button></header>
+      <div class="library-total"><span>Saved sites</span><strong id="mapping-count">—</strong></div>
+      <p id="locations-availability" role="status">Checking library access…</p>
+      <button id="add-locations" type="button" aria-expanded="false" aria-controls="location-import" disabled>Add locations</button>
+      <div id="location-import" hidden>
+        <div id="coordinate-drop-zone" class="drop-zone library-drop">
+          <strong>Drop a coordinate CSV here</strong><span>Location, Site, Latitude, Longitude</span>
+          <label class="library-picker">Choose a coordinate CSV<input id="coordinate-file" type="file" aria-describedby="locations-availability" disabled></label>
+        </div>
+        <p>New sites are added immediately. Matching sites take the imported coordinates.</p>
+      </div>
+      <p id="coordinate-selection-status" role="status"></p>
+      <div id="coordinate-import-results" class="results" aria-live="polite"></div>
+      <section><h3>Saved locations</h3><label class="site-search">Search sites <input id="mapping-search" type="search" placeholder="Location or site"></label>
+        <ul id="mapping-list" class="site-index"></ul><p id="mapping-empty">No saved locations.</p>
+        <p id="mapping-status" role="status"></p>
+      </section>
     </dialog>
     <dialog id="welcome-dialog" class="welcome-dialog" aria-labelledby="welcome-title">
       <button id="close-welcome" class="welcome-close" type="button" aria-label="Close welcome dialog">×</button>

@@ -1,4 +1,12 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
+
+// Chromium's intercepted request omits file-backed XHR bodies. Use a buffer
+// for these mocks; the local HTTP integration test also picks an on-disk file.
+export async function mockedUpload(path) {
+  return { name: basename(path), mimeType: "application/octet-stream", buffer: await readFile(path) };
+}
 
 export function emptyBackup() {
   return {
