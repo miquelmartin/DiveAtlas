@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const mode = process.argv[2] ?? "replay";
-assert.ok(["record", "live", "replay"].includes(mode));
+assert.ok(["record", "live", "replay", "restart"].includes(mode));
 const rev = process.env.BENCH_REV;
 if (rev) assert.match(rev, /^[a-f0-9]{7,40}$/);
 const dir = new URL("../node_modules/.cache/field-loading/", import.meta.url);
@@ -29,7 +30,7 @@ const html = `<link rel="stylesheet" href="/vendor/maplibre-gl.css">
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   if (path === "/") return res.setHeader("Content-Type", "text/html").end(html);
-  if (!/^\/(?:src\/field-[\w-]+\.js|vendor\/[\w.-]+|chart\/[\w.-]+)$/.test(path))
+  if (!/^\/(?:src\/(?:field-[\w-]+|public-chart-cache)\.js|vendor\/[\w.-]+|chart\/[\w.-]+)$/.test(path))
     return res.writeHead(404).end();
   try {
     const body = path.startsWith("/src/")
@@ -162,14 +163,19 @@ async function measure({ step, x, y, zoom, delta }) {
   };
 }
 
-let browser;
-try {
-  await once(server, "listening");
-  browser = await chromium.launch();
-  for (const [basin, lng, lat, z] of [["Atlantic", -35.04, -2.14, 8], ["Monterey", -122.09, 36.78, 11]]) {
-    const page = await browser.newPage({ viewport: { width: 960, height: 640 }, serviceWorkers: "block" });
+const cold = new Map();
+async function visit(browser, [basin, lng, lat, z], profile, phase) {
+  const options = { viewport: { width: 960, height: 640 }, serviceWorkers: "block" };
+  const persistent = profile && await chromium.launchPersistentContext(profile, options);
+  try {
+    const page = persistent ? persistent.pages()[0] : await browser.newPage(options);
     const transfers = new Map(), cdp = await page.context().newCDPSession(page);
     await cdp.send("Network.enable");
+    if (profile) {
+      await cdp.send("Network.clearBrowserCache");
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    }
+    if (phase === "reopened") await page.route(remote, route => route.abort());
     cdp.on("Network.responseReceived", ({ requestId, response: r }) => {
       if (remote.test(r.url)) transfers.set(requestId, { url: r.url, cached: r.fromDiskCache || r.fromPrefetchCache });
     });
@@ -213,7 +219,7 @@ try {
     await page.evaluate(() => { delete navigator.onLine; });
     const delta = 360 / 2 ** z, panned = lng + (basin === "Atlantic" ? 1.3 : 0.9) * delta;
     const frames = [];
-    for (const [step, x, zoom] of [
+    for (const [step, x, zoom] of profile ? [[phase, lng, z]] : [
       ["cold", lng, z], ["pan", panned, z], ["zoom", panned, z + 1],
       ["revisit", lng, z], ["interrupted", lng, z],
     ]) {
@@ -225,8 +231,25 @@ try {
       const urls = requests.map((r) => r.url), numeric = requests.filter((r) => r.url.includes("/exportImage?"));
       for (const r of requests) assert.ok(!missing.has(r.url) || r.aborted, `Missing recording: ${r.url}`);
       const network = [...transfers.values()];
+      if (profile) {
+        const sample = await page.evaluate(async ({ lng, lat, zoom }) => {
+          const { createBathymetryProvider } = await import("/src/field-bathymetry.js");
+          const p = createBathymetryProvider({ addProtocol() {}, removeProtocol() {} });
+          try { return await p.sample({ lng, lat }, zoom); } finally { p.destroy(); }
+        }, { lng, lat, zoom });
+        assert.equal(sample.state, "depth");
+        if (phase === "cold") {
+          assert.ok(numeric.length && urls.some(u => u.includes("versatiles")) && urls.some(u => u.includes("/query?")));
+          cold.set(basin, sample);
+        } else {
+          assert.deepEqual(sample, cold.get(basin));
+          assert.equal(await page.evaluate(() => trace.requests.length), 0);
+        }
+        console.log(`${basin} ${phase}: ${sample.depth} m below ${sample.datum}`);
+      }
       console.log(JSON.stringify({
-        basin, step, firstMs, fullMs, readoutMs, numeric: numeric.length, mask: urls.filter((u) => u.includes("versatiles")).length,
+        basin, step, firstMs, fullMs, readoutMs, catalog: urls.filter(u => u.includes("/query?")).length,
+        numeric: numeric.length, mask: urls.filter((u) => u.includes("versatiles")).length,
         duplicates: urls.length - new Set(urls).size, bytes: requests.reduce((n, r) => n + (r.bytes || 0), 0),
         aborts: requests.filter((r) => r.aborted).length, firstExportMs: numeric[0]?.start,
         paintMs: Math.round(result.paint.reduce((n, v) => n + v, 0)),
@@ -238,8 +261,29 @@ try {
       frames.push({ step, ...result, network });
     }
     await Promise.all(pending);
-    await writeFile(new URL(`trace-${rev ?? "work"}-${mode}-${basin}.json`, dir), JSON.stringify(frames));
-    await page.close();
+    if (!profile)
+      await writeFile(new URL(`trace-${rev ?? "work"}-${mode}-${basin}.json`, dir), JSON.stringify(frames));
+    if (!persistent) await page.close();
+  } finally {
+    if (persistent) await persistent.close();
+  }
+}
+
+let browser;
+try {
+  await once(server, "listening");
+  if (mode !== "restart") browser = await chromium.launch();
+  for (const view of [["Atlantic", -35.04, -2.14, 8], ["Monterey", -122.09, 36.78, 11]]) {
+    if (browser) await visit(browser, view);
+    else {
+      const profile = await mkdtemp(fileURLToPath(new URL("profile-", dir)));
+      try {
+        await visit(null, view, profile, "cold");
+        await visit(null, view, profile, "reopened");
+      } finally {
+        await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+      }
+    }
   }
 } finally {
   await browser?.close();

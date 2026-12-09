@@ -6,6 +6,7 @@ import {
 } from "./db.js";
 import { createBackup, restoreBackup } from "./backup.js";
 import { CloudLibrary } from "./cloud-library.js";
+import { publicChartCache } from "./public-chart-cache.js";
 import { importSources } from "./importer.js";
 import { enrichMappingCountry, UNASSIGNED_COUNTRY } from "./country.js";
 import { initializeMap, renderMap, updateMapSelection } from "./map.js";
@@ -92,6 +93,8 @@ const elements = Object.fromEntries(
     "storage-usage",
     "persistence-status",
     "request-persistence",
+    "clear-public-chart",
+    "public-chart-status",
     "download-backup",
     "backup-file",
     "restore-backup",
@@ -1140,6 +1143,18 @@ function registerEvents() {
   elements["request-persistence"].addEventListener("click", async () => {
     const granted = await navigator.storage.persist();
     elements["persistence-status"].textContent = granted ? "Persistent" : "Best effort";
+  });
+  elements["clear-public-chart"].addEventListener("click", async () => {
+    const button = elements["clear-public-chart"];
+    button.disabled = true;
+    try {
+      await publicChartCache.clear();
+      elements["public-chart-status"].textContent = "Saved map tiles cleared on this device. Your library is unchanged.";
+    } catch (error) {
+      elements["public-chart-status"].textContent = `Could not clear saved map tiles: ${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
   });
   elements["download-backup"].addEventListener("click", async () => {
     const backup = { ...cloud.backup, createdAt: new Date().toISOString() };

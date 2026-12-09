@@ -92,7 +92,7 @@ DiveAtlas uses Microsoft authentication, a server session cookie, same-origin CS
 
 GitHub Pages may log ordinary request information including IP addresses. GoatCounter receives page-view requests but never imported dive data. The map defaults to Esri satellite imagery and can switch to OpenStreetMap streets or add OpenSeaMap seamarks. A displayed layer's provider receives tile requests and IP address and can infer the viewed map area. No dive records are included in analytics or tile requests. GoatCounter and the configured tile providers are the only third-party runtime network dependencies.
 
-Only explicitly listed public shell assets and locally vendored dependencies are cached by the service worker. Authentication routes, API responses, and arbitrary protected pages are never put in the shell cache. The last account's library is cached separately in IndexedDB. Map tiles are not managed by DiveAtlas, so the map can require a connection even while cached dive profiles are available.
+Only explicitly listed public shell assets and locally vendored dependencies are cached by the service worker. Authentication routes, API responses, and arbitrary protected pages are never put in the shell cache. The last account's library is cached separately in IndexedDB. Field Atlas keeps visited public map tiles on this device for up to 365 days from download (128 MiB cache budget); revisiting online can draw the same area without contacting the providers. Offline mode still shows the world overview, not a complete offline chart. **Settings → Library data & backups → Clear saved map tiles** removes these local copies without changing your library.
 
 ## Azure Functions deployment
 
