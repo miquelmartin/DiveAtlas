@@ -186,6 +186,33 @@ export function siteMarker(map, coords, element) {
     .addTo(map);
 }
 
+function placeLabel() {
+  const tags = new Set();
+  for (const tag of navigator.languages?.length ? navigator.languages : [navigator.language]) {
+    if (!tag) continue;
+    let locale;
+    try {
+      locale = new Intl.Locale(tag);
+    } catch (error) {
+      if (error instanceof RangeError) continue; // Not a locale Intl can match.
+      throw error;
+    }
+    tags.add(locale.baseName);
+    // Shortbread has script fields (e.g. name_zh-Hant), even for a browser using zh-TW.
+    const script = locale.script || (locale.region && locale.maximize().script);
+    if (script) tags.add(`${locale.language}-${script}`);
+    tags.add(locale.language);
+  }
+  const fallback = ["get", "name"];
+  if (!tags.size) return fallback;
+  const choices = [];
+  for (const tag of tags) {
+    const name = ["get", `name_${tag}`];
+    choices.push(["!=", ["coalesce", name, ""], ""], name);
+  }
+  return ["case", ...choices, fallback];
+}
+
 function installBase(map, scheme) {
   map.addSource("world", {
     type: "geojson",
@@ -253,7 +280,7 @@ function installBase(map, scheme) {
       "text-halo-width": 1.2,
     },
     {
-      "text-field": ["get", "name"],
+      "text-field": placeLabel(),
       "text-size": 11,
       "text-font": ["Segoe UI", "Arial", "sans-serif"],
       "text-max-width": 26,
