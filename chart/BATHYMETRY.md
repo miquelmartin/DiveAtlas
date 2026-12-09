@@ -1,6 +1,6 @@
 # Worldwide Field Atlas bathymetry
 
-The worldwide layer is an on-demand visualization of **numeric seabed grids**, not a nautical chart, surveyed sounding, tide-corrected water depth, or dive-planning tool. It does not replace the bundled Fuerteventura EMODnet extract, whose native samples and LAT datum are documented [separately](README.md).
+The worldwide layer is an on-demand visualization of **numeric seabed grids**, not a nautical chart, surveyed sounding, tide-corrected water depth, or dive-planning tool. Depths require an online source in every region. Only the [world land overview](README.md) is bundled.
 
 ## Data and terms
 
@@ -22,7 +22,7 @@ The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?
 
 ## Integration and verification
 
-`createBathymetryProvider({addProtocol, removeProtocol})` supplies a `sources` object and `layers` array (source/layer ID `field-bathymetry`). Insert above the opaque OSM ocean fill and **below** regional cartography/markers. Remove the map before calling `destroy()`. The provider is not a background downloader; do not activate the layer in local-only mode. The centre guard `sample({lng,lat}, mapZoom, {ocean?, signal?})` returns `depth`, `not-ocean`, `no-data` or `unavailable` as `state`. An optional `ocean:false` vetoes the request. When `state === "depth"`, `depth` is positive metres, `datum` and `resolution` specify the native grid, `sampleSpacingM` is the approximate horizontal output pixel spacing, and `beyondDisplay` indicates the chart is past that grid's display limit. The bundled regional sample takes precedence inside its own extent.
+`createBathymetryProvider({addProtocol, removeProtocol})` supplies a `sources` object and `layers` array (source/layer ID `field-bathymetry`). Insert above the opaque OSM ocean fill and below streets and markers. Remove the map before calling `destroy()`. The provider is not a background downloader; disable it offline. The centre guard `sample({lng,lat}, mapZoom, {ocean?, signal?})` returns `depth`, `not-ocean`, `no-data` or `unavailable` as `state`. An optional `ocean:false` vetoes the request. When `state === "depth"`, `depth` is positive metres, `datum` and `resolution` specify the native grid, `sampleSpacingM` is the approximate horizontal output pixel spacing, and `beyondDisplay` indicates the chart is past that grid's display limit.
 
 `npm test -- --run tests/field-bathymetry.test.js` runs the deterministic regressions. `node scripts/verify-field-bathymetry.mjs` runs a separate, opt-in Chromium check against **public fixed fixtures**, including an independent NOAA `getSamples` comparison at the *exported pixel centres*. The application never calls `getSamples` or `identify`. No service credentials are needed; a configured Playwright Chromium is required. Observed 2026-12-08:
 
@@ -39,7 +39,7 @@ All six matched the independent native sample within 0.001 m (agreement, **not a
 
 ### Measuring loading, not camera animation
 
-`scripts/bench-field-loading.mjs` measures the first **visible depth colour** in sampled WebGL scanlines and the first frame with **every visible target XYZ** rendered (not just a settled request or an enlarged parent). It also records the centre readout, request/byte counts, aborts, and bitmap preparation. The fixed views are open Atlantic (−35.04°, −2.14°, z8) and Monterey (−122.09°, 36.78°, z11). Each starts in the bundled extract with a fresh Chromium context, then pans, zooms, revisits, and interrupts an outstanding pan.
+`scripts/bench-field-loading.mjs` measures the first **visible depth colour** in sampled WebGL scanlines and the first frame with **every visible target XYZ** rendered (not just a settled request or an enlarged parent). It also records the centre readout, request/byte counts, aborts, and bitmap preparation. The fixed views are open Atlantic (−35.04°, −2.14°, z8) and Monterey (−122.09°, 36.78°, z11). Each starts with a fresh Chromium context and no online tiles, then pans, zooms, revisits, and interrupts an outstanding pan.
 
 To compare this change to the released loader, set `BENCH_REV=bf74765` and run `node scripts/bench-field-loading.mjs record`, then `node scripts/bench-field-loading.mjs replay`. Unset `BENCH_REV` and replay again for the working tree. `live` measures current upstreams without writing response bodies. Recordings/traces are disposable under `node_modules/.cache/field-loading/`; no account or private coordinates are used.
 

@@ -11,7 +11,7 @@ it("intercepts only exact public shell URLs, never APIs, auth, query variants or
     self: { location: { href: "https://dive.miquelmartin.org/sw.js", origin: "https://dive.miquelmartin.org" }, addEventListener: (type, handler) => { handlers[type] = handler; } },
     caches: { match: async () => "shell" },
   });
-  for (const path of ["/api/session", "/api/library", "/api/auth/login", "/private", "/index.html?account=a"]) {
+  for (const path of ["/api/session", "/api/library", "/api/auth/login", "/private", "/index.html?account=a", "/vendor/maplibre-gl-worker.mjs?v=unlisted"]) {
     const respondWith = vi.fn();
     handlers.fetch({ request: { method: "GET", url: `https://dive.miquelmartin.org${path}` }, respondWith });
     expect(respondWith).not.toHaveBeenCalled();

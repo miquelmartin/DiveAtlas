@@ -62,7 +62,7 @@ try {
       });
     }
   }
-  await page.route(/^https:\/\//, (r) => r.abort());
+  await page.route("https://gc.zgo.at/**", (r) => r.abort());
   const source = await readFile("src/field-cartography.js", "utf8");
   await page.route("**/src/field-cartography.js", (r) =>
     r.fulfill({
@@ -71,13 +71,10 @@ try {
     }),
   );
   await page.goto(origin);
-  await page.locator("#field-inspect").waitFor();
+  await page.waitForFunction(() => window.benchMap?.getLayer("field-bathymetry") && benchMap.loaded());
   await page.evaluate(() => {
     const gl = benchMap.getCanvas().getContext("webgl2");
-    if (!gl || !benchMap.getLayer("region-native"))
-      throw Error(
-        "Benchmark requires real WebGL2 and the native EMODnet chart",
-      );
+    if (!gl) throw Error("Benchmark requires real WebGL2");
     new PerformanceObserver((list) => {
       if (window.metrics)
         metrics.tasks.push(...list.getEntries().map((e) => e.duration));
