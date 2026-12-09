@@ -78,6 +78,79 @@ function paperLayer() {
 const paper = paperLayer();
 let nextChart = 0;
 
+const resizingBuffer = new WeakSet();
+// Resize before the next gesture, not halfway through one: MapLibre's public
+// setPixelRatio resizes the map and can stop an in-flight camera animation.
+function adaptZoomDensity(map) {
+  let probe = 0,
+    reduced = false,
+    slowUntil = 0,
+    unused;
+  const activeBurstMs = 10000;
+  const ratio = (value) => {
+    resizingBuffer.add(map);
+    try {
+      map.setPixelRatio(value);
+    } finally {
+      resizingBuffer.delete(map);
+    }
+  };
+  const restore = () => {
+    cancelAnimationFrame(probe);
+    clearTimeout(unused);
+    probe = 0;
+    if (reduced) {
+      reduced = false;
+      ratio(null);
+    }
+  };
+  map.on("wheel", ({ originalEvent, defaultPrevented }) => {
+    if (
+      defaultPrevented ||
+      !originalEvent.deltaY ||
+      !map.scrollZoom.isEnabled() ||
+      map.isMoving() ||
+      reduced ||
+      map.getPixelRatio() < 1.5 ||
+      performance.now() >= slowUntil
+    )
+      return;
+    const zoom = map.getZoom();
+    if (
+      originalEvent.deltaY > 0
+        ? zoom <= map.getMinZoom()
+        : zoom >= map.getMaxZoom()
+    )
+      return;
+    reduced = true;
+    slowUntil = performance.now() + activeBurstMs;
+    ratio(1);
+    // A cancelled or constrained input need not produce a zoomend.
+    unused = setTimeout(restore, 300);
+  });
+  map.on("zoomstart", () => {
+    clearTimeout(unused);
+    if (map.getPixelRatio() < 1.5 || reduced || probe) return;
+    let previous,
+      slow = 0;
+    function frame(now) {
+      slow = now - previous >= 48 ? slow + 1 : 0;
+      previous = now;
+      if (slow >= 2) {
+        probe = 0;
+        slowUntil = performance.now() + activeBurstMs;
+      } else probe = requestAnimationFrame(frame);
+    }
+    probe = requestAnimationFrame(frame);
+  });
+  map.on("zoomend", restore);
+  map.on("webglcontextlost", restore);
+  map.once("remove", () => {
+    cancelAnimationFrame(probe);
+    clearTimeout(unused);
+  });
+}
+
 export function chartMap(container) {
   const map = new GLMap({
     container,
@@ -101,6 +174,8 @@ export function chartMap(container) {
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
   map.scrollZoom.setZoomRate(1 / 65);
+  map.scrollZoom.setWheelZoomRate(1 / 210);
+  adaptZoomDensity(map);
   map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
   return map;
 }
@@ -318,8 +393,9 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     ready = true;
     update();
   });
-  map.on("moveend", update);
+  map.on("moveend", () => { if (!resizingBuffer.has(map)) update(); });
   map.on("movestart", () => {
+    if (resizingBuffer.has(map)) return;
     reading?.abort();
     readout = readoutAt = "";
     reticle.hidden = true;

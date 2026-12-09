@@ -105,6 +105,97 @@ async function gpuPixel(page) {
   );
 }
 
+test("wheel notches travel farther without amplifying fine trackpad input", async ({
+  page,
+}) => {
+  await open(page, 960, 640);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  await page.mouse.move(520, 325);
+  const step = async (delta) => {
+    const before = await page.evaluate(() => {
+      window.wheelEnded = new Promise((resolve) =>
+        chartUnderTest.once("zoomend", () => resolve(chartUnderTest.getZoom())),
+      );
+      return chartUnderTest.getZoom();
+    });
+    await page.mouse.wheel(0, delta);
+    return (await page.evaluate(() => window.wheelEnded)) - before;
+  };
+  const inward = await step(-120);
+  expect(inward).toBeGreaterThan(0.3);
+  expect(inward).toBeLessThan(0.5);
+  expect(await step(120)).toBeCloseTo(-inward, 2);
+  const fine = await step(-3);
+  expect(fine).toBeGreaterThan(0);
+  expect(fine).toBeLessThan(0.05);
+});
+
+test.describe("high-density zoom", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("slow frames soften only the next moving chart, not its final resolution or anchor", async ({
+    page,
+  }) => {
+    await open(page, 960, 640);
+    await page.waitForFunction(() => window.chartUnderTest?.loaded());
+    await page.evaluate(async () => {
+      const map = chartUnderTest;
+      const done = map.once("zoomend");
+      map.easeTo({ zoom: map.getZoom() + 0.3, duration: 600, essential: true });
+      // Simulate a busy display, without depending on the test runner's GPU speed.
+      for (let i = 0; i < 4; i++) {
+        await new Promise(requestAnimationFrame);
+        const until = performance.now() + 65;
+        while (performance.now() < until) {
+          /* hold this frame */
+        }
+      }
+      await done;
+    });
+    const start = await page.evaluate(() => {
+      const map = chartUnderTest,
+        canvas = map.getCanvas();
+      const point = [540, 340];
+      const at = map.unproject(point);
+      window.densityFrames = [];
+      map.on("render", () => window.densityFrames.push(canvas.width));
+      window.zoomDone = map.once("zoomend").then(() => {
+        const { x, y } = map.project(at);
+        return { point: [x, y], zoom: map.getZoom(), width: canvas.width };
+      });
+      return {
+        point,
+        zoom: map.getZoom(),
+        width: canvas.width,
+        size: canvas.getBoundingClientRect().toJSON(),
+      };
+    });
+    await page.mouse.move(
+      start.size.left + start.point[0],
+      start.size.top + start.point[1],
+    );
+    await page.mouse.wheel(0, -120);
+    const end = await page.evaluate(() => window.zoomDone);
+    expect(end.width).toBe(start.width);
+    expect(
+      await page.evaluate(() => [...new Set(window.densityFrames)]),
+    ).toContain(start.width / 2);
+    expect(end.zoom).toBeGreaterThan(start.zoom + 0.1);
+    expect(end.point[0]).toBeCloseTo(start.point[0], 1);
+    expect(end.point[1]).toBeCloseTo(start.point[1], 1);
+    // A consumed wheel event has no zoomend to restore the drawing buffer.
+    await page.evaluate(() => {
+      window.prevented = new Promise((resolve) => chartUnderTest.once("wheel", (e) => {
+        e.preventDefault();
+        resolve(chartUnderTest.getCanvas().width);
+      }));
+    });
+    await page.mouse.wheel(0, -120);
+    expect(await page.evaluate(() => window.prevented)).toBe(start.width / 2);
+    await expect.poll(() => page.evaluate(() => chartUnderTest.getCanvas().width)).toBe(start.width);
+    expect(await page.evaluate(() => chartUnderTest.getZoom())).toBe(end.zoom);
+  });
+});
+
 test("desktop Field Atlas compares actual records and keeps map, left picker and right details visible", async ({
   page,
 }, info) => {

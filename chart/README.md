@@ -6,6 +6,24 @@ Worldwide depths are fetched on demand from NOAA NCEI in numeric tiles (nearest-
 
 For a repeatable public-service check, set `LIVE_OCEAN_TILES=1` and run `npx playwright test field-atlas.spec.js --grep "live NOAA"`. It reads pixels from the real WebGL context in the Atlantic (including the Canary Islands), Pacific, Indian Ocean and Monterey, using no logbook. `node scripts/bench-field-zoom.mjs` replays wheel/button/pinch gestures against a local 252-dive fixture.
 
+### Zoom while the chart is moving
+
+Notched-wheel zoom uses MapLibre's native handler with a faster wheel rate; small trackpad events retain their existing sensitivity. On displays at 1.5× density or higher, two successive animation frames of at least 48 ms during a zoom mark a slow interaction. Subsequent wheel or trackpad bursts within ten seconds use one drawing-buffer pixel per CSS pixel **only during movement**. The first gesture measures at native density, and each completed gesture returns to the current display's full density. Neither the camera, marker positions, source tile resolution nor the depth readout uses this temporary display scale. It does not create another tile cache or download a second resolution.
+
+To measure the gesture rather than navigation, run `node scripts/bench-field-zoom.mjs --coastal --record` to collect only the public tiles visited by the fixed Monterey fixture. Omit `--record` to replay the same bytes from `node_modules/.cache/coastal-zoom/` (120 ms vector/catalog and 300 ms numeric response delays). The browser sends native input to a 960×640 chart with 63 synthetic site markers: two inward gestures and two outward, then two immediate repeats. Each wheel burst sends six 120-pixel ticks at 75 ms intervals; a trackpad burst sends 32 three-pixel deltas at 12 ms intervals. `--half-wheel` compares approximately the same travel using three faster ticks; `--profile` samples the warm main thread. `BENCH_DPR=2` uses a high-density drawing buffer; `BENCH_REV=6d30440` substitutes the released cartography module. When adding a new viewport or revising the gesture, record any missing public responses before replaying.
+
+Warm medians from eight gestures in Chromium WebGL2 on Windows/ANGLE **SwiftShader**, released → changed. Sharp detail is a rendered frame at the final camera, with all visible target XYZs present **and the native drawing-buffer width restored**.
+
+| Input and display | First camera movement | p95 gap between moving frames | Sharp final detail |
+|---|---:|---:|---:|
+| Wheel, 1×, about one level (6 → 3 ticks) | 76 → 85 ms | 24 → 24 ms | 635 → 416 ms |
+| Wheel, 2×, about one level (6 → 3 ticks) | 78 → 83 ms | 67 → 24 ms | 762 → 642 ms |
+| Trackpad, 2×, identical input | 29 → 38 ms | 70 → 27 ms | 1134 → 682 ms |
+
+With **identical six-tick input** at 1×, the camera crossed one level at 517 → 311 ms, travelling about 1.07 → 2.12 levels in total. First movement did not materially improve. At 2× the same six ticks reached the farther endpoint with smoother motion (67 → 26 ms p95), but the native-sharp frame came at 762 → 867 ms: the chart restores its full density at MapLibre's `zoomend`, not on the last wheel event. The matching-range 2× wheel and trackpad had median counts of 11 → 0 and 18 → 0 moving-frame gaps over 50 ms respectively. Fast 1× rendering did not take the adaptive path.
+
+The immediate repeats on the same levels created **zero bathymetry bitmaps**; occasional edge-vector requests were started/cancelled as the viewport changed. Main-thread samples showed map/marker transforms and WebGL draw setup, not repeated numeric colouring. First visits still need source data: the comparable new z13 view needed six vectors and six numeric tiles in both versions, with full detail at 1.65 → 1.88 s (1×) and 2.81 → 2.08 s (2×) in these replays. The final fixed z13 WebGL frame was byte-identical between revisions at each density, including land, ocean and labels. These are measurements of this renderer and fixture, not timings for a particular user's hardware or connection.
+
 When updating MapLibre, keep the exact versioned worker URL in `sw.js` in sync: offline rendering needs the same URL the engine requests, not just the unversioned worker file.
 
 See [Worldwide Field Atlas bathymetry](BATHYMETRY.md) for grid registrations, licensing, masks, native zoom caps, independent numeric checks and coverage limits. **Not for navigation or safety at sea.**

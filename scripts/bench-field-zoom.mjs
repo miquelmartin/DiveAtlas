@@ -1,14 +1,15 @@
 import { chromium } from "playwright";
-import { fork } from "node:child_process";
+import { execFileSync, fork } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { mockCloud } from "../tests/browser/cloud-api.js";
 
 const server = fork(new URL("./serve.mjs", import.meta.url), ["0"]);
 const phone = process.argv.includes("--phone");
+const coastal = process.argv.includes("--coastal");
 const viewport = phone
   ? { width: 390, height: 785 }
-  : { width: 1280, height: 800 };
+  : coastal ? { width: 960, height: 640 } : { width: 1280, height: 800 };
 let browser;
 try {
   const [{ port }] = await once(server, "message");
@@ -17,23 +18,23 @@ try {
   const context = await browser.newContext({
     viewport,
     isMobile: phone,
-    deviceScaleFactor: phone ? 2 : 1,
+    deviceScaleFactor: phone ? 2 : Number(process.env.BENCH_DPR || 1),
     hasTouch: true,
     serviceWorkers: "block",
   });
   const page = await context.newPage(),
-    api = await mockCloud(page);
+    api = await mockCloud(page, { liveChart: coastal });
   const { dives, mappings, profiles } = api.backup.data;
   for (let i = 0; i < 63; i++) {
     const key = `site${i}`,
       site = `Site ${i}`,
-      location = "Fuerteventura";
+      location = coastal ? "Monterey fixture" : "Fuerteventura";
     mappings.push({
       key,
       site,
       location,
-      longitude: -13.85 + ((i % 9) - 4) * 0.009,
-      latitude: 28.749 + (Math.floor(i / 9) - 3) * 0.008,
+      longitude: (coastal ? -121.912 : -13.85) + ((i % 9) - 4) * 0.009,
+      latitude: (coastal ? 36.633 : 28.749) + (Math.floor(i / 9) - 3) * 0.008,
       confidence: "Exact",
     });
     for (let d = 0; d < 4; d++) {
@@ -63,13 +64,26 @@ try {
     }
   }
   await page.route("https://gc.zgo.at/**", (r) => r.abort());
-  const source = await readFile("src/field-cartography.js", "utf8");
+  const rev = process.env.BENCH_REV;
+  if (rev && !/^[a-f0-9]{7,40}$/.test(rev)) throw Error("Invalid BENCH_REV");
+  const source = rev ? execFileSync("git", ["show", `${rev}:src/field-cartography.js`], { encoding: "utf8" })
+    : await readFile("src/field-cartography.js", "utf8");
   await page.route("**/src/field-cartography.js", (r) =>
     r.fulfill({
       contentType: "text/javascript",
       body: source.replace("return map;", "return window.benchMap = map;"),
     }),
   );
+  if (coastal) {
+    const { measureCoastalZoom } = await import("./measure-coastal-zoom.mjs");
+    await measureCoastalZoom(page, origin);
+  } else await measureControls(page, context, origin);
+} finally {
+  await browser?.close();
+  server.kill();
+}
+
+async function measureControls(page, context, origin) {
   await page.goto(origin);
   await page.waitForFunction(() => window.benchMap?.getLayer("field-bathymetry") && benchMap.loaded());
   await page.evaluate(() => {
@@ -185,7 +199,4 @@ try {
     }
     console.log(JSON.stringify({ viewport, kind, z, trials }));
   }
-} finally {
-  await browser?.close();
-  server.kill();
 }
