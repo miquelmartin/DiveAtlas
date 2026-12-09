@@ -19,6 +19,8 @@ The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?
 * The rectangular envelopes, display thresholds and source names are defined in `bathymetryGrids` in `src/field-bathymetry.js`. The BIP validity mask, not the rectangle, determines coverage. Display tiles start with the finest eligible grid and request coarser grids **only for unresolved cells**. Valid dry cells stay transparent. The renderer returns the finished tile, not a preliminary coarse estimate; the centre readout independently resolves its target cell and datum, never the depth from the previous camera position. **Negative elevation alone does not establish ocean:** display tiles are additionally clipped against actual vector ocean polygons, including islands/holes, and the same mask vetoes centre samples. An unavailable mask fails closed.
 * The online worldwide layer starts its fixed, location-independent NOAA catalog lookup alongside the first ocean masks. It sends a numeric footprint only after confirming a tile has an ocean polygon. The basemap and ocean mask share the same original Shortbread response; the paper background is added only to the basemap copy. Numeric and vector caches each hold at most 40 entries per chart; the map and the readout share six cancellable download slots.
 * Third parties see the IP and requested chart area: only ordinary XYZ tile indices, deterministic tile-edge bounding boxes and a fixed catalog query. Never private logbook points, exact centre coordinates, individual site IDs or profile samples. Cross-origin fetches omit credentials and referrers. No third-party tiles are stored by the service worker or in the offline library.
+* A separate device-local IndexedDB keeps licensed public source copies for **365 days from fetch**: original Shortbread basemap/mask bytes, complete validated NOAA registrations, and numeric BIP bytes. Hits verify a SHA-256 digest and decode the source, without revalidation over HTTP. Keys distinguish the service, format/recipe, named dataset, spacing, datum, registered ID and canonical XYZ. Saved catalog IDs identify saved bytes only: to fetch new numeric data the app checks a live catalog registration (shared for ten minutes). Errors, incomplete catalogs and explicitly private/no-store responses are not persisted. No rendered images, account data or unvisited-area downloads. [VersaTiles usage terms](https://versatiles.org/terms/) apply; the browser talks directly to the existing providers on misses.
+* The public cache has a 128 MiB accounted budget (payload plus estimated metadata), at most 4,096 entries, and tries to leave 32 MiB of origin quota free. Expired entries and then least-recently-used entries are removed in batches. Quota or access failures do not block live data. The browser may evict the cache; a revisit is not guaranteed. **Settings → Library data & backups → Clear saved map tiles** removes its durable contents independently of signed-in or offline dive records. The chart still disables detailed layers in offline mode.
 
 ## Integration and verification
 
@@ -38,6 +40,17 @@ The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?
 All six matched the independent native sample within 0.001 m (agreement, **not accuracy**). On the *same* Puerto Rico footprint the coarse ETOPO export had 132 distinct negative heights, the CRM 23,349. A Dutch polder cell at −4.227 m had alpha 0, while the adjacent North Sea had alpha 255. A partial Puerto Rico edge tile transitioned from −9.691 m to an invalid mask bit instead of zero depth. Actual browser CORS reads from both services succeeded from loopback; the NOAA export also returned `Access-Control-Allow-Origin: *` for the production origin. A fresh request in browser offline mode returned `unavailable`.
 
 ### Measuring loading, not camera animation
+
+`node scripts/bench-field-loading.mjs restart` compares each cold public viewport to a new Chromium process at the same origin with the same profile. Both visits disable the HTTP cache and block service workers; the reopened visit also blocks provider requests. It checks final coverage, identical numeric depth/datum and zero provider requests on reopen, then removes its temporary profiles.
+
+One live 960×640 run, first visible depth / full target detail in milliseconds (network and GPU times vary):
+
+| View | Cold → restarted first / full | Cold catalog + numeric + vector requests | Cold provider body bytes → restarted |
+|---|---|---:|---:|
+| Atlantic z8, 4,035 m EGM2008 | 1557 / 2496 → 208 / 416 | 1 + 9 + 9 | 2,435,981 → 0 |
+| Monterey z11, 819.4113 m MHW | 1287 / 1988 → 363 / 483 | 1 + 6 + 6 | 1,640,400 → 0 |
+
+Both restarts made **zero** provider requests, including masks and catalog. Exact numeric samples and their source/datums matched before and after restart.
 
 `scripts/bench-field-loading.mjs` measures the first **visible depth colour** in sampled WebGL scanlines and the first frame with **every visible target XYZ** rendered (not just a settled request or an enlarged parent). It also records the centre readout, request/byte counts, aborts, and bitmap preparation. The fixed views are open Atlantic (−35.04°, −2.14°, z8) and Monterey (−122.09°, 36.78°, z11). Each starts with a fresh Chromium context and no online tiles, then pans, zooms, revisits, and interrupts an outstanding pan.
 

@@ -38,6 +38,8 @@ for (const upgrade of [false, true]) {
           const { CloudCache } = await import("/src/cloud-cache.js");
           const cache = new CloudCache(), user = { id: "fixture" };
           await cache.write({ user, revision: "fixture-revision" }, await cache.bind(user.id));
+          const { publicChartCache } = await import("/src/public-chart-cache.js");
+          await publicChartCache.write("public-fixture", Uint8Array.of(42).buffer, 0, Date.now());
           await caches.open("unrelated-cache");
         });
         await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -48,8 +50,10 @@ for (const upgrade of [false, true]) {
         await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v41"))).toBe(false);
         expect(await page.evaluate(async () => {
           const { CloudCache } = await import("/src/cloud-cache.js");
-          return [await caches.has("unrelated-cache"), (await new CloudCache().read())?.revision];
-        })).toEqual([true, "fixture-revision"]);
+          const { publicChartCache } = await import("/src/public-chart-cache.js");
+          const tile = await publicChartCache.read("public-fixture", b => new Uint8Array(b)[0]);
+          return [await caches.has("unrelated-cache"), (await new CloudCache().read())?.revision, tile.value];
+        })).toEqual([true, "fixture-revision", 42]);
       }
       await page.goto(origin);
       await expect(page.locator("#field-notice")).toHaveText("Sign in with Microsoft");
@@ -59,8 +63,20 @@ for (const upgrade of [false, true]) {
         return (await (await caches.open(shell)).keys()).map(r => new URL(r.url).pathname);
       });
       expect(assets.filter(p => p.startsWith("/chart/"))).toEqual(["/chart/world-land.json"]);
+      expect(assets).toContain("/src/public-chart-cache.js");
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
+      if (upgrade) {
+        await page.locator("#field-settings").click();
+        await page.locator("#field-go-data").click();
+        await page.getByRole("button", { name: "Clear saved map tiles" }).click();
+        await expect(page.locator("#public-chart-status")).toContainText("Saved map tiles cleared");
+        expect(await page.evaluate(async () => {
+          const { publicChartCache } = await import("/src/public-chart-cache.js");
+          return (await publicChartCache.read("public-fixture", b => b.byteLength)).value;
+        })).toBeUndefined();
+        expect(api.writes).toBe(0);
+      }
       // Check the installed shell, not the browser's regular HTTP cache.
       const cdp = await context.newCDPSession(page);
       await cdp.send("Network.clearBrowserCache");

@@ -1,4 +1,5 @@
 import { VectorTile, Pbf } from "../vendor/field-vector.js";
+import { chartLifetime, publicChartCache } from "./public-chart-cache.js";
 
 const NOAA =
   "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer";
@@ -262,7 +263,7 @@ function sharedCache(limit) {
   return {
     async get(key, signal, load) {
       if (signal?.aborted) throw abort();
-      if (cache.has(key)) {
+      if (cache.get(key)?.until > Date.now()) {
         const value = cache.get(key);
         cache.delete(key);
         cache.set(key, value);
@@ -276,7 +277,7 @@ function sharedCache(limit) {
         job.result = Promise.resolve()
           .then(() => load(ctl.signal))
           .then((value) => {
-            if (!ctl.signal.aborted) {
+            if (!ctl.signal.aborted && value.until > Date.now()) {
               cache.set(key, value);
               if (cache.size > limit) cache.delete(cache.keys().next().value);
             }
@@ -314,8 +315,8 @@ function sharedCache(limit) {
 }
 function downloader() {
   let active = 0;
-  const queue = [];
-  return async (url, signal, type = "arrayBuffer") => {
+  const queue = [], retryAfter = new Map();
+  return async (url, signal, mediaTypes) => {
     if (signal.aborted) throw abort();
     if (active >= 6) {
       await new Promise((resolve, reject) => {
@@ -336,16 +337,32 @@ function downloader() {
     const timeout = setTimeout(cancel, 20000);
     try {
       if (signal.aborted) throw abort();
+      const origin = new URL(url).origin;
+      if (retryAfter.get(origin) > Date.now()) throw new Error("Chart service rate limited");
       signal.addEventListener("abort", cancel, { once: true });
       const response = await fetch(url, {
         signal: ctl.signal,
         mode: "cors",
         credentials: "omit",
         referrerPolicy: "no-referrer",
+        // A retired NOAA object ID can be reused; don't replay an HTTP-cached export under its new name.
+        cache: url.startsWith(NOAA) ? "no-store" : "default",
       });
-      if (!response.ok)
+      if (response.status === 429) {
+        const header = response.headers.get("retry-after");
+        const until = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+        // Cross-origin services need not expose Retry-After to JavaScript.
+        retryAfter.set(origin, Math.max(retryAfter.get(origin) ?? 0, Number.isFinite(until) ? until : Date.now() + 60000));
+      }
+      if (response.status !== 200)
         throw new Error(`Chart service unavailable (${response.status})`);
-      return await response[type]();
+      const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+      if (type && !mediaTypes.includes(type)) throw new Error("Unexpected chart response type");
+      const bytes = await response.arrayBuffer();
+      return {
+        bytes, fetched: Date.now(),
+        storable: !/\b(no-store|private)\b/i.test(response.headers.get("cache-control") ?? ""),
+      };
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
@@ -354,7 +371,7 @@ function downloader() {
     }
   };
 }
-async function catalog(signal, download) {
+function catalogURL() {
   const names = bathymetryGrids.map((g) => `'${g.name}'`).join(",");
   const params = new URLSearchParams({
     where: `Category=1 AND Name IN (${names})`,
@@ -362,7 +379,10 @@ async function catalog(signal, download) {
     returnGeometry: "false",
     f: "json",
   });
-  const data = await download(`${NOAA}/query?${params}`, signal, "json");
+  return `${NOAA}/query?${params}`;
+}
+function decodeCatalog(bytes) {
+  const data = JSON.parse(new TextDecoder().decode(bytes));
   if (!Array.isArray(data.features))
     throw new Error("NOAA grid catalog unavailable");
   const ids = new Map();
@@ -370,22 +390,25 @@ async function catalog(signal, download) {
     const grid = bathymetryGrids.find((g) => g.name === a.Name);
     if (
       grid &&
-      Number.isSafeInteger(a.OBJECTID) &&
+      Number.isSafeInteger(a.OBJECTID) && a.OBJECTID > 0 &&
       Math.abs(a.LowPS * 3600 - grid.arcsec) < 0.001
     ) {
+      if (ids.has(grid.name) || [...ids.values()].includes(a.OBJECTID))
+        throw new Error("Ambiguous NOAA grid registration");
       ids.set(grid.name, a.OBJECTID);
     }
   }
   return ids;
 }
 const tileKey = (t) => `${t.z}/${t.x}/${t.y}`;
+const catalogKey = `catalog-v1:${NOAA}:${JSON.stringify(bathymetryGrids.map(g => [g.name, g.arcsec, g.datum]))}`;
 let nextProvider = 0;
 
 /** URL requests contain only fixed catalog criteria or canonical XYZ tile footprints.
  * sample() returns {state, depth?, source?, datum?, resolution?, nativeZoom?, beyondDisplay?}.
  * depth is positive metres below the named datum, not a sounding or a dive depth.
  */
-export function createBathymetryProvider(maplibregl) {
+export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
   const schema = `atlasbathy${++nextProvider}`,
     id = "field-bathymetry";
   const maxZoom = Math.max(...bathymetryGrids.map((g) => g.endZoom));
@@ -393,33 +416,74 @@ export function createBathymetryProvider(maplibregl) {
     vectors = sharedCache(40),
     masks = new WeakMap(),
     registry = sharedCache(1),
+    liveRegistry = sharedCache(1),
     download = downloader();
-  let destroyed = false;
+  let destroyed = false, latestCatalog;
+  async function fetchTile(key, url, signal, decode, epoch, mediaTypes) {
+    const { bytes, fetched, storable } = await download(url, signal, mediaTypes);
+    const value = decode(bytes);
+    if (storable && !signal.aborted) await disk.write(key, bytes, epoch, fetched);
+    return { value, until: storable ? fetched + chartLifetime : 0 };
+  }
+  function vectorBytes(bytes) {
+    // Shortbread is an MVT (a sequence of protobuf layer fields), not a 200 HTML/JSON error.
+    if (bytes.byteLength && new Uint8Array(bytes)[0] !== 26)
+      throw new Error("Invalid basemap tile");
+    masks.set(bytes, decodeOcean(bytes));
+    return bytes;
+  }
   function vectorTile(key, signal) {
     if (!/^\d+\/\d+\/\d+$/.test(key)) throw Error("Invalid chart tile");
-    return vectors.get(key, signal, (s) => download(`${OSM}/${key}`, s));
+    const url = `${OSM}/${key}`, id = `shortbread-v1:${url}`;
+    return vectors.get(key, signal, async (s) => {
+      const saved = await disk.read(id, vectorBytes);
+      return saved.value ? saved : fetchTile(id, url, s, vectorBytes, saved.epoch,
+        ["application/vnd.mapbox-vector-tile", "application/x-protobuf", "application/octet-stream"]);
+    }).then(entry => entry.value);
   }
   async function maskFor(t, signal) {
     const bytes = await vectorTile(tileKey(parentTile(t, MASK_MAX_Z)), signal);
-    if (!masks.has(bytes)) masks.set(bytes, decodeOcean(bytes));
     return masks.get(bytes);
   }
+  // A saved catalog can identify saved bytes. Never use a year-old object ID for a new export.
+  async function liveRegistration(signal, epoch) {
+    const result = await liveRegistry.get("live", signal, async (s) => {
+      const { bytes, fetched, storable } = await download(catalogURL(), s, ["application/json"]);
+      const value = decodeCatalog(bytes);
+      const complete = value.size === bathymetryGrids.length;
+      if (storable && complete && !s.aborted) await disk.write(catalogKey, bytes, epoch, fetched);
+      const until = fetched + 10 * 60 * 1000;
+      latestCatalog = { value, until: storable && complete ? fetched + chartLifetime : until };
+      return { value, until };
+    });
+    return result.value;
+  }
   function registration(signal) {
-    return registry.get("ids", signal, (s) => catalog(s, download));
+    if (latestCatalog?.until > Date.now()) return Promise.resolve(latestCatalog.value);
+    return registry.get("ids", signal, async (s) => {
+      const saved = await disk.read(catalogKey, decodeCatalog);
+      if (saved.value?.size === bathymetryGrids.length) return saved;
+      await liveRegistration(s, saved.epoch);
+      return latestCatalog;
+    }).then(entry => entry.value);
   }
   async function dataFor(g, t, signal, ids) {
     const sub = parentTile(t, g.nativeZoom);
-    const data = await cache.get(
-      `${g.name}/${tileKey(sub)}`,
-      signal,
-      async (s) => {
-        const oid = (ids ?? (await registration(s))).get(g.name);
-        if (!oid)
-          throw new Error(`NOAA grid registration unavailable: ${g.name}`);
-        return decodeBip(await download(numericTileURL(oid, sub), s));
-      },
-    );
-    return { data, sub };
+    const key = oid => `noaa-bip256-nearest-3857-v1:${NOAA}:${g.name}:${g.arcsec}:${g.datum}:${oid}/${tileKey(sub)}`;
+    const hint = (ids ?? await registration(signal)).get(g.name);
+    const result = await cache.get(key(hint), signal, async (s) => {
+      const saved = await disk.read(key(hint), decodeBip);
+      if (hint && saved.value) return saved;
+      const oid = (await liveRegistration(s, saved.epoch)).get(g.name);
+      if (!oid) throw new Error(`NOAA grid registration unavailable: ${g.name}`);
+      if (oid !== hint) {
+        // The publisher renumbered this grid. Use the new binding for disk and RAM.
+        const rebound = await dataFor(g, t, s, new Map([[g.name, oid]]));
+        return { value: rebound.data, until: 0 };
+      }
+      return fetchTile(key(oid), numericTileURL(oid, sub), s, decodeBip, saved.epoch, ["application/octet-stream"]);
+    });
+    return { data: result.value, sub };
   }
   maplibregl.addProtocol(schema, async ({ url }, { signal }) => {
     const match = /^(\d+)\/(\d+)\/(\d+)$/.exec(url.slice(schema.length + 3));
@@ -541,6 +605,7 @@ export function createBathymetryProvider(maplibregl) {
       cache.clear();
       vectors.clear();
       registry.clear();
+      liveRegistry.clear();
       maplibregl.removeProtocol(schema);
     },
   };

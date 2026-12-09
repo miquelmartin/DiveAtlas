@@ -10,7 +10,7 @@ const server = createServer(async (req, res) => {
       .setHeader("Content-Type", "text/html")
       .end("<title>Public bathymetry verification</title>");
   if (
-    !["/src/field-bathymetry.js", "/vendor/field-vector.js"].includes(req.url)
+    !["/src/field-bathymetry.js", "/src/public-chart-cache.js", "/vendor/field-vector.js"].includes(req.url)
   )
     return res.writeHead(404).end();
   res.setHeader("Content-Type", "text/javascript");

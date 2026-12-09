@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { Pbf } from "../vendor/field-vector.js";
+import { IDBFactory } from "fake-indexeddb";
+import { PublicChartCache } from "../src/public-chart-cache.js";
 import {
-  createBathymetryProvider,
+  createBathymetryProvider as createProvider,
+  bathymetryGrids,
   decodeBip,
   elevation,
   isOcean,
@@ -10,6 +13,7 @@ import {
 } from "../src/field-bathymetry.js";
 
 const api = () => ({ addProtocol: vi.fn(), removeProtocol: vi.fn() });
+const createBathymetryProvider = (lib) => createProvider(lib, new PublicChartCache({ indexedDB: new IDBFactory() }));
 const n = 256 * 256;
 function numeric(value, mask = 255) {
   const bytes = new ArrayBuffer(n * 4 + n / 8);
@@ -73,6 +77,36 @@ function mockServer({
 }
 afterEach(() => vi.unstubAllGlobals());
 
+it("reopens visited depth, catalog and mask without HTTP; rechecks the live name/ID binding for an unvisited export", async () => {
+  const factory = new IDBFactory(), disk = () => new PublicChartCache({ indexedDB: factory });
+  let id = 100, p = createProvider(api(), disk());
+  const exports = [];
+  const fetcher = vi.fn(async url => {
+    if (url.includes("versatiles.org")) return new Response(oceanTile());
+    if (url.includes("/query?")) return Response.json({ features: bathymetryGrids.map((g, i) => ({
+      attributes: { Name: g.name, LowPS: g.arcsec / 3600, OBJECTID: id + i },
+    })) });
+    const oid = JSON.parse(new URL(url).searchParams.get("mosaicRule")).lockRasterIds[0];
+    exports.push(oid);
+    return new Response(numeric(-oid));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const point = { lng: -35, lat: -2 };
+  const original = await p.sample(point, 8);
+  expect(original).toMatchObject({ state: "depth", depth: 100, datum: "EGM2008" });
+  p.destroy();
+  p = createProvider(api(), disk());
+  id = 200;
+  fetcher.mockClear();
+  expect(await p.sample(point, 8)).toEqual(original);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await p.sample({ lng: -40, lat: -2 }, 8)).toMatchObject({ depth: 200 });
+  expect(await p.sample(point, 8)).toMatchObject({ depth: 200 });
+  expect(exports).toEqual([100, 200, 200]);
+  expect(fetcher.mock.calls.filter(([url]) => url.includes("/query?"))).toHaveLength(1);
+  p.destroy();
+});
+
 it("reads F32 little-endian and MSB-first validity (neither zero nor a sentinel grants validity)", () => {
   const bytes = numeric(-53.25, 0b01010000),
     tile = decodeBip(bytes);
@@ -82,6 +116,50 @@ it("reads F32 little-endian and MSB-first validity (neither zero nor a sentinel 
   new DataView(bytes).setFloat32(12, -3.4e38, true);
   expect(elevation(tile, 3)).toBeNaN();
   expect(() => decodeBip(bytes.slice(0, -1))).toThrow();
+});
+
+it("does not persist HTTP errors, malformed payloads, private or no-store public-source responses", async () => {
+  const disk = new PublicChartCache({ indexedDB: new IDBFactory() }), key = "8/100/125";
+  const responses = [
+    new Response(null, { status: 429 }),
+    new Response("<html>upstream unavailable</html>", { headers: { "content-type": "text/html" } }),
+    new Response(new Uint8Array([0xfe])),
+    ...["private", "no-store", "public"].map(policy => new Response(oceanTile(), {
+      headers: { "cache-control": policy },
+    })),
+  ];
+  const fetcher = vi.fn(async () => responses.shift());
+  vi.stubGlobal("fetch", fetcher);
+  for (let i = 0; i < 7; i++) {
+    const p = createProvider(api(), disk);
+    if (i < 3) await expect(p.vectorTile(key)).rejects.toThrow();
+    else expect(new Uint8Array(await p.vectorTile(key))).toEqual(oceanTile());
+    p.destroy();
+  }
+  expect(fetcher).toHaveBeenCalledTimes(6);
+});
+
+it("backs off a rate-limited tile host without saving the error or blocking later live reads when disk is disabled", async () => {
+  const clock = vi.spyOn(Date, "now"), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const disk = new PublicChartCache({ indexedDB: { open() { throw new DOMException("denied", "SecurityError"); } } });
+  const p = createProvider(api(), disk), fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "30" } }))
+    .mockResolvedValueOnce(new Response(oceanTile()));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    clock.mockReturnValue(1000);
+    await expect(p.vectorTile("8/100/125")).rejects.toThrow("429");
+    clock.mockReturnValue(30999);
+    await expect(p.vectorTile("8/101/125")).rejects.toThrow("rate limited");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(31000);
+    expect(new Uint8Array(await p.vectorTile("8/100/125"))).toEqual(oceanTile());
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+    warn.mockRestore();
+    p.destroy();
+  }
 });
 
 it("distinguishes ocean, island holes and detached water polygons", () => {
