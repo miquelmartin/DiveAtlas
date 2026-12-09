@@ -157,6 +157,74 @@ it("uses the finer registered grid, only falling back on missing cells, never on
   }
 });
 
+function renderAt(lib, t) {
+  const [scheme, handler] = lib.addProtocol.mock.calls[0];
+  return handler({ url: `${scheme}://${t.z}/${t.x}/${t.y}` }, new AbortController());
+}
+
+it("shares the basemap response with the mask, overlapping registration without exporting land or waiting on NOAA for dry tiles", async () => {
+  const osm = Promise.withResolvers(),
+    catalog = Promise.withResolvers();
+  const fetcher = vi.fn((url) => {
+    if (url.includes("versatiles.org")) return osm.promise;
+    if (url.includes("/query?")) return catalog.promise;
+    throw Error("Unexpected numeric export");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const lib = api(),
+    p = createBathymetryProvider(lib);
+  const t = tileAt(-35, -2, 8);
+  const image = renderAt(lib, t);
+  const base = p.vectorTile(`${t.z}/${t.x}/${t.y}`);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  osm.resolve(new Response(new Uint8Array()));
+  expect((await base).byteLength).toBe(0);
+  expect(await image).toEqual({ data: null });
+  catalog.resolve(Response.json({ features: [] }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  p.destroy();
+});
+
+it("renders only the finest export needed; coarse pixels fill holes, not valid wet or dry cells", async () => {
+  const ctx = {
+    createImageData: () => ({ data: new Uint8ClampedArray(n * 4) }),
+    putImageData: vi.fn(),
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    fill() {},
+  };
+  vi.stubGlobal("OffscreenCanvas", class {
+    getContext() { return ctx; }
+  });
+  vi.stubGlobal("createImageBitmap", async () => ({}));
+  const t = tileAt(-66, 18.48, 8);
+  for (const hole of [false, true]) {
+    const fine = numeric(-50);
+    new Float32Array(fine)[1] = 0;
+    if (hole) new Uint8Array(fine, n * 4)[0] &= ~32; // pixel 2
+    const fetcher = mockServer({
+      data: (id) => (id === 9 ? fine : numeric(-800)),
+    });
+    const lib = api(),
+      p = createBathymetryProvider(lib);
+    await renderAt(lib, t);
+    const ids = fetcher.mock.calls
+      .filter(([url]) => url.includes("/exportImage?"))
+      .map(([url]) =>
+        JSON.parse(new URL(url).searchParams.get("mosaicRule")).lockRasterIds[0],
+      );
+    expect(ids).toEqual(hole ? [9, 8] : [9]);
+    const pixels = ctx.putImageData.mock.lastCall[0].data;
+    expect([...pixels.slice(0, 12)]).toEqual([
+      146, 196, 184, 255, 0, 0, 0, 0,
+      ...(hole ? [78, 143, 153, 255] : [146, 196, 184, 255]),
+    ]);
+    p.destroy();
+  }
+});
+
 it("fails closed on missing ocean, rejected mask service, changed registration and corrupt numeric data", async () => {
   const point = { lng: 70, lat: -11 };
   for (const [options, state] of [

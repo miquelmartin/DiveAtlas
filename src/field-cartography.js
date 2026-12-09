@@ -87,20 +87,7 @@ function paperLayer() {
   return p.finish();
 }
 const paper = paperLayer();
-addProtocol("field-osm", async ({ url }, { signal }) => {
-  const path = new URL(url).pathname;
-  if (!/^\/\d+\/\d+\/\d+$/.test(path)) throw Error("Invalid chart tile");
-  const r = await fetch(
-    `https://tiles.versatiles.org/tiles/osm-vector${path}`,
-    { signal, credentials: "omit", referrerPolicy: "no-referrer" },
-  );
-  if (!r.ok) throw Error(`Basemap tile unavailable (${r.status})`);
-  const tile = new Uint8Array(await r.arrayBuffer()),
-    bytes = new Uint8Array(tile.length + paper.length);
-  bytes.set(tile);
-  bytes.set(paper, tile.length);
-  return { data: bytes.buffer };
-});
+let nextChart = 0;
 
 export function chartMap(container) {
   const map = new GLMap({
@@ -146,7 +133,7 @@ const labelPaint = {
   "text-halo-width": 1.2,
 };
 
-function installBase(map) {
+function installBase(map, scheme) {
   map.addSource("world", {
     type: "geojson",
     data: new URL("../chart/world-land.json", import.meta.url).href,
@@ -159,7 +146,7 @@ function installBase(map) {
   });
   map.addSource("osm", {
     type: "vector",
-    tiles: ["field-osm://tile/{z}/{x}/{y}"],
+    tiles: [`${scheme}://tile/{z}/{x}/{y}`],
     maxzoom: 14,
   });
   const osm = (id, sourceLayer, type, paint, layout = {}, minzoom = 4) =>
@@ -319,6 +306,15 @@ export function attachChart(map, status) {
     readout = "",
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
+  const osmScheme = `field-osm${++nextChart}`;
+  addProtocol(osmScheme, async ({ url }, { signal }) => {
+    const path = new URL(url).pathname.slice(1);
+    const tile = new Uint8Array(await ocean.vectorTile(path, signal));
+    const bytes = new Uint8Array(tile.length + paper.length);
+    bytes.set(tile);
+    bytes.set(paper, tile.length);
+    return { data: bytes.buffer };
+  });
   const detailFailures = new Map(),
     oceanFailures = new Map();
   const key = status.parentElement,
@@ -489,7 +485,7 @@ export function attachChart(map, status) {
       updateStatus();
   });
   map.once("style.load", () => {
-    installBase(map);
+    installBase(map, osmScheme);
     for (const [id, source] of Object.entries(ocean.sources))
       map.addSource(id, source);
     for (const layer of ocean.layers) map.addLayer(layer, "osm-streams");
@@ -520,6 +516,13 @@ export function attachChart(map, status) {
   });
   window.addEventListener("offline", update);
   window.addEventListener("online", update);
+  map.once("remove", () => {
+    reading?.abort();
+    window.removeEventListener("offline", update);
+    window.removeEventListener("online", update);
+    removeProtocol(osmScheme);
+    ocean.destroy();
+  });
   inspect.onclick = () =>
     map.easeTo({ zoom: map.getZoom() >= nativeZoom ? 11 : 13, duration: 200 });
 }
