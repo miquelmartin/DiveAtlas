@@ -196,6 +196,39 @@ test("owner invitations and revocation are distinct from library contents", asyn
   expect(api.writes).toBe(0);
 });
 
+test("the public overview loads during verification; site tiles wait for the library and not the owner list", async ({ page }) => {
+  const api = await mockCloud(page);
+  api.session.status = "owner";
+  const session = Promise.withResolvers(), library = Promise.withResolvers(), access = Promise.withResolvers();
+  for (const [path, gate] of [["session", session], ["library", library], ["admin/access", access]]) {
+    await page.route(`**/api/${path}`, async route => { await gate.promise; await route.fallback(); });
+  }
+  const tiles = [];
+  page.on("request", r => {
+    if (/^https:\/\/(?:gis\.ngdc\.noaa\.gov|tiles\.versatiles\.org)\//.test(r.url())) tiles.push(r.url());
+  });
+  try {
+    const world = page.waitForResponse(r => r.url().endsWith("/chart/world-land.json"));
+    await page.goto("/");
+    expect((await world).ok()).toBe(true);
+    await expect(page.locator("#field-map .maplibregl-canvas")).toBeVisible();
+    await expect(page.locator("#dive-files")).toBeDisabled();
+    expect(tiles).toEqual([]);
+    const fetching = page.waitForRequest("**/api/library");
+    session.resolve();
+    await fetching;
+    expect(tiles).toEqual([]);
+    const admin = page.waitForRequest("**/api/admin/access");
+    library.resolve();
+    await admin;
+    await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
+    await expect.poll(() => tiles.length).toBeGreaterThan(0);
+    await expect(page.locator("#field-notice")).toContainText("Your library is empty");
+  } finally {
+    session.resolve(); library.resolve(); access.resolve();
+  }
+});
+
 test("cloud restore and deletion keep profiles and import history consistent", async ({ page }) => {
   const api = await mockCloud(page);
   await page.goto("/");

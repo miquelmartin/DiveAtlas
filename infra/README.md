@@ -38,6 +38,24 @@ Pass those values from an approved secret store or in-memory shell variables;
 never write real parameter files into the repository or paste credentials into
 chat, workflow logs, or command output.
 
+### Enable HTTP/2 on an existing app
+
+The hosting template enables HTTP/2 for browser-to-Azure HTTPS connections.
+Code deployment does not apply the template. At an approved release, apply
+only this setting to an existing app rather than redeploying its base settings:
+
+```powershell
+az functionapp config set --subscription <subscription-id> --resource-group DiveAtlas --name <function-app-name> --http20-enabled true --output none
+```
+
+Verify the **custom domain** with an HTTP/2-capable client (`curl --version`
+must list `HTTP2`). The following should print `2 200`; `1.1 200` means the
+request succeeded but HTTP/2 was not negotiated on that path.
+
+```sh
+curl --http2 --silent --show-error --output /dev/null --write-out '%{http_version} %{http_code}\n' https://dive.miquelmartin.org/
+```
+
 ## Identity and required settings
 
 Create a dedicated Microsoft Entra **Web** application registration with

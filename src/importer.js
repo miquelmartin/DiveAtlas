@@ -6,7 +6,6 @@ import {
 } from "./db.js";
 import { parseCoordinateCsv, parseUddf } from "./parser.js";
 import { DIVE_IMPORT_VERSION } from "./config.js";
-import { enrichMappingCountry } from "./country.js";
 import {
   mappingKey,
   normalizedDivePayload,
@@ -113,6 +112,7 @@ export async function importSources(
       if (archivedHash && archivedHash !== processed.sourceHash) throw new Error("Original and parsed file hashes differ");
       if (csv) {
         const mode = mappingMode === "replace" && !replaceApplied ? "replace" : "merge";
+        const { enrichMappingCountry } = await import("./country.js");
         const mappings = processed.parsed.mappings.map(enrichMappingCountry);
         const applied = await applyMappings(mappings, mode, databasePromise);
         replaceApplied ||= mode === "replace";

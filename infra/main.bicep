@@ -73,6 +73,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
     httpsOnly: true
     clientAffinityEnabled: false
     siteConfig: {
+      http20Enabled: true
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       appSettings: [

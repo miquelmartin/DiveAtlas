@@ -200,9 +200,10 @@ function clipOcean(ctx, mask, tile) {
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
-      ctx.closePath();
     }
-  ctx.fill(); // MVT exterior and interior rings have opposite winding.
+  // fill() implicitly closes every subpath. Explicit closePath() on a growing
+  // coastline path is expensive; keep the original rings and nonzero winding.
+  ctx.fill();
 }
 
 // Depth in metres; use more of the colour scale offshore than the local 0–200 m chart.

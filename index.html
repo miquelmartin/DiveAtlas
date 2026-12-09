@@ -7,6 +7,9 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' https://gc.zgo.at; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://miquelmartin.goatcounter.com/count https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
     >
+    <link rel="modulepreload" href="vendor/maplibre-gl.mjs" fetchpriority="high">
+    <link rel="modulepreload" href="src/app.js">
+    <link rel="modulepreload" href="src/field-cartography.js">
     <script src="src/theme.js"></script>
     <style>
       :root {
@@ -104,8 +107,6 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="vendor/maplibre-gl.css">
     <link rel="stylesheet" href="field-atlas.css">
-    <script src="vendor/leaflet.js" defer></script>
-    <script src="vendor/leaflet.markercluster.js" defer></script>
     <script data-goatcounter="https://miquelmartin.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
     <script type="module" src="src/app.js"></script>
   </head>
@@ -446,7 +447,7 @@
         <p>DiveAtlas plots your dives on a map and lets you explore the data. Visualize dive profiles and see how a dive stacks up against the rest in terms of depth, duration, tissue gradient, and more.</p>
         <figure class="welcome-preview">
           <button id="open-welcome-screenshot" type="button" aria-label="View a DiveAtlas dashboard screenshot full screen">
-            <img src="images/welcome-dashboard.jpg" alt="DiveAtlas showing a dive list, satellite map, depth profiles, and dive statistics" width="2000" height="1090">
+            <img loading="lazy" src="images/welcome-dashboard.jpg" alt="DiveAtlas showing a dive list, satellite map, depth profiles, and dive statistics" width="2000" height="1090">
           </button>
           <figcaption>The optional Advanced dashboard. Click the preview to enlarge it.</figcaption>
         </figure>
@@ -466,7 +467,7 @@
     </dialog>
     <dialog id="welcome-screenshot-dialog" class="screenshot-dialog" aria-label="DiveAtlas dashboard screenshot">
       <button id="close-welcome-screenshot" class="screenshot-close" type="button" aria-label="Close full-screen screenshot">×</button>
-      <img src="images/welcome-dashboard.jpg" alt="DiveAtlas showing a dive list, satellite map, depth profiles, and dive statistics" width="2000" height="1090">
+      <img loading="lazy" src="images/welcome-dashboard.jpg" alt="DiveAtlas showing a dive list, satellite map, depth profiles, and dive statistics" width="2000" height="1090">
     </dialog>
   </body>
 </html>

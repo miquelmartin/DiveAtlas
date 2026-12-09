@@ -186,7 +186,7 @@ function installBase(map, scheme) {
   );
 }
 
-export function attachChart(map, status) {
+export function attachChart(map, status, { deferDetail = false } = {}) {
   let failedWorld = false,
     lost = false,
     ready = false;
@@ -243,7 +243,7 @@ export function attachChart(map, status) {
   function update() {
     if (!ready || lost) return;
     const z = map.getZoom(),
-      showOcean = navigator.onLine;
+      showOcean = !deferDetail && navigator.onLine;
     const visible = showOcean && z >= 4;
     if (visible !== detailVisible) {
       detailVisible = visible;
@@ -346,6 +346,11 @@ export function attachChart(map, status) {
     removeProtocol(osmScheme);
     ocean.destroy();
   });
+  return () => {
+    if (!deferDetail) return;
+    deferDetail = false;
+    update();
+  };
 }
 
 function tileVisible(map, { x, y, z }, maxZoom = 14) {
