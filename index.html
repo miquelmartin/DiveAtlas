@@ -217,22 +217,23 @@
             <div>
               <h2 id="import-heading">Add data</h2>
               <p>Import dive logs and coordinate mappings through separate, explicit workflows.</p>
+              <p id="import-availability" role="status">Checking library access…</p>
             </div>
           </div>
           <div class="import-grid">
             <section class="card import-panel" aria-labelledby="dive-import-heading">
               <h3 id="dive-import-heading">Import dives</h3>
-              <p>Select multiple .uddf files. Each original is uploaded privately before parsing, even if it contains no usable dives. Maximum 64 MiB per file.</p>
+              <p>Select .uddf files to start importing immediately. Each original is uploaded privately before parsing, even if it contains no usable dives. Maximum 64 MiB per file.</p>
               <div id="dive-drop-zone" class="drop-zone">
                 <strong>Add dive files</strong>
                 <span>Drop `.uddf` files here, or use the file picker.</span>
-                <input id="dive-files" class="native-file-picker" type="file" multiple aria-label="Choose dive files">
+                <input id="dive-files" class="native-file-picker" type="file" multiple aria-label="Choose dive files" aria-describedby="import-availability" disabled>
               </div>
               <p id="dive-selection-status" class="selection-status" aria-live="polite">No dive files selected.</p>
               <button id="cancel-dive-import" type="button" disabled>Cancel after current file</button>
               <div id="dive-progress-wrap" class="progress-wrap" hidden>
                 <div class="progress-label">
-                  <span id="dive-import-status">Preparing dive import…</span>
+                  <span id="dive-import-status" role="status">Preparing dive import…</span>
                   <span id="dive-import-count"></span>
                 </div>
                 <progress id="dive-import-progress" max="1" value="0"></progress>
@@ -246,7 +247,7 @@
               <div id="coordinate-drop-zone" class="drop-zone">
                 <strong>Add a coordinate CSV</strong>
                 <span>Drop one `.csv` file here, or use the file picker.</span>
-                <input id="coordinate-file" class="native-file-picker" type="file" aria-label="Choose a coordinate CSV">
+                <input id="coordinate-file" class="native-file-picker" type="file" aria-label="Choose a coordinate CSV" aria-describedby="import-availability" disabled>
               </div>
               <p id="coordinate-selection-status" class="selection-status" aria-live="polite">No coordinate file selected.</p>
               <p>New rows are merged into the coordinate table. Matching rows replace older coordinates.</p>
@@ -429,8 +430,9 @@
     <dialog id="field-settings-dialog" class="field-dialog" aria-labelledby="field-settings-heading">
       <header><h2 id="field-settings-heading" tabindex="-1">Settings</h2><button type="button" aria-label="Close settings">×</button></header>
       <div id="field-library-settings">
-        <section><h3>Bulk UDDF upload</h3><p>Archive original files privately and import their dives into your library.</p><button type="button" id="field-go-upload">Import UDDF files</button></section>
-        <section><h3>Dive-site coordinates</h3><p>Import a coordinate CSV, review known locations and match sites to your logbook.</p><button type="button" id="field-go-mappings">Manage coordinate mappings</button></section>
+        <p id="field-import-availability" role="status">Checking library access…</p>
+        <section><h3>Bulk UDDF upload</h3><p>Choose files to archive the originals and import their dives immediately.</p><button type="button" id="field-go-upload" aria-describedby="field-import-availability" disabled>Import UDDF files</button></section>
+        <section><h3>Dive-site coordinates</h3><p>Choose a CSV to merge its coordinates into your library immediately.</p><button type="button" id="field-go-coordinates" aria-describedby="field-import-availability" disabled>Import coordinate CSV</button> <button type="button" id="field-go-mappings">Browse coordinate mappings</button></section>
         <section class="field-settings-links"><button type="button" id="field-go-data">Library data &amp; backups →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About &amp; credits →</button></section>
       </div>
       <div id="field-about-page" hidden>

@@ -163,14 +163,14 @@ test("dedicated file pickers show selection, results, and refreshed tables", asy
   await expect(page.locator("#dive-selection-status")).toContainText(
     "1 dive file selected: representative.uddf",
   );
-  await expect(page.locator("#dive-import-status")).toHaveText("Dive import complete");
+  await expect(page.locator("#dive-import-status")).toContainText("saved to your cloud library");
   await expect(page.locator("#dive-import-results")).toContainText("1 dive(s) imported");
   await expect(page.locator("#dive-count")).toHaveText("1");
   await expect(page.locator("#dive-table-body")).toContainText("Blue Wall");
 
   await page.locator("#coordinate-file").setInputFiles(mappings);
   await expect(page.locator("#coordinate-selection-status")).toHaveText(
-    "mappings.csv selected",
+    "mappings.csv: coordinate import saved to your cloud library.",
   );
   await expect(page.locator("#coordinate-import-results")).toContainText(
     "2 mapping(s) added",

@@ -119,6 +119,7 @@ export async function importSources(
         const issueCount = processed.parsed.issues.length + applied.conflicts.length;
         results.push({
           type: issueCount ? "warning" : "success",
+          mappingCount: mappings.length,
           filename: file.name,
           message: `${applied.added} mapping(s) added${
             applied.updated ? `; ${applied.updated} existing mapping(s) updated` : ""

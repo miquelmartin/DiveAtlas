@@ -413,6 +413,7 @@ export function createFieldAtlas(navigate) {
   settings.querySelector("header button").onclick = () => settings.close();
   for (const [id, workspace, focus] of [
     ["go-upload", "settings", "dive-files"],
+    ["go-coordinates", "settings", "coordinate-file"],
     ["go-mappings", "settings", "mapping-search"],
     ["go-data", "data", "dive-search"],
     ["go-view", "view", "view-search"],
@@ -420,7 +421,9 @@ export function createFieldAtlas(navigate) {
     by(id).onclick = () => {
       settings.close();
       navigate(workspace);
-      document.getElementById(focus)?.focus();
+      const target = document.getElementById(focus);
+      target.focus();
+      if (target.type === "file") target.click();
     };
   }
   by("help").onclick = () => {

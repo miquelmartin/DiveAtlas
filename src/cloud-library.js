@@ -129,7 +129,7 @@ export class CloudLibrary {
       epoch = this.epoch;
       if (!["approved", "owner"].includes(session.status)) {
         this.message = session.status === "access_unavailable" ? "Signed in with Microsoft. Library access cannot be verified yet. Refresh once setup or service is available."
-          : session.status === "uninvited" ? "An invitation from the owner is required. Enter your invitation token below."
+          : session.status === "uninvited" ? "An invitation from the owner is required. Redeem your token in Account."
           : session.status === "denied" ? "Access has been revoked. A new owner-issued invitation is required."
             : "Sign in with Microsoft to access your private library.";
         return;

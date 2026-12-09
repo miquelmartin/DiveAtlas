@@ -28,8 +28,6 @@ const state = {
   mapBounds: null,
   showOutsideMap: false,
   cancelled: false,
-  pendingDiveFiles: [],
-  pendingCoordinateFile: null,
   diveImporting: false,
   coordinateImporting: false,
   profileRenderVersion: 0,
@@ -61,6 +59,10 @@ const elements = Object.fromEntries(
     "created-invitation",
     "legacy-migration",
     "download-legacy",
+    "import-availability",
+    "field-import-availability",
+    "field-go-upload",
+    "field-go-coordinates",
     "dive-files",
     "dive-drop-zone",
     "dive-selection-status",
@@ -218,27 +220,28 @@ function diveSelectionText(files, rejected = 0) {
   return `${files.length} dive file${files.length === 1 ? "" : "s"} selected: ${visibleNames}${additional}${ignored}`;
 }
 
-function setDiveFiles(fileList) {
-  const files = [...fileList];
-  state.pendingDiveFiles = files.filter((file) => file.name.toLowerCase().endsWith(".uddf"));
-  elements["dive-selection-status"].textContent = diveSelectionText(
-    state.pendingDiveFiles,
-    files.length - state.pendingDiveFiles.length,
-  );
+function importUnavailableReason() {
+  if (!navigator.onLine) return "Offline. Reconnect and refresh your cloud library to import files.";
+  if (state.diveImporting || state.coordinateImporting) return "An import is in progress. Wait for it to finish before choosing more files.";
+  if (cloud.busy && cloud.online) return "A library change is in progress. Wait for it to finish before importing.";
+  return cloud.writable ? "" : cloud.message;
 }
 
-function setCoordinateFiles(fileList) {
-  const files = [...fileList];
-  const csvFiles = files.filter((file) => file.name.toLowerCase().endsWith(".csv"));
-  state.pendingCoordinateFile = csvFiles[0] ?? null;
-  const ignored = files.length - (state.pendingCoordinateFile ? 1 : 0);
-  elements["coordinate-selection-status"].textContent = state.pendingCoordinateFile
-    ? `${state.pendingCoordinateFile.name} selected${
-        ignored ? ` · ${ignored} additional or non-CSV file(s) ignored` : ""
-      }`
-    : files.length
-      ? `${files.length} file(s) ignored. Coordinate files must end in .csv.`
-      : "No coordinate file selected.";
+function updateImportAvailability() {
+  const reason = importUnavailableReason();
+  for (const id of ["field-import-availability", "import-availability"]) {
+    elements[id].textContent = reason;
+    elements[id].hidden = !reason;
+  }
+  for (const id of ["dive-files", "coordinate-file", "field-go-upload", "field-go-coordinates"]) {
+    elements[id].disabled = Boolean(reason);
+  }
+}
+
+function reportImportOutcome(status, message) {
+  elements[status].textContent = message;
+  cloud.message = message;
+  elements["cloud-status"].textContent = message;
 }
 
 function registerDropZone(zone, onFiles) {
@@ -257,29 +260,24 @@ function registerDropZone(zone, onFiles) {
   zone.addEventListener("drop", (event) => onFiles(event.dataTransfer.files));
 }
 
-async function handleDiveImport() {
-  if (!cloud.writable) {
-    elements["dive-import-results"].textContent = "Connect and refresh your approved cloud library before importing.";
-    return;
-  }
-  if (state.diveImporting) {
-    elements["dive-selection-status"].textContent =
-      "A dive import is already running. Drop these files again when it completes.";
-    return;
-  }
-  const files = [...state.pendingDiveFiles];
+async function handleDiveImport(selection) {
+  if (importUnavailableReason()) return updateImportAvailability();
+  const files = selection.filter((file) => file.name.toLowerCase().endsWith(".uddf"));
+  elements["dive-selection-status"].textContent = diveSelectionText(files, selection.length - files.length);
   const accountEpoch = cloud.epoch;
+  elements["dive-import-results"].replaceChildren();
   if (!files.length) {
-    elements["dive-import-results"].textContent = "Choose at least one .uddf dive file.";
+    elements["dive-progress-wrap"].hidden = true;
     return;
   }
   state.cancelled = false;
   state.diveImporting = true;
   updateClearAllDataButton();
-  setDiveFiles(cloud.epoch === accountEpoch ? files : []);
-  elements["dive-files"].disabled = true;
   elements["cancel-dive-import"].disabled = false;
   elements["dive-progress-wrap"].hidden = false;
+  elements["dive-import-status"].textContent = "Preparing dive import…";
+  elements["dive-import-count"].textContent = `0 / ${files.length}`;
+  elements["dive-import-progress"].value = 0;
   elements["dive-import-progress"].max = files.length;
   let processed;
   try {
@@ -289,12 +287,13 @@ async function handleDiveImport() {
         archive,
         isCancelled: () => state.cancelled || cloud.epoch !== accountEpoch,
         onProgress: (index, name, status = {}) => {
+          if (cloud.epoch !== accountEpoch) return;
           elements["dive-import-progress"].value = index;
           elements["dive-import-count"].textContent = name
             ? `${Math.min(index + 1, files.length)} / ${files.length}`
             : `${index} / ${files.length}`;
           elements["dive-import-status"].textContent = name
-            ? `Processing ${name}`
+            ? `Archiving and parsing ${name}…`
             : status.cancelled
               ? "Parsing cancelled; saving completed files..."
               : "Parsing complete; saving to cloud...";
@@ -302,10 +301,11 @@ async function handleDiveImport() {
       });
       return processed;
     }, { archiveSources: true });
-    elements["dive-import-status"].textContent = processed.cancelled ? "Dive import cancelled"
-      : processed.results.some((item) => item.type === "error") ? "Dive import finished with errors" : "Dive import complete";
+    if (cloud.epoch !== accountEpoch) return;
+    reportImportOutcome("dive-import-status", processed.cancelled ? "Dive import cancelled; review the completed files below."
+      : processed.results.some((item) => item.type === "error") ? "Dive import finished with errors; review the file results."
+        : "Dive import saved to your cloud library.");
     renderImportResults(elements["dive-import-results"], processed.results);
-    await refreshLibrary();
   } catch (error) {
     if (cloud.epoch === accountEpoch) {
       elements["dive-import-status"].textContent = "Dive import not confirmed";
@@ -320,48 +320,50 @@ async function handleDiveImport() {
   } finally {
     state.diveImporting = false;
     updateClearAllDataButton();
-    elements["dive-files"].disabled = !cloud.writable;
+    updateImportAvailability();
     elements["cancel-dive-import"].disabled = true;
-    setDiveFiles(cloud.epoch === accountEpoch ? files : []);
   }
 }
 
-async function handleCoordinateImport() {
-  if (!cloud.writable) {
-    elements["coordinate-import-results"].textContent = "Connect and refresh your approved cloud library before importing.";
-    return;
-  }
-  if (state.coordinateImporting) {
-    elements["coordinate-selection-status"].textContent =
-      "A coordinate import is already running. Choose the file again when it completes.";
-    return;
-  }
-  const file = state.pendingCoordinateFile;
+async function handleCoordinateImport(selection) {
+  if (importUnavailableReason()) return updateImportAvailability();
+  const file = selection.find((item) => item.name.toLowerCase().endsWith(".csv"));
   const accountEpoch = cloud.epoch;
+  elements["coordinate-import-results"].replaceChildren();
   if (!file) {
-    elements["coordinate-import-results"].textContent = "Choose one coordinate CSV file.";
+    elements["coordinate-selection-status"].textContent = selection.length
+      ? `${selection.length} file(s) ignored. Coordinate files must end in .csv.`
+      : "No coordinate file selected.";
     return;
   }
   state.coordinateImporting = true;
   updateClearAllDataButton();
-  setCoordinateFiles(cloud.epoch === accountEpoch ? [file] : []);
-  elements["coordinate-file"].disabled = true;
   elements["coordinate-selection-status"].textContent = `Importing ${file.name}…`;
   try {
     const outcome = await cloud.mutate((databasePromise) => importSources([file], {
       databasePromise,
       mappingMode: "merge",
+      onProgress: (_index, name) => {
+        if (!name && cloud.epoch === accountEpoch) elements["coordinate-selection-status"].textContent = "Saving coordinate import to cloud…";
+      },
     }));
+    if (cloud.epoch !== accountEpoch) return;
+    const result = outcome.results[0];
+    reportImportOutcome("coordinate-selection-status", result.type === "error"
+      ? `Could not import ${file.name}.`
+      : !result.mappingCount ? `No valid coordinates to import from ${file.name}.`
+        : `${file.name}: coordinate import saved to your cloud library.`);
     renderImportResults(elements["coordinate-import-results"], outcome.results);
-    await refreshLibrary();
+    if (selection.length > 1) elements["coordinate-import-results"].append(`${selection.length - 1} additional file(s) ignored.`);
   } catch (error) {
-    elements["coordinate-import-results"].textContent =
-      `Coordinate import failed: ${error instanceof Error ? error.message : String(error)}`;
+    if (cloud.epoch === accountEpoch) {
+      elements["coordinate-selection-status"].textContent = `Save not confirmed for ${file.name}.`;
+      elements["coordinate-import-results"].textContent = error.message;
+    }
   } finally {
     state.coordinateImporting = false;
     updateClearAllDataButton();
-    elements["coordinate-file"].disabled = !cloud.writable;
-    setCoordinateFiles([file]);
+    updateImportAvailability();
   }
 }
 
@@ -951,22 +953,21 @@ function renderAccount() {
     state.selectedDives.clear();
     state.selectedMappings.clear();
     state.selectedViewDives.clear();
-    state.pendingDiveFiles = [];
-    state.pendingCoordinateFile = null;
     elements["backup-file"].value = "";
     elements["invitation-token"].value = "";
     elements["dive-import-results"].replaceChildren();
     elements["coordinate-import-results"].replaceChildren();
     elements["backup-status"].textContent = "";
     elements["dive-progress-wrap"].hidden = true;
-    setDiveFiles([]);
-    setCoordinateFiles([]);
+    elements["dive-selection-status"].textContent = diveSelectionText([]);
+    elements["coordinate-selection-status"].textContent = "No coordinate file selected.";
   }
   const { status, user } = cloud.session;
   elements["account-status"].textContent = user
     ? `${user.name} - ${status === "access_unavailable" ? "signed in; library access unavailable" : status}`
     : status === "unauthenticated" ? "Not signed in" : "Microsoft identity not verified";
-  elements["cloud-status"].textContent = cloud.message;
+  elements["cloud-status"].textContent = cloud.busy && (state.diveImporting || state.coordinateImporting)
+    ? "Import in progress…" : cloud.message;
   elements["sign-in"].hidden = Boolean(user) || (cloud.busy && status === "unverified");
   elements["sign-out"].hidden = !user && !cloud.revision;
   elements["redeem-invitation"].hidden = !["uninvited", "denied"].includes(status);
@@ -975,8 +976,7 @@ function renderAccount() {
     elements["access-users"].replaceChildren();
     elements["created-invitation"].textContent = "";
   }
-  elements["dive-files"].disabled = !cloud.writable || state.diveImporting;
-  elements["coordinate-file"].disabled = !cloud.writable || state.coordinateImporting;
+  updateImportAvailability();
   elements["backup-file"].disabled = !cloud.writable;
   elements["restore-backup"].disabled = !cloud.writable || !elements["backup-file"].files.length;
   elements["download-backup"].disabled = cloud.revision === null;
@@ -1011,6 +1011,8 @@ async function renderAccessUsers() {
 }
 
 function registerEvents() {
+  window.addEventListener("offline", updateImportAvailability);
+  window.addEventListener("online", updateImportAvailability);
   elements["sign-out"].addEventListener("click", () => void cloud.signOut().catch(showCloudError));
   elements["refresh-cloud"].addEventListener("click", () => void (async () => {
     await cloud.refresh();
@@ -1080,27 +1082,20 @@ function registerEvents() {
       elements["welcome-screenshot-dialog"].close();
     }
   });
-  elements["dive-files"].addEventListener("change", (event) => {
-    setDiveFiles(event.target.files);
-    event.target.value = "";
-    if (state.pendingDiveFiles.length) void handleDiveImport();
-  });
-  elements["coordinate-file"].addEventListener("change", (event) => {
-    setCoordinateFiles(event.target.files);
-    event.target.value = "";
-    if (state.pendingCoordinateFile) void handleCoordinateImport();
-  });
+  for (const [input, zone, importFiles] of [
+    ["dive-files", "dive-drop-zone", handleDiveImport],
+    ["coordinate-file", "coordinate-drop-zone", handleCoordinateImport],
+  ]) {
+    elements[input].addEventListener("change", (event) => {
+      const files = [...event.target.files];
+      event.target.value = "";
+      void importFiles(files);
+    });
+    registerDropZone(elements[zone], (files) => void importFiles([...files]));
+  }
   elements["cancel-dive-import"].addEventListener("click", () => {
     state.cancelled = true;
     elements["dive-import-status"].textContent = "Cancelling after current file…";
-  });
-  registerDropZone(elements["dive-drop-zone"], (files) => {
-    setDiveFiles(files);
-    if (state.pendingDiveFiles.length) void handleDiveImport();
-  });
-  registerDropZone(elements["coordinate-drop-zone"], (files) => {
-    setCoordinateFiles(files);
-    if (state.pendingCoordinateFile) void handleCoordinateImport();
   });
   elements["dive-search"].addEventListener("input", renderDiveTable);
   elements["mapping-search"].addEventListener("input", renderMappingTable);
