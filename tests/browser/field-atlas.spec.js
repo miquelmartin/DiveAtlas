@@ -105,6 +105,41 @@ async function gpuPixel(page) {
   );
 }
 
+// One place feature from VersaTiles Shortbread 5/17/11 (© OpenStreetMap contributors, ODbL).
+// Query the placed symbol's evaluated text, not the unevaluated style or the raw tile attributes.
+for (const [locale, otherLanguages, expected] of [
+  ["en-GB", [], "Belgrade"],
+  ["sr-Latn-RS", [], "Beograd"],
+  ["zh-TW", [], "貝爾格勒/貝爾格萊德"],
+  ["ne-NP", ["es-MX", "en-US"], "Belgrado"],
+  ["ne-NP", [], "Београд"],
+]) {
+  test.describe(`place labels for ${[locale, ...otherLanguages].join(", ")}`, () => {
+    test.use({ locale });
+    test("renders the preferred available name for Belgrade", async ({ page }) => {
+      if (otherLanguages.length) {
+        await page.addInitScript((others) => {
+          Object.defineProperty(navigator, "languages", { value: [navigator.language, ...others] });
+        }, otherLanguages);
+      }
+      await page.route("https://tiles.versatiles.org/tiles/osm-vector/5/17/11", route =>
+        route.fulfill({
+          contentType: "application/vnd.mapbox-vector-tile",
+          path: "tests/fixtures/belgrade-place.mvt",
+        }),
+      );
+      await open(page, 800, 600, [], []);
+      await page.waitForFunction(() => window.chartUnderTest?.getLayer("osm-places"));
+      await page.evaluate(() => chartUnderTest.jumpTo({ center: [20.46, 44.82], zoom: 5 }));
+      await expect.poll(() => page.evaluate(() => {
+        const place = chartUnderTest.queryRenderedFeatures({ layers: ["osm-places"] })
+          .find(feature => feature.properties.name === "Београд");
+        return place?.layer.layout["text-field"].toString();
+      })).toBe(expected);
+    });
+  });
+}
+
 test("desktop Field Atlas compares actual records and keeps map, left picker and right details visible", async ({
   page,
 }, info) => {
