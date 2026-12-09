@@ -46,7 +46,7 @@ describe("GitHub Pages and offline shell", () => {
     const assets = [...serviceWorker.matchAll(/"(\.\/[^"]+)"/g)].map((match) => match[1]);
     expect(assets.length).toBeGreaterThan(10);
     for (const asset of assets.filter((item) => item !== "./")) {
-      await expect(access(rootFile(asset.slice(2)))).resolves.toBeUndefined();
+      await expect(access(rootFile(asset.slice(2).split("?")[0]))).resolves.toBeUndefined();
     }
   });
 

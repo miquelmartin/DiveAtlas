@@ -5,7 +5,7 @@ DiveAtlas is a cloud-backed, private dive log for Shearwater-style UDDF 3.2 expo
 ## Features
 
 - Field Atlas opens on your own mapped sites. **Find dives** also includes unmapped records. Select individual dives or the visible area and **Explore** their recorded profiles and facts. On phones, tapping a pin leaves the chart in view.
-- Field Atlas draws with WebGL 2 (MapLibre GL). Online, it loads the visible NOAA ETOPO 2022 ocean grid and finer coastal grids where available, with an OpenStreetMap ocean mask. The world overview and northern Fuerteventura's EMODnet contours and native depth cells also work offline. The chart identifies the grid, datum and limits; it is **not for navigation**. Without WebGL, Find, profiles, imports and Settings still work.
+- Field Atlas draws with WebGL 2 (MapLibre GL). Online, it loads the visible NOAA ETOPO 2022 ocean grid and finer coastal grids where available, with an OpenStreetMap ocean mask. Offline, the world land overview and cached dive locations remain available; detailed basemaps and depths require a connection. The chart identifies the grid, datum and limits; it is **not for navigation**. Without WebGL, Find, profiles, imports and Settings still work.
 - Incremental, cancellable multi-file import with SHA-256 source hashing and worker-assisted file processing
 - Stable dive identities, exact duplicate skipping, and conflict reporting without silent overwrite
 - Searchable, selectable dive and coordinate tables with atomic dependent-data removal
@@ -108,4 +108,4 @@ Unsupported UDDF versions, malformed XML, missing dive profiles, and profiles wi
 
 ## License
 
-Application code: MIT. Bundled libraries retain their notices in `vendor`. The cartography is separately licensed: OSM-derived data under ODbL 1.0, EMODnet DTM under CC BY 4.0, and public-domain Natural Earth world land. See **Settings → About & credits** for attribution and original sources.
+Application code: MIT. Bundled libraries retain their notices in `vendor`. Cartography uses public-domain Natural Earth world land, OpenStreetMap data under ODbL 1.0, and NOAA NCEI bathymetry. See **Settings → About & credits** for attribution and original sources.

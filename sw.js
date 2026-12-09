@@ -1,17 +1,14 @@
-const CACHE_NAME = "diveatlas-shell-v41";
+const CACHE_NAME = "diveatlas-shell-v42";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./field-atlas.css",
-  "./chart/fuerteventura.f32",
-  "./chart/fuerteventura.json",
   "./chart/world-land.json",
   "./vendor/field-vector.js",
   "./vendor/maplibre-gl.mjs",
-  "./vendor/maplibre-gl-worker.mjs",
+  "./vendor/maplibre-gl-worker.mjs?v=6.20.0",
   "./vendor/maplibre-gl.css",
-  "./src/field-region.js",
   "./src/field-bathymetry.js",
   "./src/field-atlas.js",
   "./src/field-cartography.js",
@@ -64,10 +61,10 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
-      ),
+        Promise.all(keys.filter((key) => key.startsWith("diveatlas-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key))),
+      )
+      .then(() => self.clients.claim()),
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -75,9 +72,9 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   // Never cache auth, API responses, or arbitrary protected routes.
   const shellUrls = APP_SHELL.map((asset) => new URL(asset, self.location.href).href);
-  if (url.search || !shellUrls.includes(url.href)) return;
+  if (!shellUrls.includes(url.href)) return;
   event.respondWith(
-    caches.match(event.request).then(
+    caches.match(event.request, { cacheName: CACHE_NAME }).then(
       (cached) =>
         cached ??
         fetch(event.request).then((response) => {

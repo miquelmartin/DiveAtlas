@@ -207,24 +207,11 @@
   box-shadow: 0 6px 24px #0f352c20;
 }
 .field-chartkey strong,
-.field-chartkey small,
-.field-chartkey .field-ramp {
+.field-chartkey small {
   display: block;
 }
 .field-chartkey small {
   color: var(--muted);
-}
-.field-chartkey button {
-  padding: 0;
-  text-decoration: underline;
-  border: 0;
-  background: none;
-  min-height: 22px;
-}
-.field-ramp {
-  height: 7px;
-  margin: 6px 0;
-  background: linear-gradient(to right, #e1efda, #78bcac, #183f58);
 }
 #field-reticle {
   position: absolute;

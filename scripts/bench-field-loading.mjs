@@ -16,10 +16,14 @@ const dir = new URL("../node_modules/.cache/field-loading/", import.meta.url);
 await mkdir(dir, { recursive: true });
 const file = (url) => new URL(createHash("sha256").update(url).digest("hex"), dir);
 const remote = /^https:\/\/(?:gis\.ngdc\.noaa\.gov|tiles\.versatiles\.org)\//;
+const sourceFile = (name) => rev
+  ? execFileSync("git", ["show", `${rev}:${name}`])
+  : readFile(new URL(`../${name}`, import.meta.url));
+const shell = (await sourceFile("index.html")).toString();
+const [key] = shell.match(/<div class="field-chartkey"[^>]*>.*?<\/div>/s);
 const html = `<link rel="stylesheet" href="/vendor/maplibre-gl.css">
   <div id="map" style="position:fixed;inset:0"></div>
-  <div hidden><strong id="field-depth-title"></strong><small></small><span class="field-ramp"></span>
-  <span id="status"></span><button id="field-inspect"></button></div><i id="field-reticle"></i>`;
+  ${key}<i id="field-reticle"></i>`;
 
 // No account, logbook, or analytics. Live/record use the normal browser HTTP cache.
 const server = createServer(async (req, res) => {
@@ -28,8 +32,8 @@ const server = createServer(async (req, res) => {
   if (!/^\/(?:src\/field-[\w-]+\.js|vendor\/[\w.-]+|chart\/[\w.-]+)$/.test(path))
     return res.writeHead(404).end();
   try {
-    const body = rev && /^\/src\/field-(?:cartography|bathymetry)\.js$/.test(path)
-      ? execFileSync("git", ["show", `${rev}:${path.slice(1)}`])
+    const body = path.startsWith("/src/")
+      ? await sourceFile(path.slice(1))
       : await readFile(new URL(`..${path}`, import.meta.url));
     const type = path.endsWith(".css") ? "text/css" :
       /\.m?js$/.test(path) ? "text/javascript" : "application/octet-stream";
@@ -85,15 +89,16 @@ async function prepareChart() {
     return image;
   };
   window.chart = chartMap(document.getElementById("map"));
-  chart.jumpTo({ center: [-13.85, 28.749], zoom: 13 }); // bundled data; upstream still cold
-  attachChart(chart, document.getElementById("status"));
+  // Start with just the world overview so all upstream requests belong to the measured camera.
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+  attachChart(chart, document.getElementById("field-chart-status"));
   chart.on("error", (e) => trace.errors.push(e.error?.message));
 }
 
 async function measure({ step, x, y, zoom, delta }) {
   const start = performance.now(), req = trace.requests.length, paint = trace.paint.length;
   const id = "field-bathymetry", gl = chart.getCanvas().getContext("webgl2");
-  const status = document.getElementById("status");
+  const status = document.getElementById("field-chart-status");
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let first, full, readoutMs;
   const observer = new MutationObserver(() => {
@@ -204,7 +209,8 @@ try {
     }
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.evaluate(prepareChart);
-    await page.waitForFunction(() => chart.getLayer("region-native") && chart.loaded());
+    await page.waitForFunction(() => chart.getLayer("field-bathymetry") && chart.loaded());
+    await page.evaluate(() => { delete navigator.onLine; });
     const delta = 360 / 2 ** z, panned = lng + (basin === "Atlantic" ? 1.3 : 0.9) * delta;
     const frames = [];
     for (const [step, x, zoom] of [

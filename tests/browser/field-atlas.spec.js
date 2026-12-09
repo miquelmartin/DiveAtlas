@@ -136,9 +136,8 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
       page.evaluate(
         () =>
           !!window.chartUnderTest?.getCanvas().getContext("webgl2") &&
-          chartUnderTest.queryRenderedFeatures(undefined, {
-            layers: ["region-land"],
-          }).length > 0,
+          chartUnderTest.isSourceLoaded("world") &&
+          !!chartUnderTest.getLayer("field-bathymetry"),
       ),
     )
     .toBe(true);
@@ -203,25 +202,22 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
   await expect(page.locator("#mapping-search")).toBeFocused();
 });
 
-test("native chart reads the recorded cell, and changing account clears the detail, location and readout", async ({
+test("world chart restores after context loss; changing account clears the detail, location and readout", async ({
   page,
 }) => {
+  // Fail the site's detailed mask only; after the account change the world view has a different readout.
+  await page.route(/tiles\.versatiles\.org\/tiles\/osm-vector\/12\//, (route) => route.abort());
   const api = await open(
     page,
     1000,
     800,
-    [["Measured cell", -13.85, 28.749]],
+    [["Mapped site", -13.85, 28.749]],
     [0],
   );
-  await page.locator("#field-inspect").click();
   await expect(page.locator("#field-chart-status")).toContainText(
-    "-19.8 m LAT",
+    "Ocean bathymetry unavailable",
   );
   await expect(page.locator("#field-map .maplibregl-canvas")).toBeVisible();
-  const color = await gpuPixel(page);
-  // The actual GPU pixel at this recorded cell, not just text in the legend.
-  for (const [i, v] of [141, 199, 183, 255].entries())
-    expect(Math.abs(color[i] - v)).toBeLessThan(3);
   await page.evaluate(() => {
     const gl = chartUnderTest.getCanvas().getContext("webgl2");
     window.lossUnderTest = gl.getExtension("WEBGL_lose_context");
@@ -232,9 +228,8 @@ test("native chart reads the recorded cell, and changing account clears the deta
   );
   await page.evaluate(() => lossUnderTest.restoreContext());
   await expect(page.locator("#field-chart-status")).toContainText(
-    "-19.8 m LAT",
+    "Ocean bathymetry unavailable",
   );
-  await expect.poll(() => gpuPixel(page)).toEqual(color);
   await page.locator("#field-area").click();
   await page.locator("#field-open-detail").click();
   await page.locator("#field-account").click();
@@ -247,7 +242,7 @@ test("native chart reads the recorded cell, and changing account clears the deta
   await expect(page.locator("#field-count")).toHaveText("No dives in view");
   await expect(page.locator("#field-detail")).toBeHidden();
   await expect(page.locator("#field-map .field-pin")).toHaveCount(0);
-  await expect(page.locator("#field-chart-status")).not.toContainText("LAT");
+  await expect(page.locator("#field-chart-status")).toContainText("Centre outside ocean mask");
   expect(
     await page.evaluate(() => chartUnderTest.getCenter().toArray()),
   ).toEqual([0, 18]);
@@ -306,7 +301,7 @@ test("without WebGL2 the logbook, comparison and Settings remain available", asy
   await expect(page.locator("#field-go-upload")).toBeVisible();
 });
 
-test("outside the regional extract a failed tile is not invented land or depth", async ({
+test("a failed tile is not invented land or depth", async ({
   page,
 }) => {
   await page.route("https://tiles.versatiles.org/**", (route) =>
@@ -321,7 +316,6 @@ test("outside the regional extract a failed tile is not invented land or depth",
   );
   await page.context().setOffline(true);
   await expect(page.locator("#field-chart-status")).toContainText("Offline");
-  await expect(page.locator("#field-inspect")).toBeHidden();
   await expect(page.locator("#field-reticle")).toBeHidden();
 });
 
@@ -336,13 +330,17 @@ test("live NOAA grid is drawn by WebGL in three basins and refines off Monterey"
   await page.waitForFunction(() =>
     window.chartUnderTest?.getLayer("field-bathymetry"),
   );
+  const requested = [];
+  page.context().on("request", (request) => requested.push(request.url()));
   for (const [center, zoom, source, min, max] of [
+    [[-13.94, 28.805], 11, "ETOPO", 832, 834],
     [[-35, 0], 6, "ETOPO", 4000, 5000],
     [[-145, 0], 8, "ETOPO", 3600, 4800],
     [[75, -20], 8, "ETOPO", 4200, 5000],
     [[-122.025, 36.78], 12, "Monterey", 900, 1100],
     [[-122.025, 36.78], 15, "Monterey", 900, 1100],
   ]) {
+    const start = requested.length;
     await page.evaluate(
       ({ center, zoom }) => chartUnderTest.jumpTo({ center, zoom }),
       { center, zoom },
@@ -366,5 +364,13 @@ test("live NOAA grid is drawn by WebGL in three basins and refines off Monterey"
         { timeout: 20000 },
       )
       .toBe(true);
+    if (center[0] === -13.94) {
+      expect(requested.slice(start).some((url) => url.includes("/exportImage?"))).toBe(true);
+      expect(requested.slice(start).some((url) => url.includes("/tiles/osm-vector/11/"))).toBe(true);
+      await expect(status).toContainText("below EGM2008");
+    }
   }
+  await page.evaluate(() => chartUnderTest.jumpTo({ center: [-13.94, 28.805], zoom: 13 }));
+  await expect(page.locator("#field-chart-status")).toContainText("beyond mapped detail", { timeout: 25000 });
+  expect(requested.some((url) => /\/chart\/fuerteventura\./.test(url))).toBe(false);
 });
