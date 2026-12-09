@@ -23,6 +23,21 @@ export class ApiError extends Error {
 
 class NetworkError extends Error {}
 
+// Fetch doesn't expose upload progress. Send the original File as the request
+// body and keep the same response, CSRF and revision checks as other writes.
+function uploadOriginal(path, headers, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", path);
+    for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
+    xhr.upload.onprogress = event => onProgress(file, event.loaded);
+    xhr.onerror = () => reject(new NetworkError("Connection lost while uploading the original"));
+    xhr.onabort = () => reject(new NetworkError("Original upload interrupted"));
+    xhr.onload = () => resolve(new Response(xhr.responseText, { status: xhr.status }));
+    xhr.send(file);
+  });
+}
+
 export class CloudLibrary {
   constructor({ fetcher = globalThis.fetch.bind(globalThis), cache = new CloudCache(), onChange = () => {} } = {}) {
     this.fetcher = fetcher;
@@ -62,7 +77,7 @@ export class CloudLibrary {
     this.channel?.postMessage("invalidate");
   }
 
-  async request(path, { method = "GET", body, revision, file } = {}) {
+  async request(path, { method = "GET", body, revision, file, onUploadProgress } = {}) {
     const headers = { Accept: "application/json" };
     if (method !== "GET") {
       headers["Content-Type"] = file ? "application/octet-stream" : "application/json";
@@ -72,9 +87,9 @@ export class CloudLibrary {
     if (revision !== undefined) headers["If-Match"] = revision;
     let response;
     try {
-      response = await this.fetcher(path, {
+      response = file ? await uploadOriginal(path, headers, file, onUploadProgress) : await this.fetcher(path, {
         method, headers, credentials: "same-origin", cache: "no-store",
-        ...(file ? { body: file } : body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch (error) {
       if (error instanceof TypeError) throw new NetworkError(error.message, { cause: error });
@@ -173,7 +188,7 @@ export class CloudLibrary {
     }
   }
 
-  async mutate(operation, { archiveSources = false, clearSources = false } = {}) {
+  async mutate(operation, { archiveSources = false, clearSources = false, onUploadProgress = () => {} } = {}) {
     if (!this.writable) throw new Error("Connect, sign in, and refresh your approved library before making changes.");
     const userId = this.session.user.id;
     let revision = this.revision;
@@ -202,7 +217,7 @@ export class CloudLibrary {
         archive = {
           upload: async (file) => {
             checkAccount();
-            const result = await this.request("/api/sources", { method: "PUT", revision, file });
+            const result = await this.request("/api/sources", { method: "PUT", revision, file, onUploadProgress });
             if (typeof result.sourceHash !== "string" || !/^[0-9a-f]{64}$/.test(result.sourceHash)) {
               throw new Error("Server did not confirm the original file hash");
             }

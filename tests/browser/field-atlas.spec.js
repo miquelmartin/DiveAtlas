@@ -290,7 +290,7 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
   );
   await page.locator("#field-settings-back").click();
   await page.locator("#field-go-mappings").click();
-  await expect(page.locator("#mapping-search")).toBeFocused();
+  await expect(page.locator("#locations-heading")).toBeFocused();
 });
 
 test("world chart restores after context loss; changing account clears the detail, location and readout", async ({

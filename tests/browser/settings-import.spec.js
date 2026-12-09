@@ -1,10 +1,12 @@
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { expect, test as base } from "@playwright/test";
 import { createApi } from "../../server/api.js";
 import { serveStatic } from "../../server/static.js";
 import { memoryBlobStore } from "../fixtures/memory-blob-store.js";
+import { settingsTool } from "./settings-tools.js";
 
 const user = { id: "fixture-diver", name: "Fixture Diver" };
 const test = base.extend({
@@ -50,31 +52,33 @@ async function openCog(page) {
   await page.locator("#field-settings").click();
 }
 
-async function chooseFromCog(page, action, file) {
-  await openCog(page);
+async function chooseFromCog(page, action, file, touch = false) {
+  const dive = action === "Import UDDF files";
+  await settingsTool(page, dive ? "upload" : "add-locations");
+  const picker = page.locator(dive ? "#dive-files" : "#coordinate-file");
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    page.getByRole("button", { name: action, exact: true }).click(),
+    touch ? picker.tap() : picker.press("Enter"),
   ]);
   await chooser.setFiles(file);
-  await expect(page.locator("#settings-workspace")).toBeVisible();
 }
 
 const csv = new URL("../fixtures/mappings.csv", import.meta.url);
 const uddf = new URL("../fixtures/representative.uddf", import.meta.url);
 
-for (const width of [1280, 390]) {
-  test(`Settings imports original bytes, dives and mappings at ${width}px`, async ({ page, context, library }) => {
-    await page.setViewportSize({ width, height: 844 });
+for (const width of [1280, 390]) test.describe(`Settings at ${width}px`, () => {
+  test.use({ viewport: { width, height: 844 }, isMobile: width === 390, hasTouch: width === 390 });
+  test("imports original bytes, dives and mappings", async ({ page, context, library }, info) => {
     await page.goto(library.origin);
-    const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), await readFile(uddf)]);
-    await chooseFromCog(page, "Import UDDF files", { name: "fixture.uddf", mimeType: "application/xml", buffer: bytes });
+    const bytes = width === 390 ? await readFile(uddf) : Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), await readFile(uddf)]);
+    await chooseFromCog(page, "Import UDDF files", width === 390 ? fileURLToPath(uddf) : { name: "fixture.uddf", mimeType: "application/xml", buffer: bytes }, width === 390);
     await expect(page.locator("#dive-import-status")).toContainText("saved to your cloud library");
     const [archive] = library.archives.values();
     expect([...archive.values()]).toEqual([expect.objectContaining({ bytes,
       metadata: expect.objectContaining({ parsestatus: "parsed" }) })]);
     await page.reload();
-    await chooseFromCog(page, "Import coordinate CSV", { name: "fixture.csv", mimeType: "text/csv", buffer: await readFile(csv) });
+    await settingsTool(page, "add-locations");
+    await page.locator("#coordinate-drop-zone").drop({ files: { name: "sites.csv", mimeType: "text/csv", buffer: await readFile(csv) } });
     await expect(page.locator("#coordinate-selection-status")).toContainText("saved to your cloud library");
     await expect(page.locator("#coordinate-import-results")).toContainText("2 mapping(s) added");
     const { backup } = await library.store.getLibrary(user.id);
@@ -85,11 +89,25 @@ for (const width of [1280, 390]) {
 
     await page.reload();
     await openCog(page);
-    await page.getByRole("button", { name: "Browse coordinate mappings" }).click();
+    await page.getByRole("button", { name: "Manage locations" }).click();
+    await expect(page.locator("#locations-heading")).toBeFocused();
+    await expect(page.locator("#mapping-list")).toContainText("28.12345, -17.54321");
+    if (width === 390) await page.locator("#field-locations-dialog").screenshot({ path: info.outputPath("saved-locations.png") });
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "Remove Blue Wall in Example Island, Test Region" }).click();
+    await expect(page.locator("#mapping-status")).toContainText("Your dives are unchanged");
     await expect(page.locator("#mapping-search")).toBeFocused();
-    await expect(page.locator("#mapping-table-body")).toContainText("Blue Wall");
+    await expect(page.locator("#mapping-list li")).toHaveCount(1);
+    await expect(page.locator("#mapping-list")).toContainText("Second Site");
     await expect(page.locator("#dive-count")).toHaveText("1");
-    await expect(page.locator("#mapped-count")).toHaveText("1");
+    const remaining = (await library.store.getLibrary(user.id)).backup.data;
+    expect(remaining.mappings).toMatchObject([{ site: "Second Site" }]);
+    expect(remaining.dives).toEqual(backup.data.dives);
+    expect(remaining.profiles).toEqual(backup.data.profiles);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#field-go-mappings")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#field-settings")).toBeFocused();
 
     const writes = library.writes.length;
     await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -98,13 +116,13 @@ for (const width of [1280, 390]) {
     await page.reload();
     await openCog(page);
     await expect(page.locator("#field-import-availability")).toContainText("Offline");
-    await expect(page.locator("#field-go-upload")).toBeDisabled();
-    await expect(page.locator("#field-go-coordinates")).toBeDisabled();
-    await page.getByRole("button", { name: "Browse coordinate mappings" }).click();
-    await expect(page.locator("#mapping-table-body")).toContainText("Blue Wall");
+    await page.getByRole("button", { name: "Manage locations" }).click();
+    await expect(page.locator("#add-locations")).toBeDisabled();
+    await expect(page.locator("#mapping-list button")).toBeDisabled();
+    await expect(page.locator("#mapping-list")).toContainText("Second Site");
     expect(library.writes).toHaveLength(writes);
   });
-}
+});
 
 test("Settings explains unavailable or revoked access before choosing either file", async ({ page, library }) => {
   await library.store.setAccess(user.id, "denied");
@@ -113,15 +131,59 @@ test("Settings explains unavailable or revoked access before choosing either fil
     await page.goto(library.origin);
     await openCog(page);
     await expect(page.locator("#field-import-availability")).toContainText(reason);
-    await expect(page.locator("#field-go-upload")).toBeDisabled();
-    await expect(page.locator("#field-go-coordinates")).toBeDisabled();
-    await page.getByRole("button", { name: "Browse coordinate mappings" }).click();
-    await expect(page.locator("#mapping-search")).toBeFocused();
+    await page.getByRole("button", { name: "Manage locations" }).click();
+    await expect(page.locator("#add-locations")).toBeDisabled();
+    await expect(page.locator("#locations-heading")).toBeFocused();
     await expect(page.locator("#import-availability")).toContainText(reason);
     await expect(page.locator("#dive-files")).toBeDisabled();
     await expect(page.locator("#coordinate-file")).toBeDisabled();
   }
   expect(library.writes).toEqual([]);
+});
+
+test("dropped originals show real transfer progress and deduplicate within and across batches", async ({ page, context, library }, info) => {
+  await page.goto(`${library.origin}/#data-workspace`);
+  const choosers = [];
+  page.on("filechooser", chooser => choosers.push(chooser));
+  await settingsTool(page, "upload");
+  await expect(page.locator("#upload-heading")).toBeFocused();
+  expect(choosers).toHaveLength(0);
+  await expect(page.locator("#data-workspace, #settings-workspace, [data-workspace=data], [data-workspace=settings]")).toHaveCount(0);
+
+  const cdp = await context.newCDPSession(page);
+  const limitUpload = throughput => cdp.send("Network.emulateNetworkConditions", {
+    offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: throughput,
+  });
+  const original = await readFile(uddf);
+  const padded = Buffer.concat([original, Buffer.from(`<!--${"x".repeat(2 * 1024 * 1024)}-->`)]);
+  const file = (name, buffer) => ({ name, buffer, mimeType: "application/xml" });
+  const source = file("blue-wall.uddf", padded);
+  await limitUpload(256 * 1024);
+  try {
+    await page.locator("#dive-drop-zone").drop({ files: [source, source, file("re-export.uddf", original)] });
+    await page.waitForFunction(size => {
+      const bar = document.getElementById("dive-import-progress");
+      return !bar.hidden && bar.max === size && bar.value > size / 4 && bar.value < size;
+    }, padded.length);
+    await expect(page.locator("#dive-count")).toHaveText("0");
+    await expect(page.locator("#dive-import-results")).toBeEmpty();
+    await page.locator("#field-upload-dialog").screenshot({ path: info.outputPath("upload-progress.png") });
+  } finally {
+    await limitUpload(-1);
+  }
+  const results = page.locator("#dive-import-results");
+  await expect(results).toContainText("3 file(s) processed", { timeout: 30000 });
+  await expect(results).toContainText("1 normalized duplicate(s) skipped");
+  await expect(results.locator("li").filter({ hasText: "Duplicate:" })).toHaveCount(2);
+  await expect(page.locator("#dive-count")).toHaveText("1");
+  const [archive] = library.archives.values();
+  expect([...archive.values()].map(item => item.bytes)).toEqual([padded, original]);
+  await page.reload();
+  await settingsTool(page, "upload");
+  await page.locator("#dive-drop-zone").drop({ files: [file("blue-wall.uddf", padded), file("changed-export.uddf", Buffer.concat([original, Buffer.from("\n")]))] });
+  await expect(results.locator("li").filter({ hasText: "Duplicate:" })).toHaveCount(2);
+  expect((await library.store.getLibrary(user.id)).backup.data.dives).toHaveLength(1);
+  await expect(page.locator("#dive-count")).toHaveText("1");
 });
 
 test("a CSV without valid coordinates reports its row error, not a successful upload", async ({ page, library }) => {
@@ -133,6 +195,19 @@ test("a CSV without valid coordinates reports its row error, not a successful up
   await expect(page.locator("#coordinate-import-results")).toContainText("Latitude must be between");
   await expect(page.locator("#cloud-status")).not.toContainText("Saved");
   expect((await library.store.getLibrary(user.id)).backup.data.mappings).toEqual([]);
+});
+
+test("a rejected removal leaves the matching coordinates in the list and in storage", async ({ page, library }) => {
+  await page.goto(library.origin);
+  await chooseFromCog(page, "Import coordinate CSV", { name: "sites.csv", mimeType: "text/csv", buffer: await readFile(csv) });
+  await expect(page.locator("#mapping-list li")).toHaveCount(2);
+  library.store.putLibrary = async () => { throw new Error("Fixture storage write failed"); };
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Remove Blue Wall in Example Island, Test Region" }).click();
+  await expect(page.locator("#mapping-status")).toContainText("Removal not confirmed");
+  await expect(page.locator("#mapping-list")).toContainText("Blue Wall");
+  await expect(page.locator("#mapping-count")).toHaveText("2");
+  expect((await library.store.getLibrary(user.id)).backup.data.mappings).toHaveLength(2);
 });
 
 test("progress is not a save confirmation when storage rejects the library write", async ({ page, library }) => {

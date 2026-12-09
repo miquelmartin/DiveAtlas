@@ -68,7 +68,7 @@ for (const upgrade of [false, true]) {
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       if (upgrade) {
         await page.locator("#field-settings").click();
-        await page.locator("#field-go-data").click();
+        await page.locator("#field-go-maintenance").click();
         await page.getByRole("button", { name: "Clear saved map tiles" }).click();
         await expect(page.locator("#public-chart-status")).toContainText("Saved map tiles cleared");
         expect(await page.evaluate(async () => {

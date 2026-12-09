@@ -539,6 +539,75 @@
 .field-dialog a {
   color: #245653;
 }
+.library-dialog {
+  width: min(460px, calc(100% - 32px));
+  overflow-wrap: anywhere;
+}
+.library-dialog header small {
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  font-weight: 700;
+  font-size: 10px;
+  color: var(--muted);
+}
+.library-dialog > header button {
+  width: auto;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 14px;
+}
+.library-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 10px 0;
+  margin: 10px 0;
+  border-block: 1px solid var(--rule);
+}
+.library-total strong { font-size: 24px; }
+.library-drop {
+  padding: 16px;
+  border: 2px dashed #91a99d;
+  background: #edf2e8;
+  border-radius: 0;
+}
+.library-drop.is-dragging, .library-drop:focus-within { border-color: var(--rust); }
+.library-drop span { color: var(--muted); font-size: 13px; }
+.library-picker, .library-dialog #add-locations {
+  min-height: 44px;
+  padding: 0 14px;
+  color: #fffbea;
+  background: var(--ink);
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+}
+.library-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.library-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.library-picker:focus-within { outline: 3px solid var(--rust); outline-offset: 2px; }
+.library-picker:has(:disabled) { opacity: .62; }
+.library-dialog progress { accent-color: var(--ink); }
+.library-dialog .result-list li { background: #f0f3e9; color: var(--ink); }
+.site-search { display: grid; gap: 4px; margin: 8px 0; }
+.site-search input { background: var(--paper); color: var(--ink); }
+.site-index { list-style: none; padding: 0; margin: 0; }
+.site-index li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.site-index span, .site-index small { display: block; color: var(--muted); }
+.site-index small { font-variant-numeric: tabular-nums; }
+.site-index button { min-height: 44px; }
 .field-settings-links button {
   display: block;
   width: 100%;
@@ -674,7 +743,7 @@
     margin-top: auto;
     min-height: 60px;
   }
-  #field-settings-dialog {
+  #field-settings-dialog, .library-dialog, #field-account-dialog {
     inset: 0;
     margin: 0;
     width: 100%;

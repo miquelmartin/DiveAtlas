@@ -1,7 +1,6 @@
 import {
   clearLibrary,
   getAll,
-  removeDives,
   removeMappings,
 } from "./db.js";
 import { createBackup, restoreBackup } from "./backup.js";
@@ -11,7 +10,7 @@ import { importSources } from "./importer.js";
 import { renderProfileChart } from "./profile-chart.js";
 import { renderSelectionStatistics } from "./statistics-chart.js";
 import { createFieldAtlas } from "./field-atlas.js";
-import { downloadJson, formatBytes, normalizeKey } from "./utils.js";
+import { downloadJson, formatBytes } from "./utils.js";
 import {
   filterDives,
   filterDivesToBounds,
@@ -21,9 +20,6 @@ import {
 const state = {
   dives: [],
   mappings: [],
-  selectedDives: new Set(),
-  selectedMappings: new Set(),
-  expandedMappingLocations: new Set(),
   selectedViewDives: new Set(),
   mapBounds: null,
   showOutsideMap: false,
@@ -37,7 +33,7 @@ const state = {
   accountEpoch: 0,
 };
 
-let dashboardMap, libraryRefresh;
+let dashboardMap, libraryRefresh, dashboardNeedsRefresh = false;
 const cloud = new CloudLibrary({ onChange: () => {
   renderAccount();
   libraryRefresh = refreshLibrary();
@@ -61,8 +57,10 @@ const elements = Object.fromEntries(
     "download-legacy",
     "import-availability",
     "field-import-availability",
-    "field-go-upload",
-    "field-go-coordinates",
+    "locations-availability",
+    "mapping-list",
+    "mapping-status",
+    "add-locations",
     "dive-files",
     "dive-drop-zone",
     "dive-selection-status",
@@ -77,20 +75,9 @@ const elements = Object.fromEntries(
     "coordinate-selection-status",
     "coordinate-import-results",
     "dive-count",
-    "mapped-count",
-    "unmatched-count",
     "mapping-count",
-    "dive-search",
-    "dive-table-body",
-    "dive-empty",
-    "select-all-dives",
-    "remove-dives",
     "mapping-search",
-    "mapping-table-body",
     "mapping-empty",
-    "select-all-mappings",
-    "remove-mappings",
-    "unmatched-list",
     "storage-usage",
     "persistence-status",
     "request-persistence",
@@ -163,6 +150,16 @@ function setWorkspace(name) {
       renderView({ updateMap: false });
     });
   }
+  if (name === "view") refreshVisibleDashboard();
+}
+
+function refreshVisibleDashboard() {
+  // Apply the final library once the dashboard is visible, rather than refitting
+  // its marker clusters behind a modal while sites are being added or moved.
+  if (!dashboardNeedsRefresh || !dashboardMap || document.getElementById("view-workspace").hidden ||
+      document.getElementById("field-settings-dialog").open) return;
+  dashboardNeedsRefresh = false;
+  renderView({ fitMap: true });
 }
 
 async function openDashboardMap() {
@@ -174,15 +171,12 @@ async function openDashboardMap() {
   });
   dashboardMap = module;
   state.mapBounds = null;
+  dashboardNeedsRefresh = false;
   renderView({ fitMap: true });
 }
 
 function mappingLookup() {
   return new Map(state.mappings.map((mapping) => [mapping.key, mapping]));
-}
-
-function isMatched(dive, lookup = mappingLookup()) {
-  return lookup.has(dive.mappingKey);
 }
 
 function appendResult(list, type, filename, message) {
@@ -202,7 +196,8 @@ function renderImportResults(target, results) {
   const list = document.createElement("ul");
   list.className = "result-list";
   results.forEach((result) => {
-    appendResult(list, result.type, result.filename, result.message);
+    const disposition = result.type === "error" ? "Failed" : result.disposition;
+    appendResult(list, result.type, result.filename, disposition ? `${disposition}: ${result.message}` : result.message);
     result.issues.forEach((issue) => appendResult(list, "warning", result.filename, issue));
   });
   target.append(summary, list);
@@ -229,13 +224,14 @@ function importUnavailableReason() {
 
 function updateImportAvailability() {
   const reason = importUnavailableReason();
-  for (const id of ["field-import-availability", "import-availability"]) {
+  for (const id of ["field-import-availability", "import-availability", "locations-availability"]) {
     elements[id].textContent = reason;
     elements[id].hidden = !reason;
   }
-  for (const id of ["dive-files", "coordinate-file", "field-go-upload", "field-go-coordinates"]) {
+  for (const id of ["dive-files", "coordinate-file", "add-locations"]) {
     elements[id].disabled = Boolean(reason);
   }
+  for (const button of elements["mapping-list"].querySelectorAll("button")) button.disabled = Boolean(reason);
 }
 
 function reportImportOutcome(status, message) {
@@ -274,11 +270,12 @@ async function handleDiveImport(selection) {
   state.diveImporting = true;
   updateClearAllDataButton();
   elements["cancel-dive-import"].disabled = false;
+  elements["cancel-dive-import"].hidden = false;
   elements["dive-progress-wrap"].hidden = false;
   elements["dive-import-status"].textContent = "Preparing dive import…";
   elements["dive-import-count"].textContent = `0 / ${files.length}`;
-  elements["dive-import-progress"].value = 0;
-  elements["dive-import-progress"].max = files.length;
+  const bar = elements["dive-import-progress"];
+  bar.hidden = true;
   let processed;
   try {
     await cloud.mutate(async (databasePromise, archive) => {
@@ -288,22 +285,33 @@ async function handleDiveImport(selection) {
         isCancelled: () => state.cancelled || cloud.epoch !== accountEpoch,
         onProgress: (index, name, status = {}) => {
           if (cloud.epoch !== accountEpoch) return;
-          elements["dive-import-progress"].value = index;
+          bar.hidden = !name || Boolean(status.archived);
+          if (!bar.hidden) {
+            bar.max = files[index].size || 1;
+            bar.value = 0;
+          }
           elements["dive-import-count"].textContent = name
             ? `${Math.min(index + 1, files.length)} / ${files.length}`
             : `${index} / ${files.length}`;
           elements["dive-import-status"].textContent = name
-            ? `Archiving and parsing ${name}…`
+            ? status.archived ? `Original archived. Parsing ${name}…` : `Uploading ${name}…`
             : status.cancelled
               ? "Parsing cancelled; saving completed files..."
               : "Parsing complete; saving to cloud...";
         },
       });
       return processed;
-    }, { archiveSources: true });
+    }, { archiveSources: true, onUploadProgress: (file, loaded) => {
+      if (cloud.epoch !== accountEpoch) return;
+      bar.value = loaded;
+      elements["dive-import-status"].textContent = loaded < file.size
+        ? `Uploading ${file.name} · ${formatBytes(loaded)} of ${formatBytes(file.size)}`
+        : `Transfer complete. Waiting for archive confirmation for ${file.name}…`;
+    } });
     if (cloud.epoch !== accountEpoch) return;
     reportImportOutcome("dive-import-status", processed.cancelled ? "Dive import cancelled; review the completed files below."
       : processed.results.some((item) => item.type === "error") ? "Dive import finished with errors; review the file results."
+        : processed.results.every(item => item.disposition === "Duplicate") ? "Duplicates skipped. No dives added."
         : "Dive import saved to your cloud library.");
     renderImportResults(elements["dive-import-results"], processed.results);
   } catch (error) {
@@ -322,6 +330,8 @@ async function handleDiveImport(selection) {
     updateClearAllDataButton();
     updateImportAvailability();
     elements["cancel-dive-import"].disabled = true;
+    elements["cancel-dive-import"].hidden = true;
+    bar.hidden = true;
   }
 }
 
@@ -330,6 +340,7 @@ async function handleCoordinateImport(selection) {
   const file = selection.find((item) => item.name.toLowerCase().endsWith(".csv"));
   const accountEpoch = cloud.epoch;
   elements["coordinate-import-results"].replaceChildren();
+  elements["mapping-status"].textContent = "";
   if (!file) {
     elements["coordinate-selection-status"].textContent = selection.length
       ? `${selection.length} file(s) ignored. Coordinate files must end in .csv.`
@@ -364,196 +375,6 @@ async function handleCoordinateImport(selection) {
     state.coordinateImporting = false;
     updateClearAllDataButton();
     updateImportAvailability();
-  }
-}
-
-function filteredDivesForTable() {
-  const query = elements["dive-search"].value.trim().toLowerCase();
-  if (!query) return state.dives;
-  return state.dives.filter((dive) =>
-    [dive.number, dive.dateTime, dive.location, dive.site, dive.region]
-      .join(" ")
-      .toLowerCase()
-      .includes(query),
-  );
-}
-
-function filteredMappingsForTable() {
-  const query = elements["mapping-search"].value.trim().toLowerCase();
-  if (!query) return state.mappings;
-  return state.mappings.filter((mapping) =>
-    [mapping.location, mapping.site, mapping.country, mapping.confidence]
-      .join(" ")
-      .toLowerCase()
-      .includes(query),
-  );
-}
-
-function cell(row, value) {
-  const item = document.createElement("td");
-  item.textContent = value;
-  row.append(item);
-}
-
-function renderDiveTable() {
-  const dives = filteredDivesForTable();
-  const lookup = mappingLookup();
-  elements["dive-table-body"].replaceChildren();
-  dives.forEach((dive) => {
-    const row = document.createElement("tr");
-    const selection = document.createElement("td");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = state.selectedDives.has(dive.id);
-    checkbox.setAttribute("aria-label", `Select dive ${dive.number ?? dive.id}`);
-    checkbox.addEventListener("change", () => {
-      checkbox.checked ? state.selectedDives.add(dive.id) : state.selectedDives.delete(dive.id);
-      updateRemovalButtons();
-    });
-    selection.append(checkbox);
-    row.append(selection);
-    cell(row, dive.number ?? "—");
-    cell(row, dive.dateTime ? new Date(dive.dateTime).toLocaleDateString() : "Unknown");
-    cell(row, `${dive.location} / ${dive.site}`);
-    cell(row, Number.isFinite(dive.maxDepth) ? `${dive.maxDepth.toFixed(1)} m` : "—");
-    const statusCell = document.createElement("td");
-    const status = document.createElement("span");
-    const matched = isMatched(dive, lookup);
-    status.className = `status ${matched ? "matched" : "unmatched"}`;
-    status.textContent = matched ? "Mapped" : "Unmatched";
-    statusCell.append(status);
-    row.append(statusCell);
-    elements["dive-table-body"].append(row);
-  });
-  elements["dive-empty"].hidden = dives.length > 0;
-  elements["select-all-dives"].checked =
-    dives.length > 0 && dives.every((dive) => state.selectedDives.has(dive.id));
-}
-
-function renderMappingTable() {
-  const mappings = filteredMappingsForTable();
-  elements["mapping-table-body"].replaceChildren();
-  const locations = new Map();
-  mappings.forEach((mapping) => {
-    const key = normalizeKey(mapping.location);
-    if (!locations.has(key)) {
-      locations.set(key, { location: mapping.location, mappings: [] });
-    }
-    locations.get(key).mappings.push(mapping);
-  });
-  [...locations.values()]
-    .sort((left, right) => left.location.localeCompare(right.location))
-    .forEach((group, groupIndex) => {
-      group.mappings.sort((left, right) => left.site.localeCompare(right.site));
-      const groupKey = normalizeKey(group.location);
-      const expanded = state.expandedMappingLocations.has(groupKey);
-      const locationRow = document.createElement("tr");
-      locationRow.className = "mapping-location-row";
-      const groupSelection = document.createElement("td");
-      const groupCheckbox = document.createElement("input");
-      groupCheckbox.type = "checkbox";
-      const selectedCount = group.mappings.filter((mapping) =>
-        state.selectedMappings.has(mapping.key),
-      ).length;
-      groupCheckbox.checked = selectedCount === group.mappings.length;
-      groupCheckbox.indeterminate = selectedCount > 0 && selectedCount < group.mappings.length;
-      groupCheckbox.setAttribute(
-        "aria-label",
-        `Select all ${group.mappings.length} sites in ${group.location}`,
-      );
-      groupCheckbox.addEventListener("change", () => {
-        group.mappings.forEach((mapping) => {
-          if (groupCheckbox.checked) state.selectedMappings.add(mapping.key);
-          else state.selectedMappings.delete(mapping.key);
-        });
-        renderMappingTable();
-        updateRemovalButtons();
-      });
-      groupSelection.append(groupCheckbox);
-      const location = document.createElement("th");
-      location.scope = "rowgroup";
-      location.colSpan = 5;
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "mapping-location-toggle";
-      toggle.setAttribute("aria-expanded", String(expanded));
-      const locationName = document.createElement("span");
-      locationName.textContent = group.location;
-      const count = document.createElement("span");
-      count.className = "mapping-location-count";
-      count.textContent = `${group.mappings.length} site${group.mappings.length === 1 ? "" : "s"}`;
-      const rowIds = group.mappings.map((_, index) => `mapping-group-${groupIndex}-site-${index}`);
-      toggle.setAttribute("aria-controls", rowIds.join(" "));
-      toggle.append(locationName, count);
-      toggle.addEventListener("click", () => {
-        if (expanded) state.expandedMappingLocations.delete(groupKey);
-        else state.expandedMappingLocations.add(groupKey);
-        renderMappingTable();
-      });
-      location.append(toggle);
-      locationRow.append(groupSelection, location);
-      elements["mapping-table-body"].append(locationRow);
-
-      group.mappings.forEach((mapping, mappingIndex) => {
-        const row = document.createElement("tr");
-        row.className = "mapping-site-row";
-        row.id = rowIds[mappingIndex];
-        row.hidden = !expanded;
-        const selection = document.createElement("td");
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = state.selectedMappings.has(mapping.key);
-        checkbox.setAttribute("aria-label", `Select ${mapping.location} / ${mapping.site}`);
-        checkbox.addEventListener("change", () => {
-          checkbox.checked
-            ? state.selectedMappings.add(mapping.key)
-            : state.selectedMappings.delete(mapping.key);
-          renderMappingTable();
-          updateRemovalButtons();
-        });
-        selection.append(checkbox);
-        row.append(selection);
-        const site = document.createElement("th");
-        site.scope = "row";
-        site.textContent = mapping.site;
-        row.append(site);
-        cell(row, mapping.country);
-        cell(row, mapping.latitude.toFixed(5));
-        cell(row, mapping.longitude.toFixed(5));
-        cell(row, mapping.confidence);
-        elements["mapping-table-body"].append(row);
-      });
-    });
-  elements["mapping-empty"].hidden = mappings.length > 0;
-  elements["select-all-mappings"].checked =
-    mappings.length > 0 && mappings.every((mapping) => state.selectedMappings.has(mapping.key));
-}
-
-function renderSummary() {
-  const lookup = mappingLookup();
-  const matched = state.dives.filter((dive) => isMatched(dive, lookup)).length;
-  elements["dive-count"].textContent = state.dives.length;
-  elements["mapped-count"].textContent = matched;
-  elements["unmatched-count"].textContent = state.dives.length - matched;
-  elements["mapping-count"].textContent = state.mappings.length;
-  const unmatchedGroups = new Map();
-  state.dives
-    .filter((dive) => !isMatched(dive, lookup))
-    .forEach((dive) => {
-      const label = `${dive.location} / ${dive.site}`;
-      unmatchedGroups.set(label, (unmatchedGroups.get(label) ?? 0) + 1);
-    });
-  elements["unmatched-list"].replaceChildren();
-  if (!unmatchedGroups.size) {
-    const item = document.createElement("li");
-    item.textContent = state.dives.length ? "All imported dives are matched." : "No dives imported.";
-    elements["unmatched-list"].append(item);
-  } else {
-    [...unmatchedGroups.entries()].forEach(([label, count]) => {
-      const item = document.createElement("li");
-      item.textContent = `${label} (${count})`;
-      elements["unmatched-list"].append(item);
-    });
   }
 }
 
@@ -887,13 +708,48 @@ function updateDateRangeLabel() {
   elements["date-range-track"].style.setProperty("--range-end", `${endPercent}%`);
 }
 
-function updateRemovalButtons() {
-  elements["remove-dives"].disabled = !cloud.writable || state.selectedDives.size === 0;
-  elements["remove-mappings"].disabled = !cloud.writable || state.selectedMappings.size === 0;
+function updateClearAllDataButton() {
+  elements["clear-all-data"].disabled = Boolean(importUnavailableReason());
 }
 
-function updateClearAllDataButton() {
-  elements["clear-all-data"].disabled = !cloud.writable || state.diveImporting || state.coordinateImporting;
+function renderLocations() {
+  if (!document.getElementById("field-locations-dialog").open) return;
+  const query = elements["mapping-search"].value.trim().toLowerCase();
+  const list = elements["mapping-list"];
+  list.replaceChildren();
+  for (const mapping of state.mappings) {
+    if (!`${mapping.location} ${mapping.site} ${mapping.country}`.toLowerCase().includes(query)) continue;
+    const row = document.createElement("li"), description = document.createElement("div");
+    const site = document.createElement("strong"), location = document.createElement("span"), coordinates = document.createElement("small");
+    site.textContent = mapping.site;
+    location.textContent = [mapping.location, mapping.country].filter(Boolean).join(" · ");
+    coordinates.textContent = `${mapping.latitude.toFixed(5)}, ${mapping.longitude.toFixed(5)}`;
+    description.append(site, location, coordinates);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Remove";
+    button.setAttribute("aria-label", `Remove ${mapping.site} in ${mapping.location}`);
+    button.disabled = Boolean(importUnavailableReason());
+    button.onclick = async () => {
+      if (importUnavailableReason() || !confirm(`Remove coordinates for ${mapping.site} in ${mapping.location}? Your dives will be kept.`)) return;
+      const epoch = cloud.epoch;
+      try {
+        await cloud.mutate(database => removeMappings([mapping.key], database));
+        if (epoch === cloud.epoch) elements["mapping-status"].textContent = `Removed ${mapping.site}. Your dives are unchanged.`;
+      } catch (error) {
+        if (epoch === cloud.epoch) elements["mapping-status"].textContent = `Removal not confirmed: ${error.message}`;
+      } finally {
+        const dialog = document.getElementById("field-locations-dialog");
+        if (dialog.open && [dialog, document.body].includes(document.activeElement)) {
+          elements["mapping-search"].focus();
+        }
+      }
+    };
+    row.append(description, button);
+    list.append(row);
+  }
+  elements["mapping-empty"].hidden = Boolean(list.childElementCount);
+  elements["mapping-empty"].textContent = cloud.revision === null ? "Library not available." : query ? "No matching sites." : "No saved locations.";
 }
 
 async function updateStorageStatus() {
@@ -920,6 +776,9 @@ async function refreshLibrary() {
     `${a.location}\u001f${a.site}`.localeCompare(`${b.location}\u001f${b.site}`),
   );
   fieldAtlas.update(state.dives, state.mappings, cloud.backup.data.profiles, cloud);
+  elements["dive-count"].textContent = cloud.revision === null ? "—" : dives.length;
+  elements["mapping-count"].textContent = cloud.revision === null ? "—" : mappings.length;
+  renderLocations();
   if (mappings.some(mapping => !mapping.country)) {
     const { enrichMappingCountry } = await import("./country.js");
     if (cloud.epoch !== epoch || cloud.backup !== snapshot) return;
@@ -931,14 +790,15 @@ async function refreshLibrary() {
   );
   state.mapBounds = null;
   configureDateRange();
-  renderSummary();
-  renderDiveTable();
-  renderMappingTable();
-  if (dashboardMap || !document.getElementById("view-workspace").hidden) {
-    renderView({ fitMap: Boolean(dashboardMap) });
+  if (dashboardMap && !dives.length) {
+    // Drop private rows and markers immediately on sign-out, even behind Settings.
+    dashboardNeedsRefresh = false;
+    renderView({ fitMap: false });
+  } else {
+    dashboardNeedsRefresh = true;
+    refreshVisibleDashboard();
   }
   await renderSelectedDiveDetails();
-  updateRemovalButtons();
   await updateStorageStatus();
 }
 
@@ -950,15 +810,18 @@ function renderAccount() {
   if (state.accountEpoch !== cloud.epoch) {
     state.accountEpoch = cloud.epoch;
     state.cancelled = true;
-    state.selectedDives.clear();
-    state.selectedMappings.clear();
     state.selectedViewDives.clear();
     elements["backup-file"].value = "";
     elements["invitation-token"].value = "";
     elements["dive-import-results"].replaceChildren();
     elements["coordinate-import-results"].replaceChildren();
+    elements["mapping-list"].replaceChildren();
+    elements["mapping-search"].value = "";
+    elements["mapping-status"].textContent = "";
     elements["backup-status"].textContent = "";
     elements["dive-progress-wrap"].hidden = true;
+    elements["dive-import-status"].textContent = "";
+    elements["dive-import-count"].textContent = "";
     elements["dive-selection-status"].textContent = diveSelectionText([]);
     elements["coordinate-selection-status"].textContent = "No coordinate file selected.";
   }
@@ -977,11 +840,10 @@ function renderAccount() {
     elements["created-invitation"].textContent = "";
   }
   updateImportAvailability();
-  elements["backup-file"].disabled = !cloud.writable;
-  elements["restore-backup"].disabled = !cloud.writable || !elements["backup-file"].files.length;
+  elements["backup-file"].disabled = !navigator.onLine || !cloud.writable;
+  elements["restore-backup"].disabled = elements["backup-file"].disabled || !elements["backup-file"].files.length;
   elements["download-backup"].disabled = cloud.revision === null;
   elements["refresh-cloud"].disabled = cloud.busy;
-  updateRemovalButtons();
   updateClearAllDataButton();
 }
 
@@ -1011,8 +873,21 @@ async function renderAccessUsers() {
 }
 
 function registerEvents() {
-  window.addEventListener("offline", updateImportAvailability);
-  window.addEventListener("online", updateImportAvailability);
+  document.getElementById("field-settings-dialog").addEventListener("close", refreshVisibleDashboard);
+  window.addEventListener("offline", renderAccount);
+  window.addEventListener("online", renderAccount);
+  document.getElementById("field-locations-dialog").addEventListener("toggle", renderLocations);
+  elements["mapping-search"].addEventListener("input", renderLocations);
+  elements["add-locations"].onclick = () => {
+    const panel = document.getElementById("location-import");
+    panel.hidden = !panel.hidden;
+    elements["add-locations"].setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) elements["coordinate-file"].focus();
+  };
+  document.getElementById("dashboard-settings").onclick = () => {
+    setAppMenuOpen(false, { focusButton: true });
+    fieldAtlas.openSettings();
+  };
   elements["sign-out"].addEventListener("click", () => void cloud.signOut().catch(showCloudError));
   elements["refresh-cloud"].addEventListener("click", () => void (async () => {
     await cloud.refresh();
@@ -1097,40 +972,6 @@ function registerEvents() {
     state.cancelled = true;
     elements["dive-import-status"].textContent = "Cancelling after current file…";
   });
-  elements["dive-search"].addEventListener("input", renderDiveTable);
-  elements["mapping-search"].addEventListener("input", renderMappingTable);
-  elements["select-all-dives"].addEventListener("change", (event) => {
-    filteredDivesForTable().forEach((dive) =>
-      event.target.checked ? state.selectedDives.add(dive.id) : state.selectedDives.delete(dive.id),
-    );
-    renderDiveTable();
-    updateRemovalButtons();
-  });
-  elements["select-all-mappings"].addEventListener("change", (event) => {
-    filteredMappingsForTable().forEach((mapping) =>
-      event.target.checked
-        ? state.selectedMappings.add(mapping.key)
-        : state.selectedMappings.delete(mapping.key),
-    );
-    renderMappingTable();
-    updateRemovalButtons();
-  });
-  elements["remove-dives"].addEventListener("click", async () => {
-    if (!confirm(`Remove ${state.selectedDives.size} selected dive(s) and profile samples?`)) return;
-    try {
-      await cloud.mutate((database) => removeDives([...state.selectedDives], database));
-      state.selectedDives.clear();
-      await refreshLibrary();
-    } catch (error) { showCloudError(error); }
-  });
-  elements["remove-mappings"].addEventListener("click", async () => {
-    if (!confirm(`Remove ${state.selectedMappings.size} selected mapping(s)?`)) return;
-    try {
-      await cloud.mutate((database) => removeMappings([...state.selectedMappings], database));
-      state.selectedMappings.clear();
-      await refreshLibrary();
-    } catch (error) { showCloudError(error); }
-  });
   elements["clear-all-data"].addEventListener("click", async () => {
     if (
       !confirm(
@@ -1141,12 +982,9 @@ function registerEvents() {
     }
     try {
       await cloud.mutate((database) => clearLibrary(database), { clearSources: true });
-      state.selectedDives.clear();
-      state.selectedMappings.clear();
       state.selectedViewDives.clear();
-      await refreshLibrary();
-      setWorkspace("data");
-    } catch (error) { showCloudError(error); }
+      elements["backup-status"].textContent = "Cloud library cleared.";
+    } catch (error) { elements["backup-status"].textContent = error.message; }
   });
   elements["request-persistence"].addEventListener("click", async () => {
     const granted = await navigator.storage.persist();
@@ -1274,6 +1112,9 @@ async function start() {
 }
 
 start().catch((error) => {
-  setWorkspace("data");
-  elements["dive-import-results"].textContent = `DiveAtlas could not start: ${error.message}`;
+  const notice = document.getElementById("field-notice");
+  document.getElementById("workspace").setAttribute("aria-busy", "false");
+  notice.hidden = false;
+  notice.textContent = `DiveAtlas could not finish starting: ${error.message} · Account`;
+  notice.onclick = () => document.getElementById("field-account-dialog").showModal();
 });
