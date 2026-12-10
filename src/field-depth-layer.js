@@ -1,26 +1,30 @@
 import { MercatorCoordinate } from "../vendor/maplibre-gl.mjs";
 import { depthColours } from "./field-bathymetry.js";
-import { contourImage } from "./field-contours.js";
+import { contourLabels } from "./field-contours.js";
 
 const size = 256, block = 16;
 
-// Keep exact maxima for whole blocks. Only the clipped border blocks need a
+// Keep exact extrema for whole blocks. Only the clipped border blocks need a
 // cell scan when the camera moves. Zero is transparent, never a depth.
-function scan(samples, x0, y0, x1, y1) {
-  let max = 0;
+function scan(samples, x0, y0, x1, y1, range) {
   for (let y = y0; y < y1; y++) {
     for (let i = (y * size + x0) * 2, end = (y * size + x1) * 2; i < end; i += 2) {
-      max = Math.max(max, samples[i]);
+      const depth = samples[i];
+      if (depth > 0 && samples[i+1] > 0) {
+        range[0] = Math.min(range[0], depth);
+        range[1] = Math.max(range[1], depth);
+      }
     }
   }
-  return max;
 }
 
 function indexTile({ samples, sources }) {
   const blocks = [];
   for (let y = 0; y < size; y += block) {
     for (let x = 0; x < size; x += block) {
-      blocks.push(scan(samples, x, y, x + block, y + block));
+      const range = [Infinity, -Infinity];
+      scan(samples, x, y, x + block, y + block, range);
+      blocks.push(range);
     }
   }
   const gridIds = new Set(sources);
@@ -28,50 +32,79 @@ function indexTile({ samples, sources }) {
   return { samples, sources, gridIds, blocks };
 }
 
-function visibleMax(tile, x0, y0, x1, y1) {
-  let max = 0;
+function includeVisible(tile, x0, y0, x1, y1, range) {
   for (let y = y0 - y0 % block; y < y1; y += block) {
     for (let x = x0 - x0 % block; x < x1; x += block) {
       if (x >= x0 && x + block <= x1 && y >= y0 && y + block <= y1) {
-        max = Math.max(max, tile.blocks[(y / block) * (size / block) + x / block]);
+        const [lo, hi] = tile.blocks[(y / block) * (size / block) + x / block];
+        range[0] = Math.min(range[0], lo);
+        range[1] = Math.max(range[1], hi);
       } else {
-        max = Math.max(max, scan(tile.samples, Math.max(x, x0), Math.max(y, y0),
-          Math.min(x + block, x1), Math.min(y + block, y1)));
+        scan(tile.samples, Math.max(x, x0), Math.max(y, y0),
+          Math.min(x + block, x1), Math.min(y + block, y1), range);
       }
     }
   }
-  return max;
 }
 
 function programFor(gl) {
   const program = gl.createProgram();
   for (const [type, source] of [
     [gl.VERTEX_SHADER, `uniform vec4 rect;
+      uniform highp int pass;
+      uniform float cssScale, pixel;
+      layout(location=0) in vec4 ends;
+      layout(location=1) in vec3 style;
+      layout(location=2) in vec2 corner;
+      out vec2 offset;
+      flat out vec2 delta;
+      flat out vec3 stroke;
       out vec2 uv;
       void main() {
-        uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+        uv = corner;
+        if (pass == 1) {
+          float pad = (style.y * .5 + pixel) / cssScale;
+          vec2 pos = clamp(mix(min(ends.xy,ends.zw)-pad,max(ends.xy,ends.zw)+pad,uv),0.,256.);
+          uv = pos / 256.;
+          offset = (pos - ends.xy) * cssScale;
+          delta = (ends.zw - ends.xy) * cssScale;
+          stroke = style;
+        }
         gl_Position = vec4(mix(rect.xy, rect.zw, uv), 0., 1.);
       }`],
     [gl.FRAGMENT_SHADER, `precision highp float;
       uniform highp sampler2D samples;
       uniform sampler2D ink;
-      uniform bool showInk;
+      uniform sampler2D sources;
+      uniform highp int pass;
+      uniform float pixel;
       uniform vec2 depths;
       uniform vec3 colours[${depthColours.length}];
       in vec2 uv;
+      in vec2 offset;
+      flat in vec2 delta;
+      flat in vec3 stroke;
       out vec4 colour;
+      vec3 water(float depth) {
+        float t = depths.y > depths.x ? (depth - depths.x) / (depths.y - depths.x) : float(depth > depths.y);
+        float pos = clamp(t, 0., 1.) * float(${depthColours.length - 1});
+        int i = int(pos);
+        return mix(colours[i], colours[min(i+1, ${depthColours.length - 1})], fract(pos));
+      }
       void main() {
         vec2 cell = texture(samples, uv).rg;
         if (cell.y == 0.) discard;
-        float t = depths.y > depths.x ? (cell.x - depths.x) / (depths.y - depths.x) : 0.;
-        float pos = clamp(t, 0., 1.) * float(${depthColours.length - 1});
-        int i = int(pos);
-        vec3 rgb = mix(colours[i], colours[min(i+1, ${depthColours.length - 1})], fract(pos));
-        if (showInk) {
-          vec4 line = texture(ink, uv);
-          rgb = mix(rgb, line.rgb, line.a);
+        if (pass == 1) {
+          if (cell.y < 1. || round(texture(sources,uv).r*255.) != stroke.z) discard;
+          float u = clamp(dot(offset,delta)/max(dot(delta,delta),1e-14),0.,1.);
+          float distance = length(offset-u*delta);
+          float alpha = clamp(.5+(stroke.y*.5-distance)/pixel,0.,1.);
+          colour = vec4(mix(water(stroke.x),vec3(1.),.2)*alpha,alpha);
+        } else if (pass == 2) {
+          colour = texture(ink,uv) * cell.y;
+        } else {
+          colour = vec4(water(cell.x)*cell.y,cell.y);
         }
-        colour = vec4(rgb * cell.y, cell.y);
       }`],
   ]) {
     const shader = gl.createShader(type);
@@ -105,12 +138,83 @@ function texture(gl, unit, filter) {
 export function viewportDepthLayer(map, provider, band, statusChanged) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
-  let program, rect, depths, colours, ink, showInk, generation = 0;
-  let coverage = { keys: new Set(), loaded: false }, lastFit;
+  let program, quad, corners, rect, depths, colours, pass, cssScale, pixel, generation = 0;
+  let worker, job, workerFailed = false;
+  const sent = new Set();
+  let coverage = { keys: new Set(), loaded: false }, lastFit, following, fitTimer, nextFit = 0;
   function release(gl, tile) {
     tile.request.abort();
     if (tile.texture) gl.deleteTexture(tile.texture);
     if (tile.ink) gl.deleteTexture(tile.ink);
+    if (tile.source) gl.deleteTexture(tile.source);
+    if (tile.buffer) gl.deleteBuffer(tile.buffer);
+    if (tile.vao) gl.deleteVertexArray(tile.vao);
+    if (tile.data && sent.delete(tile.data.generation)) worker?.postMessage({drop:tile.data.generation});
+  }
+  function prepare(tile, neighbours, z, key) {
+    if (!worker) {
+      worker = new Worker(new URL("./field-contour-worker.js",import.meta.url),{type:"module"});
+      worker.onmessage = ({data}) => {
+        if (!job.tile.request.signal.aborted) {
+          job.tile.result = data;
+          job.tile.resultKey = job.key;
+        }
+        job = null;
+        map.triggerRepaint();
+      };
+      worker.onerror = event => {
+        console.warn("Bathymetry contours:",event.message);
+        workerFailed = true;
+        job = null;
+        map.triggerRepaint();
+      };
+    }
+    const inputs=[];
+    for (const data of neighbours) if (data && !sent.has(data.generation)) {
+      const {generation,samples,sources,gridIds}=data;
+      inputs.push({generation,samples,sources,gridIds}); sent.add(generation);
+    }
+    job = {tile,key};
+    worker.postMessage({inputs,keys:neighbours.map(n=>n?.generation),z});
+  }
+  function install(gl, tile) {
+    const {segments,labels}=tile.result;
+    tile.count=segments.length/7;
+    if (tile.count) {
+      if (!tile.source) {
+        tile.source=texture(gl,gl.TEXTURE2,gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,size,size,0,gl.RED,gl.UNSIGNED_BYTE,tile.data.sources);
+      }
+      tile.vao ??= quadArray(gl);
+      tile.buffer ??= gl.createBuffer();
+      gl.bindVertexArray(tile.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER,tile.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER,segments,gl.STATIC_DRAW);
+      for (const [location,count,offset] of [[0,4,0],[1,3,16]]) {
+        gl.enableVertexAttribArray(location);
+        gl.vertexAttribPointer(location,count,gl.FLOAT,false,28,offset);
+        gl.vertexAttribDivisor(location,1);
+      }
+      gl.bindVertexArray(quad);
+    }
+    if (tile.ink) gl.deleteTexture(tile.ink);
+    tile.ink=null;
+    const image=contourLabels(labels);
+    if (image) {
+      tile.ink=texture(gl,gl.TEXTURE1,gl.LINEAR);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+    }
+    tile.inkKey=tile.resultKey; tile.result=null;
+  }
+  function quadArray(gl) {
+    const vao=gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,corners);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2,2,gl.FLOAT,false,0,0);
+    return vao;
   }
   function request(z, x, y) {
     const tile = { request: new AbortController(), pending: true };
@@ -137,11 +241,21 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
     getCoverage: () => coverage,
     onAdd(_, gl) {
       program = programFor(gl);
+      corners=gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER,corners);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);
+      quad=quadArray(gl);
+      gl.bindVertexArray(null);
       rect = gl.getUniformLocation(program, "rect");
       depths = gl.getUniformLocation(program, "depths");
       colours = gl.getUniformLocation(program, "colours");
-      ink = gl.getUniformLocation(program, "ink");
-      showInk = gl.getUniformLocation(program, "showInk");
+      pass = gl.getUniformLocation(program, "pass");
+      cssScale = gl.getUniformLocation(program, "cssScale");
+      pixel = gl.getUniformLocation(program, "pixel");
+      gl.useProgram(program);
+      gl.uniform1i(gl.getUniformLocation(program,"samples"),0);
+      gl.uniform1i(gl.getUniformLocation(program,"ink"),1);
+      gl.uniform1i(gl.getUniformLocation(program,"sources"),2);
     },
     render(gl) {
       const zoom = map.getZoom(), z = Math.round(zoom), n = 2 ** z;
@@ -156,10 +270,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       const north = Math.max(0, Math.floor((top + halfY / side) * size));
       const south = Math.min(n * size, Math.floor((top + (h - halfY) / side) * size) + 1);
       const visible = new Set(), draw = [];
-      let max = 0;
       const settled = !map.isMoving();
-      const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}`;
-      const fitView = settled && lastFit !== boundsKey;
       const keyFor = (x,y) => `${z}/${((x % n) + n) % n}/${y}`;
       let pending = false, failed = false;
       if (w && h && zoom < cap) {
@@ -172,9 +283,6 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
             pending ||= tile.pending;
             failed ||= !!tile.failed;
             if (!tile.data) continue;
-            if (fitView) max = Math.max(max, visibleMax(tile.data,
-              Math.max(0, west - x * size), Math.max(0, north - y * size),
-              Math.min(size, east - x * size), Math.min(size, south - y * size)));
             draw.push({ tile, x, y });
           }
         }
@@ -186,50 +294,55 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         tiles.delete(key);
       }
       coverage = { keys: visible, loaded: !pending && !failed };
-      statusChanged(pending, failed);
-      if (!settled || !coverage.loaded) {
-        lastFit = undefined;
-        band.settled(0);
-      } else if (fitView) {
-        lastFit = boundsKey;
-        band.settled(max);
+      statusChanged(pending, failed || (band.contours && workerFailed));
+      const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}:${pending}`;
+      if (lastFit !== boundsKey) {
+        const now = performance.now();
+        if (now >= nextFit || (settled && !pending) || (band.following && !following)) {
+          clearTimeout(fitTimer);
+          fitTimer = undefined;
+          const range = [Infinity, -Infinity];
+          for (const { tile, x, y } of draw) includeVisible(tile.data,
+            Math.max(0, west - x * size), Math.max(0, north - y * size),
+            Math.min(size, east - x * size), Math.min(size, south - y * size), range);
+          band.observe(...range, pending);
+          lastFit = boundsKey;
+          nextFit = now + 100;
+        } else if (fitTimer === undefined) {
+          // A held drag or a slow last tile may not produce another frame.
+          fitTimer = setTimeout(() => { fitTimer = undefined; map.triggerRepaint(); }, nextFit - now);
+        }
       }
+      following = band.following;
       if (!draw.length) return;
 
       gl.useProgram(program);
+      gl.bindVertexArray(quad);
       gl.uniform2fv(depths, band.range);
       gl.uniform3fv(colours, ramp);
       gl.activeTexture(gl.TEXTURE0);
       gl.disable(gl.CULL_FACE);
-      let prepared = false;
+      gl.uniform1f(cssScale,side/size);
+      gl.uniform1f(pixel,w/gl.drawingBufferWidth);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       for (const { tile, x, y } of draw) {
-        if (band.contours && settled && !prepared) {
+        let showContours = band.contours;
+        if (showContours && settled) {
           const neighbours = [];
           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
             const k = keyFor(x+dx,y+dy);
             neighbours.push(visible.has(k) ? tiles.get(k)?.data : undefined);
           }
           const signature = neighbours.map(t => t?.generation ?? 0).join("/");
-          if (signature !== tile.inkKey) {
-            tile.inkKey = signature;
-            const image = contourImage(neighbours, z);
-            if (tile.ink) gl.deleteTexture(tile.ink);
-            tile.ink = null;
-            if (image) {
-              tile.ink = texture(gl, gl.TEXTURE1, gl.LINEAR);
-              gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-            }
-            prepared = true;
-            map.triggerRepaint();
+          if (tile.result) {
+            if (signature===tile.resultKey) install(gl,tile);
+            else tile.result=null;
           }
-        }
-        const hasInk = band.contours && !!tile.ink;
-        gl.uniform1i(showInk, hasInk);
-        gl.uniform1i(ink, hasInk ? 1 : 0);
-        if (hasInk) {
-          gl.activeTexture(gl.TEXTURE1);
-          gl.bindTexture(gl.TEXTURE_2D, tile.ink);
+          if (signature !== tile.inkKey) {
+            if (!job && !workerFailed) prepare(tile,neighbours,z,signature);
+            showContours=false;
+          }
         }
         gl.activeTexture(gl.TEXTURE0);
         if (!tile.texture) {
@@ -238,16 +351,38 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         } else gl.bindTexture(gl.TEXTURE_2D, tile.texture);
         gl.uniform4f(rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
           (x+1-left)*side*2/w-1, 1-(y+1-top)*side*2/h);
+        gl.uniform1i(pass,0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (showContours && tile.count) {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D,tile.source);
+          gl.bindVertexArray(tile.vao);
+          gl.uniform1i(pass,1);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,tile.count);
+          gl.bindVertexArray(quad);
+        }
+        if (showContours && tile.ink) {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D,tile.ink);
+          gl.uniform1i(pass,2);
+          gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+        }
       }
+      gl.bindVertexArray(null);
     },
     onRemove(_, gl) {
+      worker?.terminate();
+      worker=null; job=null; workerFailed=false; sent.clear();
       for (const tile of tiles.values()) release(gl, tile);
       tiles.clear();
       lastFit = undefined;
       coverage = { keys: new Set(), loaded: false };
-      band.settled(0);
+      clearTimeout(fitTimer);
+      fitTimer = undefined;
+      band.observe(Infinity, -Infinity, false);
       gl.deleteProgram(program);
+      gl.deleteVertexArray(quad);
+      gl.deleteBuffer(corners);
       statusChanged(false, false);
     },
   };
