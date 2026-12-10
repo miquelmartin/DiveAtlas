@@ -379,7 +379,8 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   const detailFailures = new Map(),
     oceanFailures = new Map();
   const key = status.parentElement,
-    reticle = document.getElementById("field-reticle");
+    reticle = document.getElementById("field-reticle"),
+    sounding = document.getElementById("field-sounding");
   function updateStatus() {
     if (!ready) return;
     const { lat } = map.getCenter();
@@ -414,6 +415,8 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   function clearReading() {
     reading?.abort();
     readout = readoutAt = "";
+    reticle.hidden = true;
+    sounding.textContent = "";
     grid.textContent = "";
     grid.removeAttribute("title");
     grid.removeAttribute("aria-description");
@@ -443,7 +446,10 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
         readoutAt = result.state;
         switch (result.state) {
           case "depth": {
-            readout = `${result.depth < 1 ? "<1" : Math.round(result.depth).toLocaleString()} m below ${result.datum} at centre · ${result.source} · ${result.resolution}`;
+            const subMetre = result.depth < 1;
+            const depth = `${subMetre ? "<1" : Math.round(result.depth).toLocaleString()} m`;
+            sounding.textContent = `${subMetre ? "" : "≈"}${depth}${result.beyondDisplay ? " · coarse" : ""}`;
+            readout = `${depth} below ${result.datum} at centre · ${result.source} · ${result.resolution}`;
             let description = `${result.source} · ${result.resolution}. Approximate north–south source-cell spacing at map centre only; not water depth, survey accuracy or screen pixel size.`;
             if (result.sampleSpacingM > result.nativeSpacingM)
               description += ` This overview is sampled more coarsely, about ${gridMetres.format(result.sampleSpacingM)} apart here.`;
@@ -508,7 +514,6 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.on("movestart", () => {
     if (resizingBuffer.has(map)) return;
     clearReading();
-    reticle.hidden = true;
     status.hidden = true;
   });
   map.on("webglcontextlost", () => {

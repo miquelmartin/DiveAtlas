@@ -24,7 +24,7 @@ const shell = (await sourceFile("index.html")).toString();
 const [key] = shell.match(/<div class="field-chartkey"[^>]*>.*?<\/div>/s);
 const html = `<link rel="stylesheet" href="/vendor/maplibre-gl.css">
   <div id="map" style="position:fixed;inset:0"></div>
-  ${key}<i id="field-reticle"></i>`;
+  ${key}<i id="field-reticle"><span id="field-sounding"></span></i>`;
 
 // No account, logbook, or analytics. Live/record use the normal browser HTTP cache.
 const server = createServer(async (req, res) => {

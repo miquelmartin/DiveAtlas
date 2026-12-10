@@ -206,16 +206,21 @@ test("phone tile status tracks basemap cancellation, leaving the atlas and a fai
   await expect(status).toBeEmpty();
 });
 
-test("centre grid reports the sampled source, including a fine-grid hole, and clears without a valid reading", async ({ page }) => {
+test("centre grid and sounding share the valid sample, including a fine-grid hole, and clear together", async ({ page }) => {
   const center = [-122.09, 36.78], t = tileAt(...center, 13);
   const id = bathymetryGrids.findIndex(g => g.name === "monterey_ca_mhw") + 1;
   const hole = numeric(-24), cell = Math.floor(t.v * 256) * 256 + Math.floor(t.u * 256);
   new Uint8Array(hole, 256 * 256 * 4)[cell >> 3] &= ~(128 >> (cell & 7));
   const withHole = numericTileURL(id, t), dry = numericTileURL(id, tileAt(...center, 14));
-  await page.route("**/ImageServer/exportImage?*", route => route.fulfill({
-    contentType: "application/octet-stream", body: Buffer.from(route.request().url() === withHole
-      ? hole : numeric(route.request().url() === dry ? 5 : -24)),
-  }));
+  const shallow = numericTileURL(id, tileAt(...center, 12));
+  const delayed = numericTileURL(1, tileAt(72, -21, 9));
+  const pending = Promise.withResolvers(), resume = Promise.withResolvers();
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const url = route.request().url();
+    if (url === delayed) { pending.resolve(); await resume.promise; }
+    return route.fulfill({ contentType: "application/octet-stream",
+      body: Buffer.from(url === withHole ? hole : numeric(url === dry ? 5 : url === shallow ? -0.37 : -28.7)) });
+  });
   await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
     features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
   } }));
@@ -225,7 +230,7 @@ test("centre grid reports the sampled source, including a fine-grid hole, and cl
   }));
   const release = await holdTile(page, 11);
   await open(page, 320, 700, [], []);
-  const grid = page.locator(".field-grid-spacing");
+  const grid = page.locator(".field-grid-spacing"), sounding = page.locator("#field-sounding");
   const go = zoom => page.evaluate(([center, zoom]) => {
     chartUnderTest.jumpTo({ center, zoom });
   }, [center, zoom]);
@@ -234,31 +239,60 @@ test("centre grid reports the sampled source, including a fine-grid hole, and cl
     await expect(grid).toHaveAccessibleDescription(/ETOPO.*15″.*north–south.*more coarsely/);
     await jump(page, 13);
     await expect(grid).toHaveAccessibleDescription(/ETOPO.*Beyond mapped detail/);
+    await expect(sounding).toHaveText("≈29 m · coarse");
     await go(11.6);
     await expect(grid).toHaveText("Grid ≈10 m");
     await expect(grid).toHaveAccessibleDescription(/Monterey DEM.*⅓″/);
+    await expect(sounding).toHaveText("<1 m");
+    await expect(page.locator("#field-chart-status")).toContainText("<1 m below MHW");
     await checkScaleStatus(page);
     await page.evaluate(() => {
       window.gridAtStart = chartUnderTest.once("movestart")
-        .then(() => document.querySelector(".field-grid-spacing").textContent);
+        .then(() => [document.querySelector(".field-grid-spacing").textContent,
+          document.querySelector("#field-sounding").textContent]);
     });
     await grid.hover();
     await page.mouse.wheel(0, -120);
-    expect(await page.evaluate(() => window.gridAtStart)).toBe("");
+    expect(await page.evaluate(() => window.gridAtStart)).toEqual(["", ""]);
     await page.waitForFunction(() => !chartUnderTest.isMoving() && chartUnderTest.getZoom() > 11.6);
   } finally { release(); }
   await go(13);
   await expect(grid).toHaveText("Grid ≈31 m");
   await expect(grid).toHaveAccessibleDescription(/Southern California v2.*1″/);
+  await expect(sounding).toHaveText("≈29 m");
+  for (const width of [320, 960]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect(sounding).toBeVisible();
+    const box = await sounding.boundingBox();
+    expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
+    expect(box.y).toBeCloseTo(350 + 12, 0);
+    expect(await page.evaluate(({ x, y, width, height }) =>
+      document.elementFromPoint(x + width / 2, y + height / 2)?.tagName, box)).toBe("CANVAS");
+  }
+  // An old, readout-only export must not restore its depth after a camera change.
+  try {
+    await page.evaluate(() => chartUnderTest.jumpTo({ center: [72, -21], zoom: 17 }));
+    await pending.promise;
+    await expect(sounding).toBeEmpty();
+    await expect(sounding).toBeHidden();
+    await go(11.6);
+    await expect(sounding).toHaveText("<1 m");
+  } finally { resume.resolve(); }
+  await page.waitForFunction(() => chartUnderTest.loaded());
+  await expect(sounding).toHaveText("<1 m");
   await go(14);
   await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
   await expect(grid).toBeHidden();
+  await expect(sounding).toBeHidden();
+  await expect(sounding).toBeEmpty();
   await go(13);
   await expect(grid).toHaveText("Grid ≈31 m");
   await go(7);
   await expect(page.locator("#field-chart-status")).toHaveText("Centre outside ocean mask");
   await expect(grid).toBeHidden();
   await expect(grid).not.toHaveAttribute("title");
+  await expect(sounding).toBeHidden();
+  await expect(sounding).toBeEmpty();
 });
 
 test("wheel notches travel farther without amplifying fine trackpad input", async ({

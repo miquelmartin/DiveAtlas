@@ -265,6 +265,15 @@
   color: #152f35;
   text-shadow: 0 1px white;
 }
+#field-sounding {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 12px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 600 12px/1.2 "Segoe UI", sans-serif;
+  text-shadow: -1px 0 #fff, 1px 0 #fff, 0 -1px #fff, 0 1px #fff;
+}
 .field-screen #field-notice {
   bottom: auto;
   top: 114px;
