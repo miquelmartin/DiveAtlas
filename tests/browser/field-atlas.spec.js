@@ -577,6 +577,9 @@ test.describe("device-resolution shoreline", () => {
     const at=(x,y)=>[(256+x/256)*360/512-180,Math.atan(Math.sinh(Math.PI*(1-2*(255+y/256)/512)))*180/Math.PI];
     await open(page,370,310,[],[]);
     await page.waitForFunction(()=>window.chartUnderTest?.loaded());
+    await page.getByRole("button",{name:"Layers",exact:true}).click();
+    await page.getByRole("switch",{name:"Fit to view",exact:true}).check();
+    await page.keyboard.press("Escape");
     await page.evaluate(center=>{
       chartUnderTest.jumpTo({center,zoom:11.4});
       for (const id of ["osm-paper","osm-ocean","world-land"]) chartUnderTest.setPaintProperty(id,"fill-color","#000000");
@@ -600,12 +603,12 @@ test.describe("device-resolution shoreline", () => {
     }),locations);
     const expected=[225,225,0,0,0,0,0,0,0];
     await expect.poll(frame).toEqual(expected);
-    const fit=await page.locator("#field-depth-window").textContent();
+    await expect(page.locator("#field-depth-window")).toHaveText("37 m");
     await page.locator("#field-contours").evaluate(el=>el.click());
     await expect.poll(frame).toEqual(expected);
     await page.evaluate(center=>{chartUnderTest.jumpTo({center});},at(63.5,90.5));
     await expect(status).toContainText("37 m below EGM2008");
-    await expect(page.locator("#field-depth-window")).toHaveText(fit);
+    await expect(page.locator("#field-depth-window")).toHaveText("37 m");
     await expect.poll(frame).toEqual(expected);
   });
   test("clips a diagonal shore across a tile seam without filling an island or a missing cell", async ({page}) => {
@@ -675,6 +678,9 @@ test("zoom restores the same closed contour and its label without changing the s
   }));
   await open(page,320,240,[],[]);
   // Keep the 5,000 m ring at screen centre and stay on XYZ level 3.
+  await page.getByRole("button",{name:"Layers",exact:true}).click();
+  await page.getByRole("switch",{name:"Fit to view",exact:true}).check();
+  await page.keyboard.press("Escape");
   const centre=[(4+71/256)*45-180,
     Math.atan(Math.sinh(Math.PI*(1-2*(3+73/256)/8)))*180/Math.PI];
   const go=zoom=>page.evaluate(([center,zoom])=>{chartUnderTest.jumpTo({center,zoom});},[centre,zoom]);

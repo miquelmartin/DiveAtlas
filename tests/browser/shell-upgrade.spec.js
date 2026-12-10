@@ -11,7 +11,7 @@ const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-bath
 const oldWorker = `
   self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v64")
     .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
-      url === "/index.html" ? '<input id="field-fit-depths" type="checkbox">' : "/* previous contour renderer */")))))));
+      url === "/index.html" ? '<input id="field-fit-depths" type="checkbox" checked>' : "/* previous contour renderer */")))))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 
@@ -96,6 +96,11 @@ for (const upgrade of [false, true]) {
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       if (upgrade) {
         await page.waitForFunction(()=>window.upgradedChart?.getLayer("field-bathymetry"));
+        await page.getByRole("button",{name:"Layers",exact:true}).click();
+        const fit=page.getByRole("switch",{name:"Fit to view",exact:true});
+        await expect(fit).not.toBeChecked();
+        await fit.check();
+        await page.keyboard.press("Escape");
         await page.evaluate(()=>{upgradedChart.jumpTo({zoom:9.4,center:[
           (256+128.1/256)*360/512-180, Math.atan(Math.sinh(Math.PI*(1-2*255.5/512)))*180/Math.PI,
         ]});});
