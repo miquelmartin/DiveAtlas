@@ -7,9 +7,9 @@ import { mockCloud } from "./cloud-api.js";
 const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js"];
 const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-bathymetry.js", "/src/field-cartography.js"];
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v54")
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v56")
     .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
-      url === "/index.html" ? '<button id="field-fit-depths">Fit to view</button>' : "/* previous grid-resolution shore */")))))));
+      url === "/index.html" ? '<input id="field-fit-depths" type="checkbox">' : "/* previous contour renderer */")))))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 
@@ -45,11 +45,11 @@ for (const upgrade of [false, true]) {
           await caches.open("unrelated-cache");
         });
         await page.waitForFunction(() => navigator.serviceWorker.controller);
-        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v54")).keys())
+        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v56")).keys())
           .map(r => new URL(r.url).pathname).sort())).toEqual([...priorShell].sort());
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v54"))).toBe(false);
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v56"))).toBe(false);
         expect(await page.evaluate(async () => {
           const { CloudCache } = await import("/src/cloud-cache.js");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
@@ -89,7 +89,7 @@ for (const upgrade of [false, true]) {
       await page.reload();
       expect((await world).fromServiceWorker()).toBe(true);
       await page.getByRole("button", { name: "Layers", exact: true }).click();
-      await expect(page.getByRole("switch", { name: "Fit to view" })).toBeChecked();
+      await expect(page.getByRole("switch", { name: "Fit depth range to view" })).toBeChecked();
       await expect(page.locator("#field-depth-window")).toHaveText("No visible depths");
       await expect(page.getByRole("slider", { name: "Deep colour limit" })).toBeDisabled();
       await expect(page.getByRole("slider", { name: "Shallow colour limit" })).toBeVisible();

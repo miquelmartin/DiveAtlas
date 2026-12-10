@@ -18,8 +18,9 @@ is antialiased: depth colours still use nearest-neighbour measurements, so real
 grid boundaries and gaps remain square. Open-ocean tiles share a constant mask.
 
 **Layers → Depth colours** spreads the chart palette between the two displayed
-depths in metres. **Fit to view** starts on: the disabled handles follow the
-shallowest and deepest valid water cells currently displayed, even as the map
+depths in metres. **Fit depth range to view** starts on: the disabled handles
+stay at the ends of a grayscale slider. The map colours and displayed limits follow
+the shallowest and deepest valid water cells currently displayed, even as the map
 moves or more tiles arrive. A uniform view has one depth and one colour; a
 view with no valid water has no measured range. Turn the switch off to unlock
 the current limits. Drag either handle or use its arrow keys; the metre limits
@@ -34,9 +35,12 @@ interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m a
 keeps its own interval and cell spacing when enlarged. Bends are rounded within
 valid water; turns that could meet another contour or cross a mask boundary
 retain their original geometry. A single unoutlined stroke is coloured 20%
-towards white from the lighter adjacent water fill. It follows the current
-colour band without retracing the geometry. Ordinary strokes are 0.625 CSS px
-wide; every fifth is 1.5 CSS px wide, not darker. Sparse labels give metres.
+towards white from the lighter adjacent water fill. On light water (above 55%
+of the sRGB luma scale), if that tint differs from the local fill by less
+than 9% of the scale, the stroke uses the fill darkened by 38% instead.
+Both follow the current colour band without retracing the geometry. Ordinary
+strokes are 0.625 CSS px wide; every fifth is 1.5 CSS px wide, not darker.
+Sparse labels give metres.
 Only small, fully closed loops surrounded by valid water fade with zoom.
 Their conservative on-screen diameter (bounding-box diagonal) minus their
 stroke width leaves an estimated opening: at 2 CSS px or less the loop and
