@@ -131,7 +131,7 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
   await open(page, 640, 480, [], []);
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
   const layers = page.getByRole("button", { name: "Layers", exact: true });
-  const toggle = page.getByRole("checkbox", { name: "Exagerated depths" });
+  const toggle = page.getByRole("switch", { name: "Exagerated depths" });
   const go = (center, zoom) => page.evaluate(([center, zoom]) =>
     { chartUnderTest.jumpTo({ center, zoom }); }, [center, zoom]);
   // Sample the actual WebGL framebuffer, not the provider's intended colours.
@@ -156,10 +156,14 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
   await page.keyboard.press("Enter");
   await expect(layers).toHaveAttribute("aria-expanded", "true");
   await expect(toggle).not.toBeChecked();
+  const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
+  expect(await thumb()).toBe("none");
   await page.keyboard.press("Tab");
   await expect(toggle).toBeFocused();
   try {
     await page.keyboard.press("Space");
+    await expect(toggle).toBeChecked();
+    expect(await thumb()).not.toBe("none");
     await expect.poll(() => pixels(points)).toEqual([light, dark, before[2]]);
     await expect(page.locator("#field-sounding")).toHaveText("≈2 m");
     await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
@@ -182,7 +186,8 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
   await expect.poll(() => pixels([[20, 120], [240, 120]])).toEqual([light, dark]);
   await layers.click();
   await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  await page.getByText("Exagerated depths", { exact: true }).click();
+  await expect(toggle).not.toBeChecked();
   await page.setViewportSize({ width: 640, height: 480 });
   await expect.poll(() => pixels(points)).toEqual(before);
   await page.setViewportSize({ width: 320, height: 568 });

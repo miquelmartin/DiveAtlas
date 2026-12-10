@@ -312,10 +312,38 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 #field-layer-options label {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   min-height: 44px;
   gap: 8px;
   font-weight: 600;
   cursor: pointer;
+}
+#field-exaggerate {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--muted);
+  border-radius: 20px;
+  background: #d3ddd4;
+  cursor: pointer;
+}
+#field-exaggerate::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+#field-exaggerate:checked { background: var(--field-accent); }
+#field-exaggerate:checked::before { transform: translateX(16px); background: white; }
+@media (forced-colors: active) {
+  #field-exaggerate::before { background: ButtonText; forced-color-adjust: none; }
+  #field-exaggerate:checked::before { background: ButtonText; }
 }
 #field-layer-options small { color: var(--muted); }
 .field-screen:has(#field-picker:not([hidden])) #field-notice {
