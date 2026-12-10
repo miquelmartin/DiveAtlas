@@ -634,6 +634,24 @@ export function createFieldAtlas(navigate) {
   by("minus").onclick = () => map?.zoomOut({ duration: 200 });
   by("fit").onclick = () => fit();
   const layers = by("layers"), options = by("layer-options");
+  for (const id of ["contours", "landmarks"]) {
+    const control = by(id), key = `diveatlas-layer-${id}`;
+    try {
+      const saved = localStorage.getItem(key);
+      control.checked = saved === "on";
+      if (saved !== null && saved !== "on") console.warn(`Ignoring invalid ${id} layer preference`);
+    } catch (error) {
+      console.warn(`Cannot read ${id} layer preference`, error);
+    }
+    control.addEventListener("change", () => {
+      try {
+        if (control.checked) localStorage.setItem(key, "on");
+        else localStorage.removeItem(key);
+      } catch (error) {
+        console.warn(`Cannot save ${id} layer preference`, error);
+      }
+    });
+  }
   function showLayers(open) {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));

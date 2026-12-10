@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
 import { numeric, oceanPolygon, oceanTile } from "../fixtures/ocean-grid.js";
 
@@ -160,6 +160,111 @@ test("a missing Gazetteer snapshot leaves the chart usable and can be retried", 
   await toggle.check();
   await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers: ["landmarks"] }).length)).toBeGreaterThan(0);
 });
+
+test("Layers restores only overlays on reload and browser restart, not in a fresh profile", async ({ playwright, page: fresh, baseURL }, info) => {
+  const profile = info.outputPath("browser-profile");
+  const launch = () => playwright.chromium.launchPersistentContext(profile, { baseURL, serviceWorkers: "block" });
+  const data = numeric(-1), cells = new Float32Array(data, 0, 256*256);
+  for (let i=0; i<cells.length; i++) cells[i] = -501 - 4*(i%256);
+  async function setup(page) {
+    await page.addInitScript(() => {
+      globalThis.contourDrawn = false;
+      const stroke = CanvasRenderingContext2D.prototype.strokeText;
+      CanvasRenderingContext2D.prototype.strokeText = function(text, ...args) {
+        if (text.endsWith(" m")) globalThis.contourDrawn = true;
+        return stroke.call(this, text, ...args);
+      };
+    });
+    await mockChartSources(page);
+    await page.route("**/ImageServer/exportImage?*", r => r.fulfill({ contentType:"application/octet-stream", body:Buffer.from(data) }));
+    await open(page, 800, 600, [], []);
+  }
+  const menu = async page => {
+    await page.waitForFunction(() => window.chartUnderTest?.loaded());
+    await page.evaluate(() => { chartUnderTest.jumpTo({ center:[-122.3,36.5], zoom:8 }); });
+    await page.getByRole("button", { name:"Layers", exact:true }).click();
+  };
+  const toggle = (page, name) => page.getByRole("switch", { name });
+  async function checkRestored(page) {
+    await menu(page);
+    await expect(toggle(page, "Contour lines")).toBeChecked();
+    await expect(toggle(page, "Undersea landmarks")).toBeChecked();
+    await expect(toggle(page, "Fit to view")).toBeChecked();
+    await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeDisabled();
+    await expect(page.locator("#field-depth-window")).toHaveText("501 – 1,521 m");
+    await expect.poll(() => page.evaluate(() => contourDrawn)).toBe(true);
+    await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers:["landmarks"] })
+      .map(f => f.properties.name))).toContain("Monterey Canyon");
+  }
+  let context = await launch();
+  try {
+    let page = context.pages()[0];
+    await setup(page);
+    await menu(page);
+    await expect(page.locator("#field-depth-window")).toHaveText("501 – 1,521 m");
+    const stored = () => page.evaluate(() => JSON.stringify({...localStorage}));
+    const before = await stored();
+    await toggle(page, "Fit to view").uncheck();
+    for (const [name,val] of [["Shallow colour limit",505],["Deep colour limit",510]]) {
+      await page.getByRole("slider", { name }).evaluate((el, value) => {
+        el.value = value;
+        el.dispatchEvent(new Event("input", { bubbles:true }));
+      }, val);
+    }
+    await expect(page.locator("#field-depth-window")).toHaveText("505 – 510 m");
+    expect(await stored()).toBe(before);
+    await toggle(page, "Contour lines").check();
+    await toggle(page, "Undersea landmarks").check();
+    await page.reload();
+    await checkRestored(page);
+    await context.close();
+    context = await launch();
+    page = context.pages()[0];
+    await setup(page);
+    await checkRestored(page);
+    await toggle(page, "Contour lines").uncheck();
+    await page.reload();
+    await menu(page);
+    await expect(toggle(page, "Contour lines")).not.toBeChecked();
+    await expect(toggle(page, "Undersea landmarks")).toBeChecked();
+
+    await setup(fresh);
+    await menu(fresh);
+    await expect(toggle(fresh, "Fit to view")).toBeChecked();
+    await expect(toggle(fresh, "Contour lines")).not.toBeChecked();
+    await expect(toggle(fresh, "Undersea landmarks")).not.toBeChecked();
+    expect(await fresh.evaluate(() => !!chartUnderTest.getSource("landmarks"))).toBe(false);
+  } finally {
+    await context.close();
+    await rm(profile, { recursive:true, force:true });
+  }
+});
+
+for (const unavailable of [false, true]) {
+  test(`Layers stays usable with ${unavailable ? "blocked" : "malformed"} browser preferences`, async ({ page }) => {
+    await page.addInitScript(blocked => {
+      if (blocked) {
+        Object.defineProperty(window, "localStorage", {
+          get() { throw new DOMException("Storage blocked", "SecurityError"); },
+        });
+      } else {
+        localStorage.setItem("diveatlas-layer-landmarks", "{");
+        localStorage.setItem("diveatlas-layer-contours", '"true"');
+      }
+    }, unavailable);
+    await open(page, 640, 480, [], []);
+    await page.getByRole("button", { name: "Layers", exact: true }).click();
+    const landmarks = page.getByRole("switch", {name:"Undersea landmarks"});
+    await expect(landmarks).not.toBeChecked();
+    await expect(page.getByRole("switch", {name:"Contour lines"})).not.toBeChecked();
+    const fit = page.getByRole("switch", {name:"Fit to view"});
+    await expect(fit).toBeChecked();
+    await fit.uncheck();
+    await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeEnabled();
+    await landmarks.check();
+    await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({layers:["landmarks"]}).length)).toBeGreaterThan(0);
+  });
+}
 
 test("Layers keeps a chosen metre band through partial tiles, camera changes and independent contours", async ({ page }, info) => {
   const light = [225, 239, 218], dark = [13, 35, 58];
