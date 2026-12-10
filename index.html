@@ -261,8 +261,8 @@
     </dialog>
     <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
       <section class="account-panel" aria-label="Microsoft account and cloud library">
-        <p id="account-status" aria-live="polite">Checking sign-in...</p>
-        <p id="cloud-status" role="status">Connecting to your private cloud library...</p>
+        <p id="account-status" aria-live="polite"></p>
+        <p id="cloud-status" role="status"></p>
         <div class="button-row">
           <a id="sign-in" class="button" href="api/auth/login" hidden>Sign in with Microsoft</a>
           <button id="sign-out" type="button" hidden>Sign out and remove cached library</button>
@@ -329,7 +329,7 @@
     <dialog id="field-settings-dialog" class="field-dialog" aria-labelledby="field-settings-heading">
       <header><h2 id="field-settings-heading" tabindex="-1">Settings</h2><button type="button" aria-label="Close settings">×</button></header>
       <div id="field-library-settings">
-        <p id="field-import-availability" role="status">Checking library access…</p>
+        <p id="field-import-availability" role="status">Imports require a connected private library.</p>
         <section><h3>Dive logbook</h3><p>Archive original logs and add dives to your private library.</p><button type="button" id="field-go-upload" aria-haspopup="dialog">Import UDDF files</button></section>
         <section><h3>Dive-site coordinates</h3><p>Review saved sites, add coordinates from CSV, or remove a mapping.</p><button type="button" id="field-go-mappings" aria-haspopup="dialog">Manage locations</button></section>
         <section class="field-settings-links"><button type="button" id="field-go-maintenance">Library data &amp; backups →</button><button type="button" id="field-go-account">Account &amp; access →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About &amp; credits →</button></section>
@@ -345,7 +345,7 @@
     <dialog id="field-upload-dialog" class="field-dialog library-dialog" aria-labelledby="upload-heading">
       <header><div><small>Private library · Dive logbook</small><h2 id="upload-heading" tabindex="-1">Import dive logs</h2></div><button type="button" data-dialog-back>Back</button></header>
       <div class="library-total"><span>Total dives in library</span><strong id="dive-count">—</strong></div>
-      <p id="import-availability" role="status">Checking library access…</p>
+      <p id="import-availability" role="status">Imports require a connected private library.</p>
       <div id="dive-drop-zone" class="drop-zone library-drop">
         <strong>Drop your UDDF files here</strong>
         <span>Multiple files · Up to 64 MiB each</span>
@@ -363,7 +363,7 @@
     <dialog id="field-locations-dialog" class="field-dialog library-dialog" aria-labelledby="locations-heading">
       <header><div><small>Private library · Site index</small><h2 id="locations-heading" tabindex="-1">Dive-site coordinates</h2></div><button type="button" data-dialog-back>Back</button></header>
       <div class="library-total"><span>Saved sites</span><strong id="mapping-count">—</strong></div>
-      <p id="locations-availability" role="status">Checking library access…</p>
+      <p id="locations-availability" role="status">Changes require a connected private library.</p>
       <button id="add-locations" type="button" aria-expanded="false" aria-controls="location-import" disabled>Add locations</button>
       <div id="location-import" hidden>
         <div id="coordinate-drop-zone" class="drop-zone library-drop">

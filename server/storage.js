@@ -43,7 +43,19 @@ export class BlobStore {
     }
   }
 
-  async getLibrary(id) {
+  async getLibrary(id, knownRevision) {
+    if (knownRevision) {
+      let properties;
+      try {
+        properties = await this.container.getBlobClient(libraryPath(id)).getProperties();
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+      if ((properties?.etag ?? "0") === knownRevision) {
+        if (properties?.metadata?.purge) await this.purgeArchive(properties.metadata.purge);
+        return { revision: knownRevision };
+      }
+    }
     const result = await this.read(libraryPath(id));
     if (result?.metadata?.purge) await this.purgeArchive(result.metadata.purge);
     return result ? { backup: result.value, revision: result.revision } : null;

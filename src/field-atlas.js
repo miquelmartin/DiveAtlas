@@ -178,14 +178,13 @@ export function createFieldAtlas(navigate) {
     dives = [],
     profiles = new Map(),
     locations = new Map(),
-    groups = new Map();
+    groups = new Map(), polarSites = false;
   let scope = null,
     choice = null,
     trigger,
     fromPicker = false,
     fitPending = true,
-    sessionKey = null,
-    lastBoundsKey = "";
+    sessionKey = null;
   function fit(opening = false) {
     if (!map || !map.getContainer().clientWidth) return;
     const coords = [...groups.values()].map((g) => g.coords);
@@ -663,8 +662,36 @@ export function createFieldAtlas(navigate) {
     if (mobile.matches && !detail.hidden) picker.hidden = true;
     sync();
   });
+  function updateStatus(cloud) {
+    librarySettled = !cloud.busy;
+    const notice = by("notice");
+    notice.hidden = false;
+    notice.onclick = openAccount;
+    if (cloud.busy && !cloud.online) {
+      notice.hidden = true;
+    } else if (!cloud.online && cloud.revision !== null) {
+      notice.textContent = "Offline library · Read only";
+    } else if (cloud.session.status === "access_unavailable" ||
+      (!cloud.online && ["approved", "owner"].includes(cloud.session.status))) {
+      notice.textContent = "Library access unavailable · Account";
+    } else if (!["approved", "owner"].includes(cloud.session.status)) {
+      notice.textContent = cloud.session.status === "unverified" ? "Sign-in status unavailable · Account"
+        : cloud.session.user ? "Owner invitation required · Account" : "Sign in with Microsoft";
+    } else if (!dives.length) {
+      notice.textContent = "Your library is empty · Add dives in Settings";
+      notice.onclick = () => openSettings();
+    } else if (polarSites) {
+      notice.textContent = "Sites beyond 85.05° N/S · Use Find";
+      notice.onclick = () => openPicker();
+    } else if (!groups.size) {
+      notice.textContent = "No mapped sites · Find dives or add coordinates";
+      notice.onclick = () => openPicker();
+    } else notice.hidden = true;
+    if (map) fitAndEnableDetail();
+  }
   return {
     openSettings,
+    updateStatus,
     show() {
       if (!map && !unavailable) {
         try {
@@ -698,7 +725,7 @@ export function createFieldAtlas(navigate) {
       sync();
     },
     update(records, mappings, profileRecords, cloud) {
-      librarySettled = !cloud.busy;
+      const hadSites = groups.size > 0;
       if (sessionKey !== cloud.epoch) {
         sessionKey = cloud.epoch;
         picks.clear();
@@ -712,14 +739,13 @@ export function createFieldAtlas(navigate) {
         by("rows").replaceChildren();
         by("detail-body").replaceChildren();
         chooser.querySelector("strong").textContent = "";
-        lastBoundsKey = "";
         fitPending = true;
       }
       dives = records;
       locations = new Map(mappings.map((m) => [m.key, m]));
       profiles = new Map(profileRecords.map((p) => [p.diveId, p.samples]));
       groups = new Map();
-      let polarSites = false;
+      polarSites = false;
       for (const d of dives) {
         const loc = locations.get(d.mappingKey);
         if (!loc) continue;
@@ -738,48 +764,11 @@ export function createFieldAtlas(navigate) {
       }
       const ids = new Set(dives.map((d) => d.id));
       for (const id of picks) if (!ids.has(id)) picks.delete(id);
-      const key = JSON.stringify(
-        [...groups.values()].map((g) => [g.key, ...g.coords]),
-      );
-      if (key !== lastBoundsKey) {
-        fitPending = true;
-        lastBoundsKey = key;
-      }
-      const notice = by("notice");
-      notice.hidden = false;
-      if (!cloud.online && cloud.revision !== null) {
-        notice.textContent = "Offline library · Read only";
-        notice.onclick = openAccount;
-      } else if (
-        cloud.session.status === "access_unavailable" ||
-        (!cloud.online &&
-          cloud.session.user &&
-          ["approved", "owner"].includes(cloud.session.status))
-      ) {
-        notice.textContent = "Library access unavailable · Account";
-        notice.onclick = openAccount;
-      } else if (!["approved", "owner"].includes(cloud.session.status)) {
-        notice.textContent =
-          cloud.session.status === "unverified"
-            ? cloud.busy
-              ? "Checking Microsoft sign-in…"
-              : "Sign-in status unavailable · Account"
-            : cloud.session.user
-              ? "Owner invitation required · Account"
-              : "Sign in with Microsoft";
-        notice.onclick = openAccount;
-      } else if (!dives.length) {
-        notice.textContent = "Your library is empty · Add dives in Settings";
-        notice.onclick = () => openSettings();
-      } else if (polarSites) {
-        notice.textContent = "Sites beyond 85.05° N/S · Use Find";
-        notice.onclick = () => openPicker();
-      } else if (!groups.size) {
-        notice.textContent = "No mapped sites · Find dives or add coordinates";
-        notice.onclick = () => openPicker();
-      } else notice.hidden = true;
+      if (hadSites !== (groups.size > 0)) fitPending = true;
+      if (scope !== null && !groups.has(scope)) scope = null;
+      if (choice !== null && !groups.has(choice)) closeChoice();
       rebuildMarkers();
-      if (map) fitAndEnableDetail();
+      updateStatus(cloud);
       sync();
     },
   };

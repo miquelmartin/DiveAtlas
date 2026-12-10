@@ -150,7 +150,11 @@ export function createApi({ loadAccess, auth, origin, log = console.error }) {
         return respond(200, { status });
       }
       if (path === "/api/library" && method === "GET") {
-        const library = (await store.getLibrary(session.user.id)) ?? { backup: emptyBackup(), revision: "0" };
+        const account = request.headers.get("x-diveatlas-account");
+        if (account && account !== session.user.id) throw new HttpError(403, "account_changed", "Account changed; refresh the library");
+        const known = request.headers.get("if-none-match");
+        const library = (await store.getLibrary(session.user.id, known)) ?? { backup: emptyBackup(), revision: "0" };
+        if (known === library.revision) return { status: 304, headers: { ...headers, ETag: library.revision } };
         return respond(200, library, { ETag: library.revision });
       }
       if (path === "/api/library" && method === "PUT") {

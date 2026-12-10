@@ -22,6 +22,7 @@ export class ApiError extends Error {
 }
 
 class NetworkError extends Error {}
+const NOT_MODIFIED = Symbol("not modified");
 
 // Fetch doesn't expose upload progress. Send the original File as the request
 // body and keep the same response, CSRF and revision checks as other writes.
@@ -48,7 +49,8 @@ export class CloudLibrary {
     this.revision = null;
     this.online = false;
     this.busy = false;
-    this.message = "Checking Microsoft sign-in...";
+    this.snapshotUserId = null;
+    this.message = "";
     this.epoch = 0;
     this.channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("diveatlas-account");
     this.channel?.addEventListener("message", () => {
@@ -66,6 +68,7 @@ export class CloudLibrary {
     this.session = { status: "unverified", user: null, csrfToken: null };
     this.backup = emptyBackup();
     this.revision = null;
+    this.snapshotUserId = null;
     this.online = false;
     this.message = message;
   }
@@ -77,7 +80,7 @@ export class CloudLibrary {
     this.channel?.postMessage("invalidate");
   }
 
-  async request(path, { method = "GET", body, revision, file, onUploadProgress } = {}) {
+  async request(path, { method = "GET", body, revision, ifUnchanged, expectedUser, file, onUploadProgress } = {}) {
     const headers = { Accept: "application/json" };
     if (method !== "GET") {
       headers["Content-Type"] = file ? "application/octet-stream" : "application/json";
@@ -85,6 +88,8 @@ export class CloudLibrary {
     }
     if (file) headers["X-Source-Name"] = encodeURIComponent(file.name);
     if (revision !== undefined) headers["If-Match"] = revision;
+    if (ifUnchanged != null) headers["If-None-Match"] = ifUnchanged;
+    if (expectedUser) headers["X-DiveAtlas-Account"] = expectedUser;
     let response;
     try {
       response = file ? await uploadOriginal(path, headers, file, onUploadProgress) : await this.fetcher(path, {
@@ -98,6 +103,7 @@ export class CloudLibrary {
     if (response.status === 401 || response.status === 403) {
       await this.forget("Sign-in or access is no longer valid. Cached data has been removed.");
     }
+    if (response.status === 304 && ifUnchanged != null) return NOT_MODIFIED;
     const payload = await response.json();
     if (!response.ok) {
       throw new ApiError(payload.error?.message ?? `Request failed (${response.status})`, response.status, payload.error?.code);
@@ -106,9 +112,8 @@ export class CloudLibrary {
   }
 
   async verifySession() {
-    const previousId = this.session.user?.id;
     const previousStatus = this.session.status;
-    const epoch = this.epoch;
+    let epoch = this.epoch;
     const session = await this.request("/api/session");
     if (this.epoch !== epoch) throw new Error("Account changed while verifying. Refresh to sign in again.");
     if (!["unauthenticated", "uninvited", "approved", "owner", "denied", "access_unavailable"].includes(session.status) ||
@@ -116,32 +121,60 @@ export class CloudLibrary {
           : !session.user?.id || typeof session.user.id !== "string" || typeof session.csrfToken !== "string")) {
       throw new Error("Invalid session response");
     }
+    const previousId = this.session.user?.id ?? this.snapshotUserId;
     if (previousId && previousId !== session.user?.id) {
+      epoch += 1;
       await this.forget("Microsoft account changed.");
+      if (this.epoch !== epoch) throw new Error("Account changed while verifying. Refresh to sign in again.");
     }
     this.session = session;
     if (!["approved", "owner"].includes(session.status)) {
-      if (["approved", "owner"].includes(previousStatus)) this.epoch += 1;
+      if (this.snapshotUserId || ["approved", "owner"].includes(previousStatus)) this.epoch += 1;
       this.backup = emptyBackup();
       this.revision = null;
+      this.snapshotUserId = null;
+      this.onChange();
+      epoch = this.epoch;
       await this.cache.clear();
+      if (this.epoch !== epoch) throw new Error("Account changed while verifying. Refresh to sign in again.");
       this.channel?.postMessage("invalidate");
     }
     return session;
   }
 
-  async refresh() {
+  async refresh({ fromDevice = false } = {}) {
     if (this.busy) throw new Error("Wait for the current library change to finish.");
     this.busy = true;
     this.online = false;
-    this.message = "Checking sign-in and refreshing cloud library...";
+    this.message = "";
     this.onChange();
-    let epoch = this.epoch;
-    let verified = false;
+    const bootEpoch = this.epoch;
+    let epoch = bootEpoch;
+    let verified = false, preview = fromDevice;
+    const cacheRead = this.cache.read().then(entry => {
+      if (!entry || !preview || this.epoch !== bootEpoch || this.revision !== null) return entry;
+      const { status, user } = this.session;
+      if (status !== "unverified" && !(["approved", "owner"].includes(status) && user.id === entry.user.id)) return entry;
+      if (!entry.revision || typeof entry.revision !== "string") return;
+      try {
+        validateBackup(entry.backup);
+      } catch (error) {
+        console.warn("Ignoring invalid DiveAtlas device cache:", error.message);
+        return;
+      }
+      this.backup = entry.backup;
+      this.revision = entry.revision;
+      this.snapshotUserId = entry.user.id;
+      this.message = "Viewing the saved library on this device. Read only.";
+      this.onChange();
+      return entry;
+    });
     try {
-      const session = await this.verifySession();
-      verified = true;
-      epoch = this.epoch;
+      const [session, previousCache] = await Promise.all([
+        this.verifySession().then(result => { verified = true; epoch = this.epoch; return result; }),
+        cacheRead,
+      ]);
+      if (this.epoch !== epoch) return;
       if (!["approved", "owner"].includes(session.status)) {
         this.message = session.status === "access_unavailable" ? "Signed in with Microsoft. Library access cannot be verified yet. Refresh once setup or service is available."
           : session.status === "uninvited" ? "An invitation from the owner is required. Redeem your token in Account."
@@ -149,37 +182,51 @@ export class CloudLibrary {
             : "Sign in with Microsoft to access your private library.";
         return;
       }
-      const previousCache = await this.cache.read();
       if (previousCache && previousCache.user.id !== session.user.id) this.channel?.postMessage("invalidate");
       const token = await this.cache.bind(session.user.id);
-      const library = await this.request("/api/library");
-      validateBackup(library.backup);
-      if (typeof library.revision !== "string") throw new Error("Invalid library revision");
+      if (this.epoch !== epoch) return;
+      const ifUnchanged = this.snapshotUserId === session.user.id && previousCache?.user.id === session.user.id &&
+        previousCache.revision === this.revision ? this.revision : null;
+      const library = await this.request("/api/library", { ifUnchanged, expectedUser: session.user.id });
       if (this.session.user?.id !== session.user.id || this.epoch !== epoch) {
         throw new Error("Account changed while loading. Refresh to verify your identity.");
       }
-      const entry = { ...library, user: session.user, cachedAt: new Date().toISOString() };
-      await this.cache.write(entry, token);
-      this.backup = library.backup;
-      this.revision = library.revision;
+      if (library !== NOT_MODIFIED) {
+        validateBackup(library.backup);
+        if (typeof library.revision !== "string") throw new Error("Invalid library revision");
+        const entry = { ...library, user: session.user, cachedAt: new Date().toISOString() };
+        await this.cache.write(entry, token);
+        if (this.epoch !== epoch) return;
+        this.backup = library.backup;
+        this.revision = library.revision;
+        this.snapshotUserId = session.user.id;
+      } else if (!await this.cache.stillBound(session.user.id, token)) {
+        throw new Error("Account changed in another tab. Refresh to verify your identity.");
+      }
+      if (this.epoch !== epoch) return;
       this.online = true;
       this.message = "Cloud library up to date. Changes require a connection.";
     } catch (error) {
+      preview = false;
+      if (this.epoch !== epoch) return;
       this.online = false;
-      if (!verified && this.epoch === epoch) {
+      if (!verified) {
         this.session = { status: "unverified", user: null, csrfToken: null };
       }
-      const cached = await this.cache.read();
-      if (cached && error instanceof NetworkError && this.epoch === epoch &&
+      const cached = error instanceof NetworkError ? await cacheRead : undefined;
+      if (this.epoch !== epoch) return;
+      if (cached &&
           ["unverified", "approved", "owner"].includes(this.session.status) &&
           (!this.session.user || this.session.user.id === cached.user.id)) {
         validateBackup(cached.backup);
-        this.backup = cached.backup;
+        if (this.revision !== cached.revision || this.snapshotUserId !== cached.user.id) this.backup = cached.backup;
         this.revision = cached.revision;
+        this.snapshotUserId = cached.user.id;
         this.message = `Offline/stale cached library for ${cached.user.name}. Identity is not verified offline. Last saved ${cached.cachedAt}. ${error.message}`;
       } else {
         this.backup = emptyBackup();
         this.revision = null;
+        this.snapshotUserId = null;
         this.message = `Cloud library unavailable: ${error.message}`;
       }
     } finally {
@@ -237,6 +284,7 @@ export class CloudLibrary {
       if (typeof saved.revision !== "string") throw new Error("Invalid saved library revision; refresh before trying again.");
       if (this.epoch !== epoch) throw new Error("Account changed while saving. Refresh to check the cloud library.");
       await this.cache.write({ backup, revision: saved.revision, user: this.session.user, cachedAt: new Date().toISOString() }, token);
+      if (this.epoch !== epoch) throw new Error("Account changed while saving. Refresh to check the cloud library.");
       this.backup = backup;
       this.revision = saved.revision;
       this.message = "Saved to your private cloud library.";

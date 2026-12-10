@@ -65,6 +65,16 @@ test("an interrupted full clear is recovered before showing an empty library", a
   assert.equal(archives.size, 0);
 });
 
+test("a matching library revision reads only blob properties, not the snapshot", async () => {
+  const backup = emptyBackup();
+  const revision = await store.putLibrary("alice", backup, "0");
+  names.length = 0;
+  assert.deepEqual(await store.getLibrary("alice", revision), { revision });
+  assert.deepEqual(names, []);
+  assert.deepEqual(await store.getLibrary("alice", "0"), { backup, revision });
+  assert.equal(names.length, 1);
+});
+
 test("concurrent invitation redemptions approve exactly one user atomically", async () => {
   await store.createInvitation({ id: "token-hash", expiresAt: new Date(Date.now() + 60_000).toISOString() });
   const outcomes = await Promise.allSettled([

@@ -47,7 +47,7 @@ const state = {
   accountEpoch: 0,
 };
 
-let dashboardMap, libraryRefresh, dashboardNeedsRefresh = false;
+let dashboardMap, libraryRefresh, renderedSnapshot, renderedEpoch, dashboardNeedsRefresh = false;
 const cloud = new CloudLibrary({ onChange: () => {
   renderAccount();
   libraryRefresh = refreshLibrary();
@@ -233,7 +233,7 @@ function importUnavailableReason() {
   if (!navigator.onLine) return "Offline. Reconnect and refresh your cloud library to import files.";
   if (state.diveImporting || state.coordinateImporting) return "An import is in progress. Wait for it to finish before choosing more files.";
   if (cloud.busy && cloud.online) return "A library change is in progress. Wait for it to finish before importing.";
-  return cloud.writable ? "" : cloud.message;
+  return cloud.writable ? "" : cloud.message || "Imports require a connected private library.";
 }
 
 function updateImportAvailability() {
@@ -782,6 +782,12 @@ async function updateStorageStatus() {
 
 async function refreshLibrary() {
   const snapshot = cloud.backup, epoch = cloud.epoch;
+  if (renderedSnapshot === snapshot && renderedEpoch === epoch) {
+    fieldAtlas.updateStatus(cloud);
+    return;
+  }
+  renderedSnapshot = snapshot;
+  renderedEpoch = epoch;
   const { dives, mappings } = snapshot.data;
   state.dives = [...dives];
   state.mappings = [...mappings];
@@ -790,6 +796,8 @@ async function refreshLibrary() {
     `${a.location}\u001f${a.site}`.localeCompare(`${b.location}\u001f${b.site}`),
   );
   fieldAtlas.update(state.dives, state.mappings, cloud.backup.data.profiles, cloud);
+  if (cloud.revision !== null && document.getElementById("workspace").getAttribute("aria-busy") === "true" &&
+      document.body.classList.contains("field-home")) setWorkspace("atlas");
   elements["dive-count"].textContent = cloud.revision === null ? "—" : dives.length;
   elements["mapping-count"].textContent = cloud.revision === null ? "—" : mappings.length;
   renderLocations();
@@ -842,7 +850,7 @@ function renderAccount() {
   const { status, user } = cloud.session;
   elements["account-status"].textContent = user
     ? `${user.name} - ${status === "access_unavailable" ? "signed in; library access unavailable" : status}`
-    : status === "unauthenticated" ? "Not signed in" : "Microsoft identity not verified";
+    : status === "unauthenticated" ? "Not signed in" : cloud.busy ? "" : "Microsoft identity not verified";
   elements["cloud-status"].textContent = cloud.busy && (state.diveImporting || state.coordinateImporting)
     ? "Import in progress…" : cloud.message;
   elements["sign-in"].hidden = Boolean(user) || (cloud.busy && status === "unverified");
@@ -1108,13 +1116,12 @@ function registerEvents() {
 
 async function start() {
   registerEvents();
-  renderAccount();
-  const refreshing = cloud.refresh();
+  const refreshing = cloud.refresh({ fromDevice: true });
   // Only the bundled public overview starts here. Detailed sources wait for the fitted library viewport.
   fieldAtlas.show();
   await refreshing;
   await libraryRefresh;
-  if (document.body.classList.contains("field-home")) setWorkspace("atlas");
+  if (document.body.classList.contains("field-home") && document.getElementById("workspace").getAttribute("aria-busy") === "true") setWorkspace("atlas");
   if (cloud.session.status === "owner" && cloud.online) {
     void renderAccessUsers().catch(showCloudError);
   }

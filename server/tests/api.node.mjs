@@ -124,6 +124,23 @@ test("requires revision and rejects concurrent stale writes without loss", async
   assert.equal((await call("library", { user: "alice" })).jsonBody.revision, "1");
 });
 
+test("conditional reads return no body only for the currently authorized matching library", async () => {
+  const headers = { "if-none-match": "0", "x-diveatlas-account": "alice" };
+  const cached = await call("library", { user: "alice", headers });
+  assert.equal(cached.status, 304);
+  assert.equal(cached.jsonBody, undefined);
+  assert.equal(cached.headers.ETag, "0");
+  assert.equal(cached.headers["Cache-Control"], "no-store");
+  assert.equal((await call("library", { user: "bob", headers })).status, 403);
+  assert.equal((await call("library", { headers })).status, 401);
+  libraries.set("alice", { revision: '"new"', backup: emptyBackup() });
+  const changed = await call("library", { user: "alice", headers });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(changed.jsonBody, libraries.get("alice"));
+  users.get("alice").status = "denied";
+  assert.equal((await call("library", { user: "alice", headers: { ...headers, "if-none-match": '"new"' } })).status, 403);
+});
+
 test("binary original API takes the verified caller, validates metadata and never decodes the upload", async () => {
   const headers = { origin, "x-test-user": "alice", "x-csrf-token": "csrf-alice", "if-match": "0",
     "content-type": "application/octet-stream", "x-source-name": encodeURIComponent("île.uddf") };
