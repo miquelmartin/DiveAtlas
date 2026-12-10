@@ -589,6 +589,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
             source: g.source,
             datum: g.datum,
             resolution: `${spacing}″ grid`,
+            nativeSpacingM: g.arcsec * (1852 / 60), // One minute of latitude is approximately one nautical mile.
             nativeZoom: g.nativeZoom,
             beyondDisplay: Math.round(zoom) >= g.endZoom,
             sampleSpacingM:

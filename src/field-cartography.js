@@ -151,10 +151,24 @@ function adaptZoomDensity(map) {
   });
 }
 
-function addTileStatus(map) {
+const gridMetres = new Intl.NumberFormat(undefined, {
+  style: "unit", unit: "meter", maximumSignificantDigits: 2,
+});
+
+function addChartScale(map) {
+  const scale = new ScaleControl({ unit: "metric" });
+  const row = document.createElement("div");
+  row.className = "field-scale-row";
+  const grid = document.createElement("span");
+  grid.className = "field-grid-spacing";
+  grid.setAttribute("role", "note");
   const status = document.createElement("div");
   status.className = "field-tile-status";
   status.setAttribute("role", "status");
+  // The label can receive a native tooltip without swallowing wheel, drag or
+  // touch: map gestures bubble to the canvas container, unlike the controls pane.
+  row.append(scale.onAdd(map), grid, status);
+  map.getCanvasContainer().append(row);
   const message = document.createElement("span");
   message.className = "visually-hidden";
   message.textContent = "Loading map tiles";
@@ -191,20 +205,19 @@ function addTileStatus(map) {
   });
   observer.observe(map.getContainer());
   document.addEventListener("visibilitychange", update);
-  map.addControl({
-    onAdd: () => status,
-    onRemove() {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
-      for (const event of events) map.off(event, tileChanged);
-      map.off("webglcontextlost", interrupted);
-      map.off("webglcontextrestored", restored);
-      map.off("idle", update);
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-      status.remove();
-    },
-  }, "bottom-left");
+  map.once("remove", () => {
+    observer.disconnect();
+    document.removeEventListener("visibilitychange", update);
+    for (const event of events) map.off(event, tileChanged);
+    map.off("webglcontextlost", interrupted);
+    map.off("webglcontextrestored", restored);
+    map.off("idle", update);
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    scale.onRemove();
+    row.remove();
+  });
+  return grid;
 }
 
 export function chartMap(container) {
@@ -232,8 +245,6 @@ export function chartMap(container) {
   map.scrollZoom.setZoomRate(1 / 65);
   map.scrollZoom.setWheelZoomRate(1 / 210);
   adaptZoomDensity(map);
-  addTileStatus(map);
-  map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
   return map;
 }
 
@@ -346,6 +357,7 @@ function installBase(map, scheme) {
 }
 
 export function attachChart(map, status, { deferDetail = false } = {}) {
+  const grid = addChartScale(map);
   let failedWorld = false,
     lost = false,
     ready = false;
@@ -399,6 +411,13 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   }
   const osmLayers = () =>
     map.getStyle().layers.filter((l) => l.source === "osm");
+  function clearReading() {
+    reading?.abort();
+    readout = readoutAt = "";
+    grid.textContent = "";
+    grid.removeAttribute("title");
+    grid.removeAttribute("aria-description");
+  }
   function update() {
     if (!ready || lost) return;
     const z = map.getZoom(),
@@ -414,25 +433,33 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
       for (const { id } of ocean.layers)
         map.setLayoutProperty(id, "visibility", showOcean ? "visible" : "none");
     }
-    reading?.abort();
+    clearReading();
     const center = map.getCenter();
-    readoutAt = "";
-    readout = "";
     if (showOcean) {
       const request = (reading = new AbortController());
       readout = "Loading ocean grid…";
       ocean.sample(center, z, { signal: request.signal }).then((result) => {
-        if (request.signal.aborted) return;
+        if (request.signal.aborted || map.isMoving()) return;
         readoutAt = result.state;
         switch (result.state) {
-          case "depth":
+          case "depth": {
             readout = `${result.depth < 1 ? "<1" : Math.round(result.depth).toLocaleString()} m below ${result.datum} at centre · ${result.source} · ${result.resolution}`;
+            let description = `${result.source} · ${result.resolution}. Approximate north–south source-cell spacing at map centre only; not water depth, survey accuracy or screen pixel size.`;
+            if (result.sampleSpacingM > result.nativeSpacingM)
+              description += ` This overview is sampled more coarsely, about ${gridMetres.format(result.sampleSpacingM)} apart here.`;
             if (z < result.nativeZoom - 1) {
               const metres = Number(result.sampleSpacingM.toPrecision(2));
               readout += ` · sampled every ≈${metres >= 1000 ? `${metres / 1000} km` : `${metres} m`} here`;
             }
-            if (result.beyondDisplay) readout += " · beyond mapped detail";
+            if (result.beyondDisplay) {
+              readout += " · beyond mapped detail";
+              description += " Beyond mapped detail; the native centre cell is still available.";
+            }
+            grid.textContent = `Grid ≈${gridMetres.format(result.nativeSpacingM)}`;
+            grid.title = description;
+            grid.setAttribute("aria-description", description);
             break;
+          }
           case "no-data":
             readout = "No submerged grid value at centre";
             break;
@@ -480,13 +507,13 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.on("moveend", () => { if (!resizingBuffer.has(map)) update(); });
   map.on("movestart", () => {
     if (resizingBuffer.has(map)) return;
-    reading?.abort();
-    readout = readoutAt = "";
+    clearReading();
     reticle.hidden = true;
     status.hidden = true;
   });
   map.on("webglcontextlost", () => {
     lost = true;
+    clearReading();
     updateStatus();
   });
   map.on("webglcontextrestored", () => {

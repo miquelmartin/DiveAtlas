@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
 import { readFile } from "node:fs/promises";
+import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
+import { numeric, oceanTile } from "../fixtures/ocean-grid.js";
 
 const sites = [
   ["El Cotillo", -14.022, 28.684],
@@ -129,12 +131,18 @@ async function checkScaleStatus(page, reduced = false) {
   const indicator = page.locator(".field-tile-status");
   await expect(indicator).toHaveText("Loading map tiles");
   await expect(indicator).toHaveRole("status");
-  const [scale, ring, credits] = await Promise.all([
+  const [scale, grid, ring, credits] = await Promise.all([
     page.locator(".maplibregl-ctrl-scale").boundingBox(),
+    page.locator(".field-grid-spacing").boundingBox(),
     indicator.boundingBox(),
     page.locator("#field-credits").boundingBox(),
   ]);
-  expect(ring.x - scale.x - scale.width).toBeCloseTo(7, 0);
+  if (grid) {
+    expect(grid.x - scale.x - scale.width).toBeCloseTo(7, 0);
+    expect(Math.abs(grid.y + grid.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
+  }
+  const previous = grid ?? scale;
+  expect(ring.x - previous.x - previous.width).toBeCloseTo(7, 0);
   expect(Math.abs(ring.y + ring.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
   expect(ring.x + ring.width).toBeLessThan(credits.x);
   expect(await indicator.evaluate(el => {
@@ -196,6 +204,61 @@ test("phone tile status tracks basemap cancellation, leaving the atlas and a fai
   } finally { release("fail"); }
   await expect(page.locator("#field-chart-status")).toContainText("basemap tiles unavailable");
   await expect(status).toBeEmpty();
+});
+
+test("centre grid reports the sampled source, including a fine-grid hole, and clears without a valid reading", async ({ page }) => {
+  const center = [-122.09, 36.78], t = tileAt(...center, 13);
+  const id = bathymetryGrids.findIndex(g => g.name === "monterey_ca_mhw") + 1;
+  const hole = numeric(-24), cell = Math.floor(t.v * 256) * 256 + Math.floor(t.u * 256);
+  new Uint8Array(hole, 256 * 256 * 4)[cell >> 3] &= ~(128 >> (cell & 7));
+  const withHole = numericTileURL(id, t), dry = numericTileURL(id, tileAt(...center, 14));
+  await page.route("**/ImageServer/exportImage?*", route => route.fulfill({
+    contentType: "application/octet-stream", body: Buffer.from(route.request().url() === withHole
+      ? hole : numeric(route.request().url() === dry ? 5 : -24)),
+  }));
+  await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
+    features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
+  } }));
+  await page.route("https://tiles.versatiles.org/**", route => route.fulfill({
+    contentType: "application/vnd.mapbox-vector-tile",
+    body: route.request().url().includes("/osm-vector/7/") ? Buffer.alloc(0) : Buffer.from(oceanTile()),
+  }));
+  const release = await holdTile(page, 11);
+  await open(page, 320, 700, [], []);
+  const grid = page.locator(".field-grid-spacing");
+  const go = zoom => page.evaluate(([center, zoom]) => {
+    chartUnderTest.jumpTo({ center, zoom });
+  }, [center, zoom]);
+  try {
+    await expect(grid).toHaveText("Grid ≈460 m");
+    await expect(grid).toHaveAccessibleDescription(/ETOPO.*15″.*north–south.*more coarsely/);
+    await jump(page, 13);
+    await expect(grid).toHaveAccessibleDescription(/ETOPO.*Beyond mapped detail/);
+    await go(11.6);
+    await expect(grid).toHaveText("Grid ≈10 m");
+    await expect(grid).toHaveAccessibleDescription(/Monterey DEM.*⅓″/);
+    await checkScaleStatus(page);
+    await page.evaluate(() => {
+      window.gridAtStart = chartUnderTest.once("movestart")
+        .then(() => document.querySelector(".field-grid-spacing").textContent);
+    });
+    await grid.hover();
+    await page.mouse.wheel(0, -120);
+    expect(await page.evaluate(() => window.gridAtStart)).toBe("");
+    await page.waitForFunction(() => !chartUnderTest.isMoving() && chartUnderTest.getZoom() > 11.6);
+  } finally { release(); }
+  await go(13);
+  await expect(grid).toHaveText("Grid ≈31 m");
+  await expect(grid).toHaveAccessibleDescription(/Southern California v2.*1″/);
+  await go(14);
+  await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
+  await expect(grid).toBeHidden();
+  await go(13);
+  await expect(grid).toHaveText("Grid ≈31 m");
+  await go(7);
+  await expect(page.locator("#field-chart-status")).toHaveText("Centre outside ocean mask");
+  await expect(grid).toBeHidden();
+  await expect(grid).not.toHaveAttribute("title");
 });
 
 test("wheel notches travel farther without amplifying fine trackpad input", async ({
