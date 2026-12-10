@@ -107,6 +107,60 @@ async function gpuPixel(page) {
   );
 }
 
+test("Undersea landmarks loads only on demand and reveals actual Gazetteer labels by scale", async ({ page }) => {
+  const requests = [];
+  page.on("request", r => {
+    if (/undersea[-_]landmarks|gazetteer|services2\.arcgis\.com/i.test(r.url())) requests.push(r.url());
+  });
+  await open(page, 1000, 680, [["Test flag", -121.98, 36.68]], [0]);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const go = (center, zoom) => page.evaluate(([center, zoom]) => {
+    chartUnderTest.jumpTo({ center, zoom });
+  }, [center, zoom]);
+  const names = () => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers: ["landmarks"] })
+    .map(f => f.properties.name));
+  await go([146, 17], 2.5);
+  const layers = page.getByRole("button", { name: "Layers", exact: true });
+  const toggle = page.getByRole("switch", { name: "Undersea landmarks" });
+  await layers.click();
+  await expect(toggle).not.toBeChecked();
+  expect(requests).toEqual([]);
+  await toggle.press("Space");
+  await expect.poll(names).toContain("Mariana Trench");
+  expect(await names()).not.toContain("Mariana Trough");
+  await go([-122.4, 36.6], 5);
+  await page.waitForFunction(() => chartUnderTest.loaded());
+  expect(await names()).not.toContain("Monterey Canyon");
+  await go([-122.4, 36.6], 7);
+  await expect.poll(names).toEqual(expect.arrayContaining(["Monterey Canyon", "Davidson Seamount"]));
+  expect(requests).toEqual([new URL("/chart/undersea-landmarks.json", page.url()).href]);
+  await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Fit to view" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Test flag, 1 dive" }).click();
+  await expect(page.locator("#field-picker")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await layers.click();
+  await toggle.uncheck();
+  expect(await page.evaluate(() => !!chartUnderTest.getLayer("landmarks"))).toBe(false);
+});
+
+test("a missing Gazetteer snapshot leaves the chart usable and can be retried", async ({ page }) => {
+  const path = "**/chart/undersea-landmarks.json";
+  await page.route(path, route => route.fulfill({ status: 503, body: "unavailable" }));
+  await open(page, 640, 480, [], []);
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  const toggle = page.getByRole("switch", { name: "Undersea landmarks" });
+  await toggle.check();
+  const warning = page.locator("#field-chart-warning");
+  await expect(warning).toContainText("Undersea landmarks unavailable");
+  await toggle.uncheck();
+  await expect(warning).not.toContainText("Undersea landmarks unavailable");
+  await page.unroute(path);
+  await toggle.check();
+  await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers: ["landmarks"] }).length)).toBeGreaterThan(0);
+});
+
 test("Layers keeps a chosen metre band through partial tiles, camera changes and independent contours", async ({ page }, info) => {
   const light = [225, 239, 218], dark = [13, 35, 58];
   const late = Promise.withResolvers();

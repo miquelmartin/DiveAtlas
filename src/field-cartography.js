@@ -406,6 +406,35 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   const warning = document.getElementById("field-chart-warning"),
     reticle = document.getElementById("field-reticle"),
     sounding = document.getElementById("field-sounding");
+  const landmarks = document.getElementById("field-landmarks");
+  let landmarksFailed = false;
+  function updateLandmarks() {
+    if (!ready || lost || !landmarks) return;
+    if (landmarks.checked && !map.getSource("landmarks")) {
+      landmarksFailed = false;
+      map.addSource("landmarks", {
+        type: "geojson", data: new URL("../chart/undersea-landmarks.json", import.meta.url).href,
+      });
+      map.addLayer({
+        id: "landmarks", type: "symbol", source: "landmarks",
+        filter: ["<=", ["get", "z"], ["zoom"]],
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Georgia", "serif"],
+          "text-size": ["case", ["<=", ["get", "z"], 2], 14, 12],
+          "text-max-width": 13, "text-padding": 7,
+          "symbol-sort-key": ["coalesce", ["get", "rank"], ["get", "z"]],
+        },
+        paint: { "text-color": "#163f43", "text-halo-color": "#edf3df", "text-halo-width": 1.6 },
+      }, "osm-places");
+    } else if (!landmarks.checked && map.getSource("landmarks")) {
+      map.removeLayer("landmarks");
+      map.removeSource("landmarks");
+      landmarksFailed = false;
+    }
+    updateStatus();
+  }
+  landmarks?.addEventListener("change", updateLandmarks);
   function updateStatus() {
     if (!ready) return;
     const { lat } = map.getCenter();
@@ -415,7 +444,9 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
         "WebGL chart interrupted · Find and Settings still available",
       );
     if (failedWorld) warnings.push("World overview unavailable");
-    if (!navigator.onLine) warnings.push("Offline · world overview only");
+    if (!navigator.onLine) warnings.push(landmarks?.checked ? "Offline · detailed basemap unavailable" : "Offline · world overview only");
+    if (landmarksFailed && landmarks?.checked)
+      warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (
       detailVisible &&
       [...detailFailures.values()].some((t) => tileVisible(map, t))
@@ -535,6 +566,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
       detailFailures.set(`${tile.z}/${tile.x}/${tile.y}`, tile);
       if (detailFailures.size > 96) detailFailures.delete(detailFailures.keys().next().value);
     } else if (event.sourceId === "world") failedWorld = true;
+    else if (event.sourceId === "landmarks") landmarksFailed = true;
     else console.warn("Field chart:", event.error?.message);
     updateStatus();
   });
@@ -546,6 +578,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.once("style.load", () => {
     installBase(map, osmScheme);
     ready = true;
+    updateLandmarks();
     update();
   });
   map.on("moveend", () => {
@@ -587,6 +620,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.on("webglcontextrestored", () => {
     const restore = () => {
       lost = false;
+      updateLandmarks();
       updateDepthLayers();
       update();
     };
@@ -598,6 +632,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.once("remove", () => {
     cancelReading();
     band.destroy();
+    landmarks?.removeEventListener("change", updateLandmarks);
     window.removeEventListener("offline", update);
     window.removeEventListener("online", update);
     removeProtocol(osmScheme);
