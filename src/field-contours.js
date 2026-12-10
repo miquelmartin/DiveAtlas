@@ -118,6 +118,26 @@ function roundChain(nodes, edges, stride) {
   return edges.map((edge,i)=>({...edge, a:corners[i], b:corners[(i+1)%corners.length]}));
 }
 
+// The bounding-box diagonal conservatively encloses the rounded centreline.
+// A zero diameter means always draw: never classify a cut, branched or coastal path.
+function loopDiameter(points, edges, neighbours) {
+  const {start,end,id,stride,width} = edges[0];
+  if (points[0] !== points.at(-1) || start.edges.length !== 2 || end.edges.length !== 2) return 0;
+  let x0=Infinity, x1=-Infinity, y0=Infinity, y1=-Infinity;
+  for (const [x,y] of points) {
+    x0=Math.min(x0,x); x1=Math.max(x1,x); y0=Math.min(y0,y); y1=Math.max(y1,y);
+  }
+  const diameter=Math.hypot(x1-x0,y1-y0);
+  // The renderer always projects at least one CSS pixel per tile unit.
+  if (diameter >= width+6) return 0;
+  const left=Math.floor(x0)-stride, right=Math.floor(x1)+stride;
+  const top=Math.floor(y0)-stride, bottom=Math.floor(y1)+stride;
+  if (left<0 || top<0 || right>=size || bottom>=size) return 0;
+  for (let y=top;y<=bottom;y++) for (let x=left;x<=right;x++)
+    if (!wetDepth(neighbours,x,y,id)) return 0;
+  return diameter;
+}
+
 export function contourGeometry(neighbours, z) {
   const groups = new Map(), labels = [null,null];
   traceContours(neighbours,z,(x0,y0,x1,y1,level,interval,id,stride,depth) => {
@@ -132,14 +152,14 @@ export function contourGeometry(neighbours, z) {
     }
     const a=node(x0,y0), b=node(x1,y1);
     if (a===b) return;
-    const edge={start:a,end:b,id,stride,depth,width:level%(interval*5)===0?3:1.25};
+    const edge={start:a,end:b,id,stride,depth,width:level%(interval*5)===0?1.5:.625};
     a.edges.push(edge); b.edges.push(edge);
     const x=(x0+x1)/2, y=(y0+y1)/2;
     if (x<18 || x>238 || y<12 || y>244) return;
     for (let i=0;i<2;i++) {
       const distance=(x-(i?181:70))**2+(y-(i?180:72))**2;
       if (distance<45**2 && (!labels[i] || distance<labels[i].distance))
-        labels[i]={x,y,level,distance,angle:Math.atan2(y1-y0,x1-x0)};
+        labels[i]=edge.label={x,y,level,distance,angle:Math.atan2(y1-y0,x1-x0),width:edge.width};
     }
   },12);
 
@@ -153,8 +173,12 @@ export function contourGeometry(neighbours, z) {
         edge.used=true; edges.push(edge);
         node=node===edge.start?edge.end:edge.start; points.push(node.p);
       } while (node.edges.length===2);
-      if (edges.length) for (const span of roundChain(points,edges,stride)) {
+      if (!edges.length) return;
+      const diameter = loopDiameter(points,edges,neighbours);
+      for (const span of roundChain(points,edges,stride)) {
         if (span.start.edges.length>2 || span.end.edges.length>2) span.a.pin=span.b.pin=true;
+        span.diameter=diameter;
+        if (span.label) span.label.diameter=diameter;
         spans.push(span);
       }
     }
@@ -185,11 +209,11 @@ export function contourGeometry(neighbours, z) {
     }
   }
   const vertices=[];
-  for (const {a,b,depth,width,id} of spans) {
+  for (const {a,b,depth,width,id,diameter} of spans) {
     function line(p,q) {
       if (Math.max(p[0],q[0]) < -2 || Math.min(p[0],q[0]) > size+2 ||
           Math.max(p[1],q[1]) < -2 || Math.min(p[1],q[1]) > size+2 || length(p,q)<1e-7) return;
-      vertices.push(...p,...q,depth,width,id);
+      vertices.push(...p,...q,depth,width,id,diameter);
     }
     function curve(p,c,q) {
       const m=mix(p,q,.5);

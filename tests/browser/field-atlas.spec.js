@@ -107,6 +107,60 @@ async function gpuPixel(page) {
   );
 }
 
+test("Undersea landmarks loads only on demand and reveals actual Gazetteer labels by scale", async ({ page }) => {
+  const requests = [];
+  page.on("request", r => {
+    if (/undersea[-_]landmarks|gazetteer|services2\.arcgis\.com/i.test(r.url())) requests.push(r.url());
+  });
+  await open(page, 1000, 680, [["Test flag", -121.98, 36.68]], [0]);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const go = (center, zoom) => page.evaluate(([center, zoom]) => {
+    chartUnderTest.jumpTo({ center, zoom });
+  }, [center, zoom]);
+  const names = () => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers: ["landmarks"] })
+    .map(f => f.properties.name));
+  await go([146, 17], 2.5);
+  const layers = page.getByRole("button", { name: "Layers", exact: true });
+  const toggle = page.getByRole("switch", { name: "Undersea landmarks" });
+  await layers.click();
+  await expect(toggle).not.toBeChecked();
+  expect(requests).toEqual([]);
+  await toggle.press("Space");
+  await expect.poll(names).toContain("Mariana Trench");
+  expect(await names()).not.toContain("Mariana Trough");
+  await go([-122.4, 36.6], 5);
+  await page.waitForFunction(() => chartUnderTest.loaded());
+  expect(await names()).not.toContain("Monterey Canyon");
+  await go([-122.4, 36.6], 7);
+  await expect.poll(names).toEqual(expect.arrayContaining(["Monterey Canyon", "Davidson Seamount"]));
+  expect(requests).toEqual([new URL("/chart/undersea-landmarks.json", page.url()).href]);
+  await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Fit to view" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Test flag, 1 dive" }).click();
+  await expect(page.locator("#field-picker")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await layers.click();
+  await toggle.uncheck();
+  expect(await page.evaluate(() => !!chartUnderTest.getLayer("landmarks"))).toBe(false);
+});
+
+test("a missing Gazetteer snapshot leaves the chart usable and can be retried", async ({ page }) => {
+  const path = "**/chart/undersea-landmarks.json";
+  await page.route(path, route => route.fulfill({ status: 503, body: "unavailable" }));
+  await open(page, 640, 480, [], []);
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  const toggle = page.getByRole("switch", { name: "Undersea landmarks" });
+  await toggle.check();
+  const warning = page.locator("#field-chart-warning");
+  await expect(warning).toContainText("Undersea landmarks unavailable");
+  await toggle.uncheck();
+  await expect(warning).not.toContainText("Undersea landmarks unavailable");
+  await page.unroute(path);
+  await toggle.check();
+  await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers: ["landmarks"] }).length)).toBeGreaterThan(0);
+});
+
 test("Layers keeps a chosen metre band through partial tiles, camera changes and independent contours", async ({ page }, info) => {
   const light = [225, 239, 218], dark = [13, 35, 58];
   const late = Promise.withResolvers();
@@ -207,10 +261,11 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(window).toHaveText("20 – 180 m");
   await expect.poll(() => pixels([land])).toEqual([before[2]]);
   // The 250 m line at x=487.67 brackets 249/252 m. Its lighter sample
-  // saturates in manual mode but sits inside the fitted band. Read the
-  // same antialiased pixel and allow for the subpixel edge coverage.
+  // saturates in manual mode but sits inside the fitted band. Sample a
+  // physical pixel inside the sub-CSS-pixel stroke, not a blended edge.
+  await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
   const inkError = async expected => {
-    const [rgb]=await pixels([[487,120]]);
+    const [rgb]=await pixels([[1950,480]]);
     return Math.max(...rgb.map((v,i)=>Math.abs(v-expected[i])));
   };
   await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
@@ -220,6 +275,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await fit.uncheck();
   await set(lo,20); await set(hi,180);
   await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
+  await page.evaluate(() => { chartUnderTest.setPixelRatio(null); });
   await page.keyboard.press("Escape");
   await expect(layers).toBeFocused();
   await expect(toggle).not.toBeVisible();
@@ -350,6 +406,97 @@ test.describe("device-resolution shoreline", () => {
   });
 });
 
+test("zoom restores the same closed contour and its label without changing the sampled tile", async ({ page }) => {
+  await mockChartSources(page);
+  const bytes=numeric(-5013), depths=new Float32Array(bytes,0,256*256);
+  for (let y=72;y<=73;y++) for (let x=70;x<=71;x++) depths[y*256+x]=-4993;
+  await page.route("**/ImageServer/exportImage?*",route=>route.fulfill({
+    contentType:"application/octet-stream",body:Buffer.from(bytes),
+  }));
+  await open(page,320,240,[],[]);
+  // Keep the 5,000 m ring at screen centre and stay on XYZ level 3.
+  const centre=[(4+71/256)*45-180,
+    Math.atan(Math.sinh(Math.PI*(1-2*(3+73/256)/8)))*180/Math.PI];
+  const go=zoom=>page.evaluate(([center,zoom])=>{chartUnderTest.jumpTo({center,zoom});},[centre,zoom]);
+  const lines=enabled=>page.locator("#field-contours").evaluate((el,on)=>{
+    el.checked=on; el.dispatchEvent(new Event("change"));
+  },enabled);
+  const frame=()=>page.evaluate(()=>new Promise(resolve=>{
+    chartUnderTest.once("render",()=>{
+      const gl=chartUnderTest.getCanvas().getContext("webgl2"), rgba=new Uint8Array(80*60*4);
+      gl.readPixels(gl.drawingBufferWidth/2-40,gl.drawingBufferHeight/2-30,80,60,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+      resolve(rgba.toBase64());
+    });
+    chartUnderTest.triggerRepaint();
+  }));
+  await go(3.49);
+  await expect(page.locator("#field-depth-window")).toHaveText("4,993 – 5,013 m");
+  const plain=Buffer.from(await frame(),"base64");
+  await lines(true);
+  // Beyond the ring's footprint, only its metre label can change pixels.
+  await expect.poll(async()=>{
+    const ink=Buffer.from(await frame(),"base64");
+    let label=0;
+    for (let i=0;i<ink.length;i+=4)
+      if (Math.abs((i/4%80)-40)>10 && Math.abs(plain[i]-ink[i])>4) label++;
+    return label;
+  }).toBeGreaterThan(10);
+  const readable=await frame();
+  await go(2.51);
+  const hidden=await frame();
+  await lines(false);
+  expect(await frame()).toBe(hidden);
+  await lines(true);
+  await go(3.49);
+  await expect.poll(frame).toBe(readable);
+});
+
+test("ordinary and fifth contour strokes keep their CSS widths during zoom", async ({page}) => {
+  await mockChartSources(page);
+  const bytes=numeric(-20), depths=new Float32Array(bytes,0,256*256);
+  for (let i=0;i<depths.length;i++) depths[i]=-20-25*(i%256);
+  await page.route("**/ImageServer/exportImage?*",route=>route.fulfill({
+    contentType:"application/octet-stream",body:Buffer.from(bytes),
+  }));
+  await open(page,320,240,[],[]);
+  // XYZ 3, cell x=179.7 is midway between the 4,000 m and 5,000 m lines.
+  const center=[(4+179.7/256)*45-180,
+    Math.atan(Math.sinh(Math.PI*(1-2*(3+128/256)/8)))*180/Math.PI];
+  await page.evaluate(()=>{ chartUnderTest.setPixelRatio(4); });
+  for (const zoom of [2.75,3.25]) {
+    await page.evaluate(v=>{ chartUnderTest.jumpTo(v); },{center,zoom});
+    const layers=page.locator("#field-layers");
+    if (zoom===2.75) {
+      await expect(page.locator("#field-depth-window")).toContainText(" m");
+      await layers.click();
+      await page.locator("#field-fit-depths").uncheck();
+      // Collapse to the shallow endpoint: the transect is all the same dark water.
+      await page.locator("#field-deep").press("Home");
+      await page.locator("#field-contours").check();
+      await page.keyboard.press("Escape");
+    }
+    const widths=()=>page.evaluate(zoom=>new Promise(resolve=>{
+      chartUnderTest.once("render",()=>{
+        const gl=chartUnderTest.getCanvas().getContext("webgl2"), w=gl.drawingBufferWidth,
+          ratio=w/chartUnderTest.getCanvas().clientWidth, row=new Uint8Array(w*4);
+        gl.readPixels(0,gl.drawingBufferHeight/2,w,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+        resolve([-20,20].map(dx=>{
+          const x=Math.round(w/2+dx*2**(zoom-2)*ratio);
+          let covered=0;
+          for (let i=x-8;i<=x+8;i++) covered+=(row[i*4]-13)/(.2*(255-13));
+          return covered/ratio;
+        }));
+      });
+      chartUnderTest.triggerRepaint();
+    }),zoom);
+    // Allow one framebuffer pixel for antialias coverage where adjacent spans meet.
+    await expect.poll(async()=>{
+      const [ordinary,index]=await widths();
+      return Math.max(Math.abs(ordinary-.625),Math.abs(index-1.5));
+    }).toBeLessThan(.25);
+  }
+});
+
 test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
   const late = Promise.withResolvers(), longitude = .3515625; // Centre of z9/x256.
   await mockChartSources(page, z => z === 9 ? oceanTile() : new Uint8Array());
@@ -380,6 +527,8 @@ test("Fit to view follows clipped wet cells during a held pan and as a late tile
   } finally { late.resolve(); }
   await expect(label).toHaveText("68.25 – 727.25 m");
   await expect(hi).toHaveValue("727.25");
+  await layers.click(); // Drag the map, not the expanded Layers panel on a short screen.
+  expect(await page.evaluate(()=>document.elementFromPoint(240,190) === chartUnderTest.getCanvas())).toBe(true);
   await page.mouse.move(240,190);
   await page.mouse.down();
   try {

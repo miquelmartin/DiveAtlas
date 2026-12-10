@@ -54,11 +54,11 @@ function programFor(gl) {
       uniform highp int pass;
       uniform float cssScale, pixel;
       layout(location=0) in vec4 ends;
-      layout(location=1) in vec3 style;
+      layout(location=1) in vec4 style;
       layout(location=2) in vec2 corner;
       out vec2 offset;
       flat out vec2 delta;
-      flat out vec3 stroke;
+      flat out vec4 stroke;
       out vec2 uv;
       void main() {
         uv = corner;
@@ -78,14 +78,18 @@ function programFor(gl) {
       uniform sampler2D ink;
       uniform sampler2D sources;
       uniform highp int pass;
-      uniform float pixel;
+      uniform float pixel, cssScale;
+      uniform vec4 labelLoops;
       uniform vec2 depths;
       uniform vec3 colours[${depthColours.length}];
       in vec2 uv;
       in vec2 offset;
       flat in vec2 delta;
-      flat in vec3 stroke;
+      flat in vec4 stroke;
       out vec4 colour;
+      float ringOpacity(float diameter, float width) {
+        return diameter == 0. ? 1. : smoothstep(2.,6.,diameter*cssScale-width);
+      }
       vec3 water(float depth) {
         float t = depths.y > depths.x ? (depth - depths.x) / (depths.y - depths.x) : float(depth > depths.y);
         float pos = clamp(t, 0., 1.) * float(${depthColours.length - 1});
@@ -101,10 +105,12 @@ function programFor(gl) {
           if (round(texture(sources,uv).r*255.) != stroke.z) discard;
           float u = clamp(dot(offset,delta)/max(dot(delta,delta),1e-14),0.,1.);
           float distance = length(offset-u*delta);
-          float alpha = clamp(.5+(stroke.y*.5-distance)/pixel,0.,1.) * wet;
+          float alpha = clamp(.5+(stroke.y*.5-distance)/pixel,0.,1.) * wet * ringOpacity(stroke.w,stroke.y);
           colour = vec4(mix(water(stroke.x),vec3(1.),.2)*alpha,alpha);
         } else if (pass == 2) {
-          colour = texture(ink,uv) * wet;
+          // Each label is confined to its own half of the two-anchor texture.
+          vec2 ring = uv.x+uv.y < 1. ? labelLoops.xy : labelLoops.zw;
+          colour = texture(ink,uv) * (wet*ringOpacity(ring.x,ring.y));
         } else {
           colour = vec4(water(depth)*wet,wet);
         }
@@ -142,7 +148,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let openWater, shoreCanvas, maxTextureSize;
-  let program, quad, corners, rect, depths, colours, pass, cssScale, pixel, generation = 0;
+  let program, quad, corners, rect, depths, colours, pass, cssScale, pixel, labelLoops, generation = 0;
   let worker, job, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fitTimer, nextFit = 0;
@@ -207,7 +213,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
   }
   function install(gl, tile) {
     const {segments,labels}=tile.result;
-    tile.count=segments.length/7;
+    tile.count=segments.length/8;
     if (tile.count) {
       if (!tile.source) {
         tile.source=texture(gl,gl.TEXTURE2,gl.NEAREST);
@@ -218,9 +224,9 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       gl.bindVertexArray(tile.vao);
       gl.bindBuffer(gl.ARRAY_BUFFER,tile.buffer);
       gl.bufferData(gl.ARRAY_BUFFER,segments,gl.STATIC_DRAW);
-      for (const [location,count,offset] of [[0,4,0],[1,3,16]]) {
+      for (const [location,count,offset] of [[0,4,0],[1,4,16]]) {
         gl.enableVertexAttribArray(location);
-        gl.vertexAttribPointer(location,count,gl.FLOAT,false,28,offset);
+        gl.vertexAttribPointer(location,count,gl.FLOAT,false,32,offset);
         gl.vertexAttribDivisor(location,1);
       }
       gl.bindVertexArray(quad);
@@ -229,6 +235,9 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
     tile.ink=null;
     const image=contourLabels(labels);
     if (image) {
+      tile.labelLoops=new Float32Array(4);
+      for (const {x,y,diameter,width} of labels)
+        tile.labelLoops.set([diameter,width],x+y<size?0:2);
       tile.ink=texture(gl,gl.TEXTURE1,gl.LINEAR);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
@@ -283,6 +292,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       pass = gl.getUniformLocation(program, "pass");
       cssScale = gl.getUniformLocation(program, "cssScale");
       pixel = gl.getUniformLocation(program, "pixel");
+      labelLoops = gl.getUniformLocation(program, "labelLoops");
       gl.useProgram(program);
       gl.uniform1i(gl.getUniformLocation(program,"samples"),0);
       gl.uniform1i(gl.getUniformLocation(program,"shoreline"),3);
@@ -406,6 +416,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D,tile.ink);
           gl.uniform1i(pass,2);
+          gl.uniform4fv(labelLoops,tile.labelLoops);
           gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
         }
       }

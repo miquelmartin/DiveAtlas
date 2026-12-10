@@ -40,8 +40,9 @@ it("reconstructs the same rounded crossings on either side of a tile seam and st
     (x<256?west:east).set(x%256,y,96+1.6*(y-98)+4.8*Math.sin((x-254)*.49));
   function crossings(tiles, x) {
     const {segments}=contourGeometry(tiles,14), result=[];
-    for (let i=0;i<segments.length;i+=7) {
-      const [a,b,c,d,shallow,width,source]=segments.subarray(i,i+7);
+    for (let i=0;i<segments.length;i+=8) {
+      const [a,b,c,d,shallow,width,source,diameter]=segments.subarray(i,i+8);
+      expect(diameter).toBe(0);
       if ((a<x)===(c<x)) continue;
       result.push({y:b+(d-b)*(x-a)/(c-a),shallow,width,source});
     }
@@ -56,9 +57,9 @@ it("reconstructs the same rounded crossings on either side of a tile seam and st
     });
     return w;
   }
-  const full=seam(), index=full.find(v=>v.width===3);
+  const full=seam(), index=full.find(v=>v.width===1.5);
   expect(index.shallow).toBeLessThan(100);
-  expect(full.some(v=>v.width===1.25)).toBe(true);
+  expect(full.some(v=>v.width===.625)).toBe(true);
   const y=Math.floor(index.y);
   for (let j=y-2;j<=y+2;j++) {
     west.set(255,j,99,monterey,0);
@@ -77,6 +78,33 @@ it("uses native centres and rejects even a one-pixel ocean-mask hole between ove
   expect(segments(tile,16)).toEqual([]);
 });
 
+it("attaches screen-size fading only to compact wet rings and their own labels", () => {
+  const tile=patch(), tiles=Array(9);
+  tiles[4]=tile;
+  for (let y=65;y<=188;y++) for (let x=63;x<=188;x++) tile.set(x,y,109);
+  tile.set(70,72,91);
+  // The second 100 m contour is just as narrow, but much longer.
+  for (let x=164;x<=181;x++) tile.set(x,180,91);
+  function read() {
+    const {segments,labels}=contourGeometry(tiles,14), diameters=new Set();
+    for (let i=0;i<segments.length;i+=8)
+      diameters.add(segments[i+7]);
+    return {diameters,labels};
+  }
+  const {diameters,labels}=read();
+  expect(labels).toHaveLength(2);
+  expect(labels[0].diameter).toBeCloseTo(Math.SQRT2);
+  expect(labels[0].width).toBe(1.5);
+  expect(labels[1].diameter).toBe(0);
+  expect(diameters).toEqual(new Set([Math.fround(labels[0].diameter),0]));
+  // This hole borders the tiny ring but doesn't cut its marching squares.
+  tile.set(72,73,109,monterey,0);
+  const coastal=read();
+  expect(coastal.labels).toHaveLength(2);
+  expect(coastal.diameters).toEqual(new Set([0]));
+  expect(coastal.labels.every(label=>label.diameter===0)).toBe(true);
+});
+
 it("keeps closely spaced, closed 100 m contours separate around two shallow peaks", () => {
   const tile=patch(), tiles=Array(9);
   tiles[4]=tile;
@@ -85,9 +113,9 @@ it("keeps closely spaced, closed 100 m contours separate around two shallow peak
     tile.set(x,y,Math.min(109,94.25+2*r));
   }
   const {segments:mesh}=contourGeometry(tiles,14),nodes=new Map(),edges=[];
-  for (let i=0;i<mesh.length;i+=7) {
+  for (let i=0;i<mesh.length;i+=8) {
     const a=mesh.slice(i,i+2),b=mesh.slice(i+2,i+4);
-    expect(mesh[i+5]).toBe(3);
+    expect(mesh[i+5]).toBe(1.5);
     for (const [p,q] of [[a,b],[b,a]]) {
       const key=p.toString();
       if (!nodes.has(key)) nodes.set(key,[]);
