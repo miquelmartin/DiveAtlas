@@ -37,6 +37,11 @@ retain their original geometry. A single unoutlined stroke is coloured 20%
 towards white from the lighter adjacent water fill. It follows the current
 colour band without retracing the geometry. Ordinary strokes are 1.25 CSS px
 wide; every fifth is 3 CSS px wide, not darker. Sparse labels give metres.
+Only small, fully closed loops surrounded by valid water fade with zoom.
+Their conservative on-screen diameter (bounding-box diagonal) minus their
+stroke width leaves an estimated opening: at 2 CSS px or less the loop and
+its label are hidden, and by 6 CSS px they are fully visible. Open, branched,
+coastal and tile-clipped contours keep their normal ink.
 Contours stop at holes and source boundaries
 and disappear with the source shading beyond mapped detail. They are model
 isolines, not surveyed or navigational soundings.

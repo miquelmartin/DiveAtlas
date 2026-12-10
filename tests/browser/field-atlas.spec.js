@@ -350,6 +350,51 @@ test.describe("device-resolution shoreline", () => {
   });
 });
 
+test("zoom restores the same closed contour and its label without changing the sampled tile", async ({ page }) => {
+  await mockChartSources(page);
+  const bytes=numeric(-5011), depths=new Float32Array(bytes,0,256*256);
+  for (let y=72;y<=73;y++) for (let x=70;x<=72;x++) depths[y*256+x]=-4992;
+  await page.route("**/ImageServer/exportImage?*",route=>route.fulfill({
+    contentType:"application/octet-stream",body:Buffer.from(bytes),
+  }));
+  await open(page,320,240,[],[]);
+  // Keep the 5,000 m ring at screen centre and stay on XYZ level 3.
+  const centre=[(4+71.5/256)*45-180,
+    Math.atan(Math.sinh(Math.PI*(1-2*(3+73/256)/8)))*180/Math.PI];
+  const go=zoom=>page.evaluate(([center,zoom])=>{chartUnderTest.jumpTo({center,zoom});},[centre,zoom]);
+  const lines=enabled=>page.locator("#field-contours").evaluate((el,on)=>{
+    el.checked=on; el.dispatchEvent(new Event("change"));
+  },enabled);
+  const frame=()=>page.evaluate(()=>new Promise(resolve=>{
+    chartUnderTest.once("render",()=>{
+      const gl=chartUnderTest.getCanvas().getContext("webgl2"), rgba=new Uint8Array(80*60*4);
+      gl.readPixels(gl.drawingBufferWidth/2-40,gl.drawingBufferHeight/2-30,80,60,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+      resolve(rgba.toBase64());
+    });
+    chartUnderTest.triggerRepaint();
+  }));
+  await go(3.49);
+  await expect(page.locator("#field-depth-window")).toHaveText("4,992 – 5,011 m");
+  const plain=Buffer.from(await frame(),"base64");
+  await lines(true);
+  // Beyond the ring's footprint, only its metre label can change pixels.
+  await expect.poll(async()=>{
+    const ink=Buffer.from(await frame(),"base64");
+    let label=0;
+    for (let i=0;i<ink.length;i+=4)
+      if (Math.abs((i/4%80)-40)>10 && Math.abs(plain[i]-ink[i])>4) label++;
+    return label;
+  }).toBeGreaterThan(10);
+  const readable=await frame();
+  await go(2.51);
+  const hidden=await frame();
+  await lines(false);
+  expect(await frame()).toBe(hidden);
+  await lines(true);
+  await go(3.49);
+  await expect.poll(frame).toBe(readable);
+});
+
 test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
   const late = Promise.withResolvers(), longitude = .3515625; // Centre of z9/x256.
   await mockChartSources(page, z => z === 9 ? oceanTile() : new Uint8Array());
