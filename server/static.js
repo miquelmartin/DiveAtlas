@@ -19,7 +19,7 @@ const types = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-export const isVersionedChart = path => /^\/chart\/obstructions\/v\d+-\d{8}\//.test(path);
+export const isVersionedChart = path => /^\/chart\/wreck-dives\/v\d+-\d{8}\//.test(path);
 
 export async function serveStatic(request, root) {
   const headers = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin" };
