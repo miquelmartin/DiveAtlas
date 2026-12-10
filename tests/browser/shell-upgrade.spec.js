@@ -95,7 +95,9 @@ for (const upgrade of [false, true]) {
       await expect(page.getByRole("slider", { name: "Shallow colour limit" })).toBeVisible();
       await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
       await expect(page.getByRole("switch", { name: "Undersea landmarks" })).not.toBeChecked();
+      await expect(page.getByRole("switch", { name: "Wrecks and obstructions" })).not.toBeChecked();
       expect(requests).not.toContain("/chart/undersea-landmarks.json");
+      expect(requests.some(p => p.startsWith("/chart/obstructions/"))).toBe(false);
       await expect(page.locator("#field-exaggerate")).toHaveCount(0);
       await page.keyboard.press("Escape");
       await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");

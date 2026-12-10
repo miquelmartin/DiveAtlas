@@ -1,0 +1,11 @@
+Artificial reefs development sites (F_ARSITE_G)
+Government of the Hong Kong Special Administrative Region, Agriculture, Fisheries and Conservation Department, via CSDI Portal
+live public service accessed 2026-12-10
+Source: https://portal.csdi.gov.hk/geoportal/?datasetId=afcd_rcd_1629267205235_74896
+Accessed: 2026-12-10
+Licence / applicable terms: CSDI Portal Terms and Conditions of Use
+https://portal.csdi.gov.hk/csdi-webpage/doc/TNC?lang=en
+
+Source: Government of the Hong Kong Special Administrative Region and its CSDI Portal; Agriculture, Fisheries and Conservation Department. The Government and relevant organisations own the intellectual property rights in the data. Acknowledge ownership and source in all copies, comply with all CSDI Terms of Use including indemnity and no-warranty provisions. Selected polygon attributes and one-degree footprint cell only, not a government-issued product.
+
+Changes: subset selection, safety screening, normalized labels and fields, conservative identity handling and position generalization. See READ-ME-first.md for definitions and limitations. No endorsement, accuracy, legal-access, navigation or dive-planning assurance. Keep this notice with data from this partition.

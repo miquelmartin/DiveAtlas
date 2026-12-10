@@ -273,7 +273,7 @@ const abort = () => new DOMException("Aborted", "AbortError");
 const cold = Symbol("chart tile not in memory");
 // Share mask/data requests across the renderer and readout without letting a
 // cancelled caller kill a tile another caller still needs.
-function sharedCache(limit) {
+export function sharedCache(limit) {
   const cache = new Map(),
     pending = new Map();
   return {

@@ -638,7 +638,7 @@ export function createFieldAtlas(navigate) {
   by("fit").onclick = () => fit();
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
-  for (const id of ["contours", "landmarks"]) {
+  for (const id of ["contours", "landmarks", "obstructions"]) {
     const control = by(id), key = `diveatlas-layer-${id}`;
     try {
       const saved = localStorage.getItem(key);
@@ -656,6 +656,9 @@ export function createFieldAtlas(navigate) {
       }
     });
   }
+  const reportCredit = () => { by("report-credit").hidden = !by("obstructions").checked; };
+  by("obstructions").addEventListener("change", reportCredit);
+  reportCredit();
   function showLayers(open) {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));

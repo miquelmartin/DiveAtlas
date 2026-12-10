@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
+import { isVersionedChart } from "../server/static.js";
 
 const root = resolve(process.cwd());
 const mimeTypes = {
@@ -28,7 +29,7 @@ createServer(async (request, response) => {
     if ((await stat(filePath)).isDirectory()) filePath = resolve(filePath, "index.html");
     response.writeHead(200, {
       "Content-Type": mimeTypes[extname(filePath)] ?? "application/octet-stream",
-      "Cache-Control": "no-store",
+      "Cache-Control": isVersionedChart(pathname) ? "public, max-age=31536000, immutable" : "no-store",
     });
     createReadStream(filePath).pipe(response);
   } catch {

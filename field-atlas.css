@@ -311,6 +311,9 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   background: var(--paper);
   border: 1px solid var(--rule);
   width: min(250px, calc(100vw - 90px));
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 12px 1px;
   box-shadow: 0 6px 24px #0f352c20;
 }
@@ -382,6 +385,8 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   #field-layer-options [role="switch"]:checked::before { background: ButtonText; }
 }
 #field-layer-options small { color: var(--muted); }
+.field-report-details { max-height: min(45dvh, 310px); overflow-y: auto; overflow-wrap: anywhere; }
+.field-report-details div { margin: 4px 0; }
 .field-screen:has(#field-picker:not([hidden])) #field-notice {
   display: none;
 }
