@@ -521,6 +521,13 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     const bytes = await vectorTile(tileKey(parentTile(t, MASK_MAX_Z)), signal, memoryOnly);
     return masks.get(bytes);
   }
+  async function footprintFor(t, signal) {
+    const mask = await maskFor(t, signal);
+    // At regional scale the land silhouette and depth tile share this path.
+    // Each of these XYZs has its own vector tile, not an overzoomed parent.
+    if (t.z >= 2 && t.z <= 4) return mask.footprint ??= oceanFootprint(mask, t);
+    return oceanFootprint(mask, t);
+  }
   // A saved catalog can identify saved bytes. Never use a year-old object ID for a new export.
   async function liveRegistration(signal, epoch) {
     const result = await liveRegistry.get("live", signal, async (s) => {
@@ -575,7 +582,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     const registering = Promise.allSettled([registration(interest.signal)]);
     let shore, catalogResult;
     try {
-      shore = oceanFootprint(await maskFor(t, signal), t);
+      shore = await footprintFor(t, signal);
       if (!shore) return null;
       [catalogResult] = await registering;
     } finally {
@@ -626,6 +633,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
   });
   return {
     vectorTile,
+    footprintFor,
     depthTile: (tile, signal) => renderTile(tile, signal, true),
     sources: {
       [id]: {
