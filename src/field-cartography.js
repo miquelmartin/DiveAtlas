@@ -8,6 +8,7 @@ import {
 } from "../vendor/maplibre-gl.mjs";
 import { Pbf } from "../vendor/field-vector.js";
 import { createBathymetryProvider } from "./field-bathymetry.js";
+import { viewportDepthLayer } from "./field-depth-layer.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
@@ -155,7 +156,7 @@ const gridMetres = new Intl.NumberFormat(undefined, {
   style: "unit", unit: "meter", maximumSignificantDigits: 2,
 });
 
-function addChartScale(map) {
+function addChartScale(map, viewportPending) {
   const scale = new ScaleControl({ unit: "metric" });
   const row = document.createElement("div");
   row.className = "field-scale-row";
@@ -173,7 +174,7 @@ function addChartScale(map) {
   message.className = "visually-hidden";
   message.textContent = "Loading map tiles";
   let visible = false, lost = false, frame = 0, timer = 0;
-  const loading = () => visible && !document.hidden && !lost && !map.areTilesLoaded();
+  const loading = () => visible && !document.hidden && !lost && (viewportPending() || !map.areTilesLoaded());
   function update() {
     if (!loading()) {
       clearTimeout(timer);
@@ -217,7 +218,7 @@ function addChartScale(map) {
     scale.onRemove();
     row.remove();
   });
-  return grid;
+  return { grid, updateLoading: update };
 }
 
 export function chartMap(container) {
@@ -357,7 +358,8 @@ function installBase(map, scheme) {
 }
 
 export function attachChart(map, status, { deferDetail = false } = {}) {
-  const grid = addChartScale(map);
+  let relativePending = false, relativeFailed = false;
+  const { grid, updateLoading } = addChartScale(map, () => relativePending);
   let failedWorld = false,
     lost = false,
     ready = false;
@@ -373,6 +375,27 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     readout = "",
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
+  const toggle = document.getElementById("field-exaggerate");
+  const relative = viewportDepthLayer(map, ocean, (pending, failed) => {
+    if (pending !== relativePending) {
+      relativePending = pending;
+      updateLoading();
+    }
+    if (failed !== relativeFailed) {
+      relativeFailed = failed;
+      updateStatus();
+    }
+  });
+  function updateDepthLayers() {
+    if (!ready || lost) return;
+    const enabled = oceanVisible && toggle.checked;
+    for (const { id } of ocean.layers)
+      map.setLayoutProperty(id, "visibility", oceanVisible && !enabled ? "visible" : "none");
+    if (enabled && !map.getLayer(relative.id)) map.addLayer(relative, "osm-streams");
+    else if (!enabled && map.getLayer(relative.id)) map.removeLayer(relative.id);
+    updateStatus();
+  }
+  toggle.addEventListener("change", updateDepthLayers);
   const osmScheme = `field-osm${++nextChart}`;
   addProtocol(osmScheme, async ({ url }, { signal }) => {
     const path = new URL(url).pathname.slice(1);
@@ -404,9 +427,8 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
       warnings.push("Detailed basemap tiles unavailable");
     if (
       oceanVisible &&
-      [...oceanFailures.values()].some((t) =>
-        tileVisible(map, t, ocean.sources[ocean.layers[0].source].maxzoom),
-      )
+      (toggle.checked ? relativeFailed : [...oceanFailures.values()].some((t) =>
+        tileVisible(map, t, ocean.sources[ocean.layers[0].source].maxzoom)))
     )
       warnings.push("Some bathymetry tiles unavailable");
     if (!lost && oceanVisible && readoutAt === "unavailable") warnings.push(readout);
@@ -502,8 +524,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     }
     if (showOcean !== oceanVisible) {
       oceanVisible = showOcean;
-      for (const { id } of ocean.layers)
-        map.setLayoutProperty(id, "visibility", showOcean ? "visible" : "none");
+      updateDepthLayers();
     }
     cancelReading();
     if (!showOcean || keepPanReading !== true) clearReading();
@@ -572,6 +593,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     }, Math.max(0, nextPanSample - performance.now()));
   });
   map.on("webglcontextlost", () => {
+    if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
     panning = false;
     cancelReading();
@@ -581,6 +603,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.on("webglcontextrestored", () => {
     const restore = () => {
       lost = false;
+      updateDepthLayers();
       update();
     };
     if (map.isStyleLoaded()) restore();
@@ -590,6 +613,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   window.addEventListener("online", update);
   map.once("remove", () => {
     cancelReading();
+    toggle.removeEventListener("change", updateDepthLayers);
     window.removeEventListener("offline", update);
     window.removeEventListener("online", update);
     removeProtocol(osmScheme);

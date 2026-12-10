@@ -12,6 +12,13 @@ The worldwide layer is an on-demand visualization of **numeric seabed grids**, n
 
 ## Registration, transport and limits
 
+**Layers → Exagerated depths** is off by default. Turn it on to compare the
+water currently on screen: the shallowest displayed cell uses the light end of
+the chart palette and the deepest uses the dark end, even in sub-metre relief.
+The colours adjust together as the view or its available tiles change. One
+depth stays a single light colour; land and missing data remain unshaded.
+Only the colours change, not the centre depth, grid spacing, or mapped detail.
+
 The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?id=c876e3c96a8642ab8557646a3b4fa0ff) points to the [NCEI numeric ImageServer](https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer). Its default mosaic contains overviews and **mixed, unharmonized** vertical datums. DiveAtlas does **not** report the default mosaic as one datum. A bounded catalog query verifies the named primary grids and their spacing and resolves current object IDs; each [exportImage](https://developers.arcgis.com/rest/services-reference/enterprise/export-image/) locks to one raster. No API key, account, private proxy, hosted infrastructure, preload of an entire ocean, remote JavaScript or paid plan.
 
 * Each XYZ tile corresponds to the outer edges of a 256×256 EPSG:3857 image. Float32 signed elevation in metres is fetched as BIP with a trailing MSB-first validity bit per pixel (**270,336 bytes**). Samples are pixel-centred, west-to-east, north-to-south. The server reprojects/subsamples; nearest-neighbour export avoids inventing detail when zoomed in. Small-scale overviews can be much coarser than the source grid. A valid negative elevation becomes a positive depth below its *own* datum; zero, positive elevation, invalid/sentinel values and unavailable sources do not become depths.

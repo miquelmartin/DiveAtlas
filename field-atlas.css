@@ -279,6 +279,45 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   text-align: left;
   max-width: min(310px, 80vw);
 }
+.field-lower-tools {
+  position: absolute;
+  left: 16px;
+  bottom: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.field-lower-tools > * { pointer-events: auto; }
+.field-screen .field-lower-tools #field-chart-warning { position: static; }
+.field-layers {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 5px;
+}
+.field-screen #field-layers {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+}
+#field-layer-options {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  padding: 0 12px 9px;
+  box-shadow: 0 6px 24px #0f352c20;
+}
+#field-layer-options label {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#field-layer-options small { color: var(--muted); }
 .field-screen:has(#field-picker:not([hidden])) #field-notice {
   display: none;
 }
@@ -821,17 +860,17 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   }
   #field-chooser {
     display: block;
-    left: 12px;
-    bottom: 89px;
-    width: min(254px, calc(100% - 76px));
+    position: static;
+    width: min(254px, calc(100vw - 76px));
     padding: 8px 12px;
     z-index: 1;
-    max-height: 45%;
+    max-height: 36dvh;
     overflow: auto;
   }
+  .field-lower-tools { left: 12px; }
   .field-screen #field-chart-warning {
     left: 12px;
-    max-width: min(162px, 45%);
+    max-width: min(200px, calc(100vw - 80px));
     padding: 6px 8px;
   }
   #field-picker,

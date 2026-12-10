@@ -633,6 +633,18 @@ export function createFieldAtlas(navigate) {
   by("plus").onclick = () => map?.zoomIn({ duration: 200 });
   by("minus").onclick = () => map?.zoomOut({ duration: 200 });
   by("fit").onclick = () => fit();
+  const layers = by("layers"), options = by("layer-options");
+  function showLayers(open) {
+    options.hidden = !open;
+    layers.setAttribute("aria-expanded", String(open));
+  }
+  layers.onclick = () => showLayers(options.hidden);
+  document.addEventListener("pointerdown", event => {
+    if (!options.hidden && !layers.parentNode.contains(event.target)) showLayers(false);
+  });
+  layers.parentNode.addEventListener("focusout", event => {
+    if (!layers.parentNode.contains(event.relatedTarget)) showLayers(false);
+  });
   document.addEventListener("keydown", (event) => {
     if (
       !document.body.classList.contains("field-home") ||
@@ -640,7 +652,10 @@ export function createFieldAtlas(navigate) {
     )
       return;
     if (event.key === "Escape") {
-      if (!detail.hidden) closeDetail();
+      if (!options.hidden) {
+        showLayers(false);
+        layers.focus();
+      } else if (!detail.hidden) closeDetail();
       else if (!picker.hidden) closePicker();
       else closeChoice();
     }
@@ -712,7 +727,7 @@ export function createFieldAtlas(navigate) {
             "WebGL 2 chart unavailable on this device. Use Find to explore your logbook.";
           warning.hidden = false;
           by("chart-status").textContent = warning.textContent;
-          for (const control of ["plus", "minus", "fit"])
+          for (const control of ["plus", "minus", "fit", "layers"])
             by(control).disabled = true;
           sync();
           return;
