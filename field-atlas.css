@@ -522,6 +522,7 @@
 }
 #field-detail table {
   border-collapse: collapse;
+  table-layout: fixed;
   font-size: 12px;
   color: var(--ink);
   width: 100%;
@@ -530,10 +531,71 @@
 #field-detail td {
   background: transparent;
   color: inherit;
-  padding: 5px;
+  padding: 0;
   border-bottom: 1px solid var(--rule);
   text-align: left;
 }
+#field-detail th {
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: inherit;
+}
+#field-detail thead th:first-child { width: 34%; }
+#field-detail th button {
+  width: 100%;
+  min-height: 36px;
+  padding: 3px 2px;
+  background: transparent;
+  border: 0;
+  font: 650 1em/1.2 "Segoe UI", Arial, sans-serif;
+  text-align: left;
+}
+#field-detail th button:hover, #field-detail th[aria-sort] { background: #eaf0e7; }
+#field-detail th[aria-sort] { box-shadow: inset 0 -2px #466e60; }
+.field-sort-arrow { color: var(--muted); }
+#field-detail tbody th { padding: 5px 3px; line-height: 1.2; overflow-wrap: anywhere; }
+#field-detail tbody th strong, #field-detail tbody th small { display: block; }
+#field-detail tbody th small { font-weight: 400; color: var(--muted); }
+#field-detail td {
+  position: relative;
+  isolation: isolate;
+  padding: 4px;
+  height: 37px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.field-cell-bar { position: absolute; z-index: -1; inset: 1px 2px; pointer-events: none; }
+.field-cell-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 var(--start);
+  width: var(--length);
+  background: #d2e3d9;
+  border-right: 1px solid #6a9386;
+  box-sizing: border-box;
+}
+.field-cell-bar.negative::before {
+  background: repeating-linear-gradient(135deg, #d2e3d9 0 3px, #c1d5ca 3px 4px);
+  border: 0;
+  border-left: 1px solid #6a9386;
+}
+.field-cell-bar.signed::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 min(var(--origin), calc(100% - 1px));
+  border-left: 1px dashed #4b6c61;
+}
+.field-cell-bar.zero::before {
+  top: 50%;
+  left: clamp(0px, calc(var(--origin) - 2px), calc(100% - 4px));
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border: 0;
+  background: #467a6c;
+}
+#field-detail #field-comparison-scales { margin-top: 10px; font-size: 11px; }
 #field-detail-back,
 #field-picker-back,
 #field-picker header small,
@@ -790,4 +852,5 @@
   #field-detail table {
     font-size: 13px;
   }
+  #field-detail th button { min-height: 44px; }
 }

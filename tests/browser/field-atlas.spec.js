@@ -484,6 +484,87 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
   );
 });
 
+for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
+  test.describe(`comparison table on ${device}`, () => {
+    test.use({ hasTouch: device === "phone" });
+    test("sorts only selected rows and shades raw values from zero", async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 850 });
+      const api = await mockCloud(page);
+      fixture(api, sites, [0, 1, 2, 0, 3]);
+      const ds = api.backup.data.dives;
+      [
+        ["Wall 2", 32, 2521, 4.5],
+        ["Cove", 8.5, 2522, -1.5],
+        ["Wall 10", 20, 1620, 0],
+        ["Wall 2", null, null, null],
+        ["Not selected", 99, 9000, 38],
+      ].forEach(([site, maxDepth, durationSeconds, minTemperature], i) =>
+        Object.assign(ds[i], { site, maxDepth, durationSeconds, minTemperature }));
+      await page.goto("/");
+      await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
+      await page.locator("#field-find").click();
+      const checks = page.locator("#field-rows input");
+      for (let i = 0; i < 4; i++) await checks.nth(i).check();
+      await page.locator("#field-open-detail").click();
+      const detail = page.locator("#field-detail");
+      const table = detail.getByRole("table", { name: /side by side/i });
+      const numbers = table.getByRole("rowheader").locator("small");
+      const sort = (label) => table.getByRole("button", { name: new RegExp(`^${label}:`) });
+      const profile = await detail.locator("svg").elementHandle();
+      const measurements = () => table.locator("tbody tr").evaluateAll(rows =>
+        Object.fromEntries(rows.map(row => {
+          const bar = row.cells[3].querySelector(".field-cell-bar");
+          const number = row.cells[0].querySelector("small").textContent;
+          if (!bar) return [number, null];
+          const style = getComputedStyle(bar, "::before"), width = bar.getBoundingClientRect().width;
+          return [number,
+            [parseFloat(style.left) / width, parseFloat(style.width) / width]];
+        })));
+      const before = await measurements();
+      expect(before["#127"][0]).toBe(0);
+      expect(before["#127"][1]).toBeCloseTo(0.25, 2);
+      expect(before["#128"][0]).toBeCloseTo(0.25, 2);
+      expect(before["#128"][1]).toBeCloseTo(0.75, 2);
+      await expect(table.getByRole("row").filter({ hasText: "#125" }).getByText("Not recorded")).toHaveCount(3);
+      await expect(table.getByRole("row").filter({ hasText: "#126" })).toContainText("0 °C");
+      await expect(detail.locator("#field-comparison-scales")).toContainText("Min. temp.: -1.5 °C to 4.5 °C");
+
+      for (const [label, firstDirection, first, second] of [
+        ["Max depth", "ascending", [127,126,128,125], [128,126,127,125]],
+        ["Dive", "ascending", [127,125,128,126], [126,128,125,127]],
+        ["Duration", "descending", [127,128,126,125], [126,128,127,125]],
+        ["Min. temp.", "descending", [128,126,127,125], [127,126,128,125]],
+      ]) {
+        const button = sort(label);
+        if (device === "phone") await button.tap();
+        else await button.click();
+        await expect(button.locator("..")).toHaveAttribute("aria-sort", firstDirection);
+        await expect(numbers).toHaveText(first.map(n => `#${n}`));
+        await button.press(device === "phone" ? "Space" : "Enter");
+        await expect(numbers).toHaveText(second.map(n => `#${n}`));
+        await expect(button).toBeFocused();
+        await expect(table.locator("[aria-sort]")).toHaveCount(1);
+      }
+      expect(await measurements()).toEqual(before);
+      expect(await profile.evaluate(svg => svg.isConnected)).toBe(true);
+      expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await table.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`comparison-${device}.png`) });
+
+      if (device === "phone") await page.locator("#field-detail-back").click();
+      await expect(page.locator("#field-rows strong")).toHaveText(ds.map(d => d.site));
+      await expect(page.locator("#field-rows input:checked")).toHaveCount(4);
+      // Only a zero and an absent reading remain: no arbitrary temperature span.
+      await checks.nth(0).uncheck();
+      await checks.nth(1).uncheck();
+      await page.locator("#field-open-detail").click();
+      await expect(detail.locator("#field-comparison-scales")).toContainText("Min. temp.: 0 °C");
+      await expect(table.locator(".signed.zero")).toHaveCount(1);
+      await expect(detail.locator(".field-series")).toHaveText(["Wall 10", "Wall 2"]);
+    });
+  });
+}
+
 test("phone marker choices keep the map on screen; only explicit Find opens full-screen search", async ({
   page,
 }, info) => {
