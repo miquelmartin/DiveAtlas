@@ -89,7 +89,7 @@ for (const upgrade of [false, true]) {
       await page.reload();
       expect((await world).fromServiceWorker()).toBe(true);
       await page.getByRole("button", { name: "Layers", exact: true }).click();
-      await expect(page.getByRole("switch", { name: "Fit to view" })).toBeChecked();
+      await expect(page.getByRole("switch", { name: "Fit depth range to view" })).toBeChecked();
       await expect(page.locator("#field-depth-window")).toHaveText("No visible depths");
       await expect(page.getByRole("slider", { name: "Deep colour limit" })).toBeDisabled();
       await expect(page.getByRole("slider", { name: "Shallow colour limit" })).toBeVisible();
