@@ -169,7 +169,8 @@ export async function measureCoastalZoom(page, origin) {
     () =>
       window.benchMap?.getLayer("field-bathymetry") &&
       benchMap.loaded() &&
-      document.querySelectorAll(".field-pin").length === 63,
+      document.querySelector("#field-sites").textContent === "63 mapped sites" &&
+      document.querySelector(".field-pin"),
   );
   console.log(
     await page.evaluate(async () => {

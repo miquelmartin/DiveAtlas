@@ -8,6 +8,7 @@ import {
   siteMarker,
 } from "./field-cartography.js";
 import { drawFieldProfile } from "./field-profile.js";
+import { flagInView, groupFlags, sailEnd } from "./field-flags.js";
 
 const by = (id) => document.getElementById(`field-${id}`);
 const mobile = matchMedia("(max-width:760px)");
@@ -167,6 +168,7 @@ export function createFieldAtlas(navigate) {
     detail = by("detail"),
     chooser = by("chooser");
   const accountDialog = by("account-dialog"),
+    siteDialog = by("sites-dialog"),
     settings = by("settings-dialog");
   const picks = new Set(),
     markers = new Map();
@@ -321,40 +323,89 @@ export function createFieldAtlas(navigate) {
     chooser.querySelector("input")?.focus({ preventScroll: true });
   }
   function paintMarkers() {
-    for (const [k, marker] of markers) {
-      const g = groups.get(k),
-        el = marker.getElement();
-      if (!el) continue;
-      const picked = g.dives.some((d) => picks.has(d.id));
-      el.setAttribute("aria-pressed", String(picked));
+    for (const { marker, sites } of markers.values()) {
+      const el = marker.getElement();
+      const picked = sites.some(g => g.dives.some(d => picks.has(d.id)));
+      el.classList.toggle("picked", picked);
+      if (sites.length === 1) el.setAttribute("aria-pressed", String(picked));
+      else el.setAttribute("aria-description", picked ? "Contains selected dives. Show sites." : "Show sites.");
     }
   }
-  function rebuildMarkers() {
+  function activateFlag(event) {
+    event.stopPropagation();
+    const hit = hitFlag(event), { sites, count } = markers.get(hit.dataset.flag);
+    if (hit !== event.currentTarget) hit.focus({ preventScroll: true });
+    if (sites.length === 1) return pickGroup(sites[0], hit);
+    closeChoice();
+    by("sites-caption").textContent = `${sites.length} sites · ${count} dives. Choose a site.`;
+    const options = by("site-options");
+    options.replaceChildren();
+    for (const g of [...sites].sort((a, b) => siteOrder.compare(a.label, b.label))) {
+      const button = text("button", g.label, options);
+      button.type = "button";
+      text("small", `${g.dives.length} ${g.dives.length === 1 ? "dive" : "dives"}`, button);
+      button.onclick = () => {
+        siteDialog.close();
+        pickGroup(g, hit);
+      };
+    }
+    siteDialog.showModal();
+    options.firstElementChild.focus();
+  }
+  siteDialog.querySelector("header button").onclick = () => siteDialog.close();
+
+  function layoutMarkers() {
     if (!map) return;
-    for (const marker of markers.values()) marker.remove();
-    markers.clear();
+    const center = map.getCenter().lng, container = map.getContainer();
+    const viewport = [0, 0, container.clientWidth, container.clientHeight];
+    const visible = [], outside = [];
     for (const g of groups.values()) {
+      const [lng, lat] = g.coords;
+      const point = map.project([lng + 360 * Math.round((center - lng) / 360), lat]);
+      const flag = { x: point.x, y: point.y, sites: [g], count: g.dives.length };
+      (flagInView(flag, viewport) ? visible : outside).push(flag);
+    }
+    const keep = new Set();
+    const focused = markers.get(document.activeElement?.dataset.flag)?.sites[0];
+    let focusTarget, changed = false;
+    for (const { sites, count } of [...groupFlags(visible), ...outside]) {
+      const key = JSON.stringify(sites.map(g => g.key));
+      keep.add(key);
+      if (markers.has(key)) continue;
+      changed = true;
+      const combined = sites.length > 1;
+      const label = combined ? `${sites.length} sites` : sites[0].label;
       const content = by("flag-template").content.firstElementChild.cloneNode(true);
-      const count = g.dives.length;
-      content.dataset.site = g.key;
-      content.title = g.label;
-      content.setAttribute("aria-label", `${g.label}, ${count} ${count === 1 ? "dive" : "dives"}`);
-      content.querySelector(".pin-label").textContent = g.label;
+      content.dataset.flag = key;
+      content.classList.toggle("combined", combined);
+      content.title = combined ? `${label}, ${count} dives · Show sites` : label;
+      content.setAttribute("aria-label", `${label}, ${count} ${count === 1 ? "dive" : "dives"}`);
+      if (combined) content.setAttribute("aria-haspopup", "dialog");
+      content.querySelector(".pin-label").textContent = label;
       if (count > 1) {
-        const end = 9 + String(count).length * 6;
-        content.querySelector(".flag-sail").setAttribute("d", `M0 -20H${end + 3}L${end} -14l3 7H0Z`);
+        const end = sailEnd(count);
+        content.querySelector(".flag-sail").setAttribute("d", `M0 -20H${end}l-3 6 3 7H0Z`);
         content.querySelector("text").textContent = count;
       }
-      const marker = siteMarker(map, g.coords, content);
-      content.onclick = (event) => {
-        event.stopPropagation();
-        const hit = hitFlag(event);
-        if (hit !== content) hit.focus({ preventScroll: true });
-        pickGroup(groups.get(hit.dataset.site), hit);
-      };
-      markers.set(g.key, marker);
+      const marker = siteMarker(map, sites[0].coords, content);
+      content.onclick = activateFlag;
+      markers.set(key, { marker, sites, count });
+      if (focused && sites.includes(focused)) focusTarget = content;
     }
-    paintMarkers();
+    for (const [key, { marker }] of markers) {
+      if (keep.has(key)) continue;
+      marker.remove();
+      markers.delete(key);
+    }
+    if (changed) paintMarkers();
+    focusTarget?.focus({ preventScroll: true });
+  }
+  function rebuildMarkers() {
+    if (siteDialog.open) siteDialog.close();
+    by("site-options").replaceChildren();
+    for (const { marker } of markers.values()) marker.remove();
+    markers.clear();
+    layoutMarkers();
   }
   function filtered() {
     const query = by("query").value.trim().toLowerCase();
@@ -632,7 +683,13 @@ export function createFieldAtlas(navigate) {
           return;
         }
         enableDetail = attachChart(map, by("chart-status"), { deferDetail: true });
-        map.on("moveend", summary);
+        map.on("moveend", () => { layoutMarkers(); summary(); });
+        map.on("touchstart", event => {
+          // A tap on the site-list button is not the first half of a map double-tap.
+          const touch = event.originalEvent;
+          if (touch.touches.length === 1 && touch.target.closest(".field-pin.combined"))
+            event.preventDefault();
+        });
         map.on("click", closeChoice);
         rebuildMarkers();
       }

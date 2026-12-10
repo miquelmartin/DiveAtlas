@@ -707,8 +707,8 @@ test.describe("borderless focus", () => {
   });
 });
 
-test("overlapping survey flags resolve to their own sites and keep the total when partly selected", async ({ page }) => {
-  const places = [["Shelf", -121.9531, 36.5445], ["Arch", -121.9507, 36.5448]];
+test("overlapping touch targets of separate flags resolve to their own sites and retain counts", async ({ page }) => {
+  const places = [["Shelf", -121.9531, 36.5445], ["Arch", -121.9570, 36.5448]];
   await open(page, 980, 650, places, [...Array(12).fill(0), 1]);
   const shelf = page.getByRole("button", { name: "Shelf, 12 dives", exact: true });
   const arch = page.getByRole("button", { name: "Arch, 1 dive", exact: true });
@@ -743,6 +743,71 @@ test("overlapping survey flags resolve to their own sites and keep the total whe
   await expect(arch.locator(".pin-label")).toBeVisible();
   await expect(arch.locator(".flag-ring")).toBeHidden();
   await expect(arch).toHaveCSS("outline-style", "none");
+});
+
+test("a summary reveals its sites, preserves a partial selection and splits only after zoom settles", async ({ page }) => {
+  await open(page, 980, 650, [
+    ["Outer Shelf", -121.9555, 36.5485], ["Low Arch", -121.9521, 36.5487], ["Kelp Garden", -121.941, 36.551],
+  ], [...Array(12).fill(0), 1, 1, 1, 2]);
+  const combined = page.getByRole("button", { name: "2 sites, 15 dives", exact: true });
+  const separate = page.getByRole("button", { name: "Kelp Garden, 1 dive", exact: true });
+  await expect(page.locator(".field-pin")).toHaveCount(2);
+  await expect(separate).toBeVisible();
+  await expect(combined.locator("svg text")).toHaveText("15");
+  await combined.press("Enter");
+  const list = page.getByRole("dialog", { name: "Sites at this flag" });
+  await expect(list.getByRole("button", { name: "Low Arch 3 dives" })).toBeFocused();
+  await list.getByRole("button", { name: "Outer Shelf 12 dives" }).click();
+  await expect(page.locator("#field-picker-title")).toHaveText("Outer Shelf");
+  await expect(page.locator("#field-rows input")).toHaveCount(12);
+  await page.locator("#field-rows input").first().check();
+  await page.keyboard.press("Escape");
+  await expect(combined).toBeFocused();
+  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+  await expect(page.locator("#field-count")).toHaveText("16 dives in view");
+  const during = await page.evaluate(async () => {
+    const fixed = document.querySelector('[aria-label="Kelp Garden, 1 dive"]');
+    let intact = true;
+    const subscription = chartUnderTest.on("zoom", () => {
+      intact &&= document.querySelectorAll(".field-pin").length === 2;
+    });
+    const done = chartUnderTest.once("moveend");
+    chartUnderTest.easeTo({ zoom: 13.4, duration: 250, essential: true });
+    await done;
+    subscription.unsubscribe();
+    return intact && fixed.isConnected;
+  });
+  expect(during).toBe(true);
+  const shelf = page.getByRole("button", { name: "Outer Shelf, 12 dives" });
+  await expect(combined).toHaveCount(0);
+  await expect(page.locator(".field-pin")).toHaveCount(3);
+  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf.locator("svg text")).toHaveText("12");
+  await page.evaluate(() => chartUnderTest.jumpTo({ zoom: 11 }));
+  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+});
+
+test.describe("touch summary", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("coincident sites remain reachable at maximum zoom without changing same-site selection", async ({ page }) => {
+    await open(page, 375, 740, [["Wall", -122, 36.6], ["Reef", -122, 36.6], ["Arch", -121.9996, 36.6]], [0, 0, 1, 2]);
+    await expect(page.getByRole("button", { name: "3 sites, 4 dives", exact: true })).toBeVisible();
+    await page.evaluate(() => chartUnderTest.jumpTo({ zoom: chartUnderTest.getMaxZoom() }));
+    await expect(page.getByRole("button", { name: "Arch, 1 dive", exact: true })).toBeInViewport();
+    const summary = page.getByRole("button", { name: "2 sites, 3 dives", exact: true });
+    await summary.tap();
+    const list = page.getByRole("dialog", { name: "Sites at this flag" });
+    await list.getByRole("button", { name: "Reef 1 dive" }).tap();
+    await expect(list).toBeHidden();
+    await expect(page.locator("#field-explore b")).toHaveText("1");
+    await summary.tap();
+    await list.getByRole("button", { name: "Wall 2 dives" }).tap();
+    await expect(page.locator("#field-chooser header strong")).toHaveText("Wall");
+    await expect(page.locator("#field-chooser input")).toHaveCount(2);
+    await page.locator("#field-chooser input").first().check();
+    await expect(page.locator("#field-explore b")).toHaveText("2");
+    await expect(summary.locator("svg text")).toHaveText("3");
+  });
 });
 
 test("selection controls, pins and depth plots inherit the same Field Atlas accents", async ({ page }) => {
@@ -894,6 +959,8 @@ test("fitting and selecting visible sites works across the date line; polar dive
         chartUnderTest.getBounds().getWest(),
     ),
   ).toBeLessThan(2);
+  await page.evaluate(() => chartUnderTest.jumpTo({ center: [180, 12], zoom: 7 }));
+  await expect(page.getByRole("button", { name: "2 sites, 2 dives", exact: true })).toBeVisible();
   await expect(page.locator("#field-notice")).toContainText("85.05");
   await page.locator("#field-area").click();
   await expect(page.locator("#field-picked")).toHaveText("2 selected");

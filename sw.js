@@ -12,6 +12,7 @@ const APP_SHELL = [
   "./src/field-bathymetry.js",
   "./src/public-chart-cache.js",
   "./src/field-atlas.js",
+  "./src/field-flags.js",
   "./src/field-cartography.js",
   "./src/field-profile.js",
   "./manifest.webmanifest",

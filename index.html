@@ -163,6 +163,7 @@
                   <circle r="5.1" stroke="currentColor" stroke-width="1.3"/>
                 </g>
                 <path d="M0 0V-20" stroke="var(--paper)" stroke-width="3.6" stroke-linecap="round"/>
+                <path class="flag-stack" d="M0 -7h12l-3 3 2 2H0Z" fill="currentColor" stroke="var(--paper)" stroke-width="1.35" stroke-linejoin="round"/>
                 <path class="flag-sail" d="M0 -19 Q6 -20 13 -17 L9 -13 13 -10 Q6 -12 0 -10Z" fill="currentColor" stroke="var(--paper)" stroke-width="1.35" stroke-linejoin="round"/>
                 <path d="M0 0V-20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                 <circle class="flag-foot" r="2.3" fill="currentColor" stroke="var(--paper)" stroke-width="1.2"/>
@@ -254,6 +255,10 @@
         </div>
       </section>
     </main>
+    <dialog id="field-sites-dialog" class="field-dialog" aria-labelledby="field-sites-heading">
+      <header><h2 id="field-sites-heading">Sites at this flag</h2><button type="button" aria-label="Close site list">×</button></header>
+      <p id="field-sites-caption"></p><div id="field-site-options"></div>
+    </dialog>
     <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
       <section class="account-panel" aria-label="Microsoft account and cloud library">
         <p id="account-status" aria-live="polite">Checking sign-in...</p>

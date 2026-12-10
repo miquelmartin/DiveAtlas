@@ -297,10 +297,11 @@
   letter-spacing: -0.2px;
   font-variant-numeric: tabular-nums;
 }
-.field-pin[aria-pressed="false"] .flag-ring {
+.field-pin:not(.picked) .flag-ring,
+.field-pin:not(.combined) .flag-stack {
   display: none;
 }
-.field-screen .field-pin[aria-pressed="true"] {
+.field-screen .field-pin.picked {
   color: var(--field-accent);
 }
 .field-screen .field-pin:focus-visible {
@@ -321,7 +322,7 @@
   paint-order: stroke fill;
   pointer-events: none;
 }
-.field-pin[aria-pressed="true"] .pin-label,
+.field-pin.picked .pin-label,
 .field-pin:focus-visible .pin-label {
   display: block;
 }
@@ -637,6 +638,22 @@
 }
 .field-dialog h2 {
   font-size: 25px;
+}
+#field-site-options {
+  display: grid;
+  gap: 4px;
+}
+#field-site-options button {
+  min-height: 44px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+#field-site-options small {
+  white-space: nowrap;
+  color: var(--muted);
 }
 .field-dialog h3 {
   font-size: 16px;

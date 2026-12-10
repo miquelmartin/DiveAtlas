@@ -4,7 +4,7 @@ DiveAtlas is a cloud-backed, private dive log for Shearwater-style UDDF 3.2 expo
 
 ## Features
 
-- Field Atlas opens on your own mapped sites. Each survey flag marks a site at the foot of its stem; a number on the pennant means multiple dives share that site. A ring at the foot marks a site with selected dives. **Find dives** also includes unmapped records. Select individual dives or the visible area and **Explore** their recorded profiles and facts. On phones, tapping a flag leaves the chart in view.
+- Field Atlas opens on your own mapped sites. A survey flag marks a site at the foot of its stem. Where flags would overlap, a double pennant represents several sites; its number is their total **dives**, not sites. Activate it to choose a site, or zoom in to separate nearby flags. Sites at identical coordinates remain available in the list. A ring marks a flag with selected dives. **Find dives** also includes unmapped records. Select individual dives or the visible area and **Explore** their recorded profiles and facts.
 - In **Explore → Side by side**, select any column heading to sort, then select it again to reverse. Pale bars compare depth, duration, and temperature within the selection; negative temperatures extend left of zero. Missing readings have no bar and sort last in either direction. Sorting the table does not reorder the profiles.
 - Keyboard navigation uses filled controls, underlined labels, and map or chart markers instead of focus borders. Clicking or tapping does not draw a focus ring.
 - Lagoon teal marks selected dives and primary actions. For up to three profiles the legend follows each line’s solid, dashed or dotted pattern; for larger selections the pale teal band shows the depth range and the dark line shows the median.
