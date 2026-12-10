@@ -23,7 +23,10 @@ const sourceFile = (name) => rev
 const html = `<link rel="stylesheet" href="/vendor/maplibre-gl.css">
   <div id="map" style="position:fixed;inset:0"></div>
   <div><strong id="field-depth-title"></strong><small id="field-chart-status"></small></div>
-  <p id="field-chart-warning" hidden></p><i id="field-reticle"><span id="field-sounding"></span></i>`;
+  <p id="field-chart-warning" hidden></p><i id="field-reticle"><span id="field-sounding"></span></i>
+  <div hidden id="field-depth-band"><input id="field-exaggerate" type="checkbox">
+  <input id="field-shallow" type="range"><input id="field-deep" type="range"><input id="field-contours" type="checkbox">
+  <span id="field-depth-window"></span><button id="field-fit-depths"></button></div>`;
 
 // No account, logbook, or analytics. Live/record use the normal browser HTTP cache.
 const server = createServer(async (req, res) => {
@@ -107,7 +110,8 @@ async function measure({ step, x, y, zoom, delta }) {
   });
   const render = () => {
     const ids = chart.style.tileManagers[id]?.getVisibleCoordinates() ?? [];
-    if (!ids.length) return;
+    const coverage = chart.getLayer(id)?.implementation?.getCoverage();
+    if (!(coverage?.keys.size ?? ids.length)) return;
     if (first === undefined) {
       // Only real deep-water colours in these fixtures have this dark blue signature.
       // Read the delivered WebGL frame, not the numerical label or a network completion.
@@ -124,15 +128,14 @@ async function measure({ step, x, y, zoom, delta }) {
         if (first !== undefined) break;
       }
     }
-    if (first === undefined || full !== undefined || !chart.isSourceLoaded(id)) return;
+    if (first === undefined || full !== undefined || !(coverage?.loaded ?? chart.isSourceLoaded(id))) return;
     // At these north-up, non-wrapping views every visible XYZ must be rendered at target zoom.
     const b = chart.getBounds(), nw = xyz(b.getWest(), b.getNorth(), zoom),
       se = xyz(b.getEast(), b.getSouth(), zoom);
-    const target = new Set(ids.filter((v) => v.canonical.z === zoom)
-      .map((v) => `${v.canonical.x}/${v.canonical.y}`));
+    const target = coverage?.keys ?? new Set(ids.map(({canonical:t}) => `${t.z}/${t.x}/${t.y}`));
     for (let col = nw.x; col <= se.x; col++)
       for (let row = nw.y; row <= se.y; row++)
-        if (!target.has(`${col}/${row}`)) return;
+        if (!target.has(`${zoom}/${col}/${row}`)) return;
     full = performance.now() - start;
   };
   if (step === "interrupted") {
@@ -214,7 +217,7 @@ async function visit(browser, [basin, lng, lat, z], profile, phase) {
     }
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.evaluate(prepareChart);
-    await page.waitForFunction(() => chart.getLayer("field-bathymetry") && chart.loaded());
+    await page.waitForFunction(() => chart.getLayer("osm-streams") && chart.loaded());
     await page.evaluate(() => { delete navigator.onLine; });
     const delta = 360 / 2 ** z, panned = lng + (basin === "Atlantic" ? 1.3 : 0.9) * delta;
     const frames = [];

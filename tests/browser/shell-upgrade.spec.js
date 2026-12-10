@@ -5,9 +5,11 @@ import { serveStatic } from "../../server/static.js";
 import { mockCloud } from "./cloud-api.js";
 
 const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js"];
+const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-cartography.js"];
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v41")
-    .then(cache => Promise.all(${JSON.stringify(retired)}.map(url => cache.put(url, new Response("old")))))));
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v50")
+    .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
+      url === "/index.html" ? '<input id="field-exaggerate" type="checkbox">' : "/* v50 */")))))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 
@@ -43,11 +45,11 @@ for (const upgrade of [false, true]) {
           await caches.open("unrelated-cache");
         });
         await page.waitForFunction(() => navigator.serviceWorker.controller);
-        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v41")).keys())
-          .map(r => new URL(r.url).pathname).sort())).toEqual([...retired].sort());
+        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v50")).keys())
+          .map(r => new URL(r.url).pathname).sort())).toEqual([...priorShell].sort());
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v41"))).toBe(false);
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v50"))).toBe(false);
         expect(await page.evaluate(async () => {
           const { CloudCache } = await import("/src/cloud-cache.js");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
@@ -64,6 +66,7 @@ for (const upgrade of [false, true]) {
       });
       expect(assets.filter(p => p.startsWith("/chart/"))).toEqual(["/chart/world-land.json"]);
       expect(assets).toContain("/src/public-chart-cache.js");
+      expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       if (upgrade) {
@@ -85,6 +88,11 @@ for (const upgrade of [false, true]) {
       const world = page.waitForResponse(r => r.url() === `${origin}/chart/world-land.json`);
       await page.reload();
       expect((await world).fromServiceWorker()).toBe(true);
+      await page.getByRole("button", { name: "Layers", exact: true }).click();
+      await expect(page.getByRole("slider", { name: "Shallow colour limit" })).toBeVisible();
+      await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
+      await expect(page.locator("#field-exaggerate")).toHaveCount(0);
+      await page.keyboard.press("Escape");
       await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");
       await expect(page.locator("#field-chart-warning")).toBeVisible();
       await expect(page.locator("#field-reticle")).toBeHidden();

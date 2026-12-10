@@ -185,7 +185,16 @@
             <p id="field-chart-warning" role="status" hidden></p>
             <div class="field-layers">
               <button type="button" id="field-layers" aria-expanded="false" aria-controls="field-layer-options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5Zm0 4 9 5 9-5m-18 4 9 5 9-5"/></svg>Layers</button>
-              <div id="field-layer-options" role="group" aria-labelledby="field-layers" hidden><label>Exagerated depths<input id="field-exaggerate" type="checkbox" role="switch" autocomplete="off" aria-describedby="field-depth-hint"></label><small id="field-depth-hint">Light to dark across the depths in view.</small></div>
+              <div id="field-layer-options" role="group" aria-labelledby="field-layers" hidden>
+                <div class="field-band-heading"><strong>Depth colours</strong><span id="field-depth-window"></span></div>
+                <div id="field-depth-band">
+                  <input id="field-shallow" type="range" min="0" max="12000" value="0" aria-label="Shallow colour limit" aria-describedby="field-depth-hint" autocomplete="off">
+                  <input id="field-deep" type="range" min="0" max="12000" value="12000" aria-label="Deep colour limit" aria-describedby="field-depth-hint" autocomplete="off">
+                </div>
+                <small class="visually-hidden" id="field-depth-hint">Set the depths for the lightest and darkest colours. Depths outside the band keep the end colours. Fit to view follows the chart again.</small>
+                <button type="button" id="field-fit-depths">Fit to view</button>
+                <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
+              </div>
             </div>
           </div>
           <div class="field-maptools"><button type="button" id="field-plus" aria-label="Zoom in">+</button><button type="button" id="field-minus" aria-label="Zoom out">−</button><button type="button" id="field-fit" aria-label="Fit mapped dives">⌖</button></div>
