@@ -565,6 +565,145 @@ for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
   });
 }
 
+test.describe("borderless focus", () => {
+  const paint = (node) => node.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { outline: s.outlineStyle, border: s.borderStyle === "none" ? "none" : s.border,
+      shadow: s.boxShadow, fill: s.backgroundColor };
+  });
+
+  test("pointer search stays plain; keyboard highlights Atlas controls, markers and sort headings", async ({ page }, info) => {
+    await open(page, 1440, 850);
+    await page.locator("#field-find").click();
+    const query = page.locator("#field-query"), original = await paint(query);
+    await expect(query).toBeFocused();
+    expect(original.outline).toBe("none");
+    await query.pressSequentially("Lobos");
+    expect(await paint(query)).toEqual(original);
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(query).toBeFocused();
+    expect(await paint(query)).toMatchObject({ outline: "none", border: original.border, shadow: original.shadow });
+    expect((await paint(query)).fill).not.toBe(original.fill);
+    await query.click();
+    expect(await paint(query)).toEqual(original);
+    const checks = page.locator("#field-rows input");
+    await checks.nth(0).check();
+    await checks.nth(1).check();
+    await page.locator("#field-open-detail").click();
+    const button = page.getByRole("button", { name: /^Duration: sort/ });
+    const neutral = await paint(button);
+    await page.keyboard.press("Tab");
+    await button.focus();
+    await button.press("Enter");
+    await expect(button).toBeFocused();
+    expect(await paint(button)).toMatchObject({ outline: "none", shadow: neutral.shadow, border: neutral.border });
+    expect((await paint(button)).fill).not.toBe(neutral.fill);
+    await page.locator("#field-detail").screenshot({ path: info.outputPath("keyboard-sort.png") });
+    await page.keyboard.press("Escape");
+    const settings = page.locator("#field-settings");
+    await page.locator("#field-account").focus();
+    await page.keyboard.press("Tab");
+    await expect(settings).toBeFocused();
+    const on = await paint(settings);
+    await settings.press("Enter");
+    await page.keyboard.press("Escape");
+    await page.locator("#field-query").click();
+    await page.mouse.move(900, 590);
+    const off = await paint(settings);
+    expect(on).toMatchObject({ outline: "none", border: off.border, shadow: off.shadow });
+    expect(on.fill).not.toBe(off.fill);
+
+    await page.keyboard.press("Tab");
+    const marker = page.locator(".field-pin.picked").first();
+    await marker.focus();
+    await expect(marker).toHaveCSS("outline-style", "none");
+    await expect(marker.locator(".dot")).toHaveCSS("outline-style", "solid"); // selection, not focus
+    expect(await marker.evaluate(el => getComputedStyle(el,"::after").content)).toContain("▲");
+    await page.locator("#field-map canvas").focus();
+    expect(await page.locator("#field-map").evaluate(el => getComputedStyle(el,"::after").content)).toContain("Map keyboard focus");
+    await page.evaluate(async () => {
+      const { NavigationControl } = await import("/vendor/maplibre-gl.mjs");
+      chartUnderTest.addControl(new NavigationControl());
+    });
+    const zoom = page.locator(".maplibregl-ctrl-zoom-in");
+    await zoom.focus();
+    await expect(zoom).toHaveCSS("box-shadow", "none");
+    await expect(zoom).toHaveCSS("outline-style", "none");
+  });
+
+  test("file-picker labels show keyboard focus without changing their drop zone border", async ({ page }) => {
+    await open(page, 390, 785);
+    await page.locator("#field-settings").click();
+    await page.locator("#field-go-upload").click();
+    const picker = page.locator("#dive-files");
+    const label = page.locator("#dive-drop-zone .library-picker");
+    const zone = page.locator("#dive-drop-zone");
+    const plain = await paint(label), drop = await paint(zone);
+    await picker.focus();
+    expect(await paint(label)).toEqual(plain);
+    expect(await paint(zone)).toEqual(drop);
+    await page.locator("#field-upload-dialog [data-dialog-back]").focus();
+    await page.keyboard.press("Tab");
+    await expect(picker).toBeFocused();
+    await expect(label).toHaveCSS("text-decoration-line", "underline");
+    expect(await paint(label)).toMatchObject({ outline:"none", border:plain.border, shadow:plain.shadow });
+    expect(await paint(zone)).toEqual(drop);
+    await zone.dispatchEvent("dragenter");
+    expect((await paint(zone)).border).not.toBe(drop.border);
+    await zone.dispatchEvent("dragleave");
+    expect(await paint(zone)).toEqual(drop);
+    await page.emulateMedia({forcedColors:"active"});
+    await expect(label).toHaveCSS("text-decoration-line","underline");
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveCSS("outline-style","none");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#field-go-upload")).toBeFocused();
+    await page.keyboard.press("Escape");
+    const settings = page.locator("#field-settings");
+    await expect(settings).toBeFocused();
+    const systemFocus = await paint(settings);
+    await page.keyboard.press("Tab");
+    expect(systemFocus.fill).not.toBe((await paint(settings)).fill);
+    expect(systemFocus.outline).toBe("none");
+  });
+
+  test("dark dashboard search, menu and Leaflet map have keyboard cues without rings", async ({ page }) => {
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.route(/https:\/\/(?:server\.arcgisonline|[^/]*tile\.openstreetmap|tiles\.openseamap)\.org\/|https:\/\/server\.arcgisonline\.com\//, route => route.abort());
+    await open(page, 1000, 750);
+    await page.locator("#field-settings").click();
+    await page.locator("#field-go-view").click();
+    const search = page.locator("#view-search"), menu = page.locator("#app-menu-button");
+    await expect(search).toBeFocused();
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+    const plain = await paint(search);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(search).toBeFocused();
+    expect((await paint(search)).fill).not.toBe(plain.fill);
+    expect(await paint(search)).toMatchObject({ outline:"none", border:plain.border, shadow:plain.shadow });
+    await menu.focus();
+    await menu.press("Enter");
+    await expect(menu).toHaveAttribute("aria-expanded","true");
+    await expect(menu).toHaveCSS("outline-style","none");
+    await menu.press("Enter");
+    await page.locator("#map").focus();
+    expect(await page.locator("#map").evaluate(el => getComputedStyle(el,"::after").content)).toContain("Map keyboard focus");
+    const zoom = page.locator(".leaflet-control-zoom-in");
+    await zoom.focus();
+    await expect(zoom).toHaveCSS("outline-style","none");
+    await expect(zoom).toHaveCSS("text-decoration-line","underline");
+    await page.locator("#select-list-dives").click();
+    await page.keyboard.press("Tab");
+    const point = page.locator(".scatter-hit-area").first();
+    await point.focus();
+    await expect(point).toHaveCSS("outline-style", "none");
+    await expect(point).toHaveCSS("stroke","none");
+    await expect(point).not.toHaveCSS("fill","rgba(0, 0, 0, 0)");
+  });
+});
+
 test("phone marker choices keep the map on screen; only explicit Find opens full-screen search", async ({
   page,
 }, info) => {
