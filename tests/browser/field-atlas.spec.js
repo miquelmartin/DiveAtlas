@@ -527,6 +527,8 @@ test("Fit to view follows clipped wet cells during a held pan and as a late tile
   } finally { late.resolve(); }
   await expect(label).toHaveText("68.25 – 727.25 m");
   await expect(hi).toHaveValue("727.25");
+  await layers.click(); // Drag the map, not the expanded Layers panel on a short screen.
+  expect(await page.evaluate(()=>document.elementFromPoint(240,190) === chartUnderTest.getCanvas())).toBe(true);
   await page.mouse.move(240,190);
   await page.mouse.down();
   try {
