@@ -11,7 +11,7 @@ describe("GitHub Pages and offline shell", () => {
     expect(references.filter((reference) => reference.startsWith("/"))).toEqual([]);
     expect(html).toContain('src="src/app.js"');
     expect(html).toContain('src="src/theme.js"');
-    expect(html).toContain('src="icons/logo-192.png"');
+    expect(html).toContain('src="icons/logo-192.png?v=e23"');
     for (const size of [16, 32]) {
       expect(html).toContain(`rel="icon" href="icons/favicon-${size}.png" sizes="${size}x${size}"`);
     }
@@ -29,13 +29,13 @@ describe("GitHub Pages and offline shell", () => {
     expect(manifest.scope).toBe("./");
     expect(manifest.icons).toEqual([
       {
-        src: "icons/logo-192.png",
+        src: "icons/logo-192.png?v=e23",
         sizes: "192x192",
         type: "image/png",
         purpose: "any",
       },
       {
-        src: "icons/logo.png",
+        src: "icons/logo.png?v=e23",
         sizes: "512x512",
         type: "image/png",
         purpose: "any",
@@ -52,6 +52,12 @@ describe("GitHub Pages and offline shell", () => {
   it("caches only relative application assets and every asset exists", async () => {
     const serviceWorker = await readFile(rootFile("sw.js"), "utf8");
     const assets = [...serviceWorker.matchAll(/"(\.\/[^"]+)"/g)].map((match) => match[1]);
+    const html = await readFile(rootFile("index.html"), "utf8");
+    const manifest = JSON.parse(await readFile(rootFile("manifest.webmanifest"), "utf8"));
+    const branding = [...html.matchAll(/(?:src|href)="((?:icons\/|manifest\.webmanifest)[^"]*)"/g)];
+    for (const url of [...branding.map((match) => match[1]), ...manifest.icons.map((icon) => icon.src)]) {
+      expect(assets).toContain(`./${url}`);
+    }
     expect(assets.length).toBeGreaterThan(10);
     for (const asset of assets.filter((item) => item !== "./")) {
       await expect(access(rootFile(asset.slice(2).split("?")[0]))).resolves.toBeUndefined();
