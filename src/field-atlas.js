@@ -31,6 +31,27 @@ function text(tag, value, parent, cls) {
   return el;
 }
 
+function hitFlag(event) {
+  if (!event.detail) return event.currentTarget; // Keyboard activation belongs to the focused button.
+  const { clientX: x, clientY: y } = event;
+  const hits = document.elementsFromPoint(x, y);
+  const glyph = hits.find((el) => el.closest(".field-pin svg"));
+  if (glyph) return glyph.closest(".field-pin");
+
+  // Where transparent targets overlap, use the nearest actual stem foot, not DOM stacking order.
+  let closest = event.currentTarget, distance = Infinity;
+  for (const el of hits) {
+    if (!el.matches(".field-pin")) continue;
+    const r = el.getBoundingClientRect();
+    const d = Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2);
+    if (d < distance) {
+      closest = el;
+      distance = d;
+    }
+  }
+  return closest;
+}
+
 export function createFieldAtlas(navigate) {
   const stage = by("stage"),
     picker = by("picker"),
@@ -195,14 +216,7 @@ export function createFieldAtlas(navigate) {
         el = marker.getElement();
       if (!el) continue;
       const picked = g.dives.some((d) => picks.has(d.id));
-      el.classList.toggle("picked", picked);
-      el.setAttribute(
-        "aria-label",
-        `${g.label}, ${g.dives.length} ${g.dives.length === 1 ? "dive" : "dives"}`,
-      );
       el.setAttribute("aria-pressed", String(picked));
-      el.querySelector(".dot").textContent = picked ? "✓" : g.dives.length;
-      el.querySelector(".pin-label").hidden = !picked;
     }
   }
   function rebuildMarkers() {
@@ -210,16 +224,23 @@ export function createFieldAtlas(navigate) {
     for (const marker of markers.values()) marker.remove();
     markers.clear();
     for (const g of groups.values()) {
-      const content = document.createElement("button");
-      content.type = "button";
-      content.className = "field-pin";
+      const content = by("flag-template").content.firstElementChild.cloneNode(true);
+      const count = g.dives.length;
+      content.dataset.site = g.key;
       content.title = g.label;
-      text("span", "", content, "dot");
-      text("span", g.label, content, "pin-label");
+      content.setAttribute("aria-label", `${g.label}, ${count} ${count === 1 ? "dive" : "dives"}`);
+      content.querySelector(".pin-label").textContent = g.label;
+      if (count > 1) {
+        const end = 9 + String(count).length * 6;
+        content.querySelector(".flag-sail").setAttribute("d", `M0 -20H${end + 3}L${end} -14l3 7H0Z`);
+        content.querySelector("text").textContent = count;
+      }
       const marker = siteMarker(map, g.coords, content);
       content.onclick = (event) => {
         event.stopPropagation();
-        pickGroup(g, content);
+        const hit = hitFlag(event);
+        if (hit !== content) hit.focus({ preventScroll: true });
+        pickGroup(groups.get(hit.dataset.site), hit);
       };
       markers.set(g.key, marker);
     }
