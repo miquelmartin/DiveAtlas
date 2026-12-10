@@ -555,6 +555,59 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
 
 test.describe("device-resolution shoreline", () => {
   test.use({deviceScaleFactor:2});
+  test("borrows colour across a tile edge only between same-grid water and a nearby coastline", async ({page}) => {
+    // At z11, four chart cells share one ETOPO export cell. The wet donor at
+    // x=63 is in the previous chart tile; the coast is at x=64.75 or 66.5.
+    const bytes=numeric(-37), values=new Float32Array(bytes,0,65536), mask=new Uint8Array(bytes,65536*4);
+    for (let y=0;y<256;y++) {
+      for (let x=64;x<256;x++) values[y*256+x]=2;
+      values[y*256+59]=2; // offshore gap, not bounded by a shoreline
+      if (y===92) mask[(y*256+64)>>3] &= ~128; // genuinely missing
+    }
+    await mockChartSources(page);
+    await page.route("**/ImageServer/exportImage?*",r=>r.fulfill({contentType:"application/octet-stream",body:Buffer.from(bytes)}));
+    await page.route("https://tiles.versatiles.org/**",r=>{
+      const [z,x]=r.request().url().split("/").slice(-3).map(Number);
+      const shore=oceanPolygon([
+        [[0,0],[48,0],[48,2112],[160,2112],[160,4096],[0,4096]],
+        [[10,1920],[10,2048],[21,2048],[21,1920]], // narrow island; don't borrow through it
+      ]);
+      return r.fulfill({contentType:"application/vnd.mapbox-vector-tile",body:Buffer.from(z===11 && x%4===1 ? shore : oceanTile())});
+    });
+    const at=(x,y)=>[(256+x/256)*360/512-180,Math.atan(Math.sinh(Math.PI*(1-2*(255+y/256)/512)))*180/Math.PI];
+    await open(page,370,310,[],[]);
+    await page.waitForFunction(()=>window.chartUnderTest?.loaded());
+    await page.evaluate(center=>{
+      chartUnderTest.jumpTo({center,zoom:11.4});
+      for (const id of ["osm-paper","osm-ocean","world-land"]) chartUnderTest.setPaintProperty(id,"fill-color","#000000");
+      chartUnderTest.setPaintProperty("sea","background-color","#000000");
+    },at(64.4,90.5));
+    const status=page.locator("#field-chart-status");
+    await expect(status).toHaveText("No submerged grid value at centre");
+    const points=[[63.5,90.5],[64.4,90.5],[64.9,90.5],[64.45,92.5],[64.28,95.5],
+      [64.55,95.5],[64.4,99.5],[65.95,99.5],[59.5,90.5]];
+    const locations=points.map(([x,y])=>at(x,y));
+    const frame=()=>page.evaluate(coords=>new Promise(resolve=>{
+      chartUnderTest.once("render",()=>{
+        const map=chartUnderTest, gl=map.getCanvas().getContext("webgl2"), dpr=gl.drawingBufferWidth/map.getCanvas().clientWidth;
+        resolve(coords.map(c=>{
+          const p=map.project(c), pixel=new Uint8Array(4);
+          gl.readPixels(Math.floor(p.x*dpr),gl.drawingBufferHeight-1-Math.floor(p.y*dpr),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+          return pixel[0];
+        }));
+      });
+      chartUnderTest.triggerRepaint();
+    }),locations);
+    const expected=[225,225,0,0,0,0,0,0,0];
+    await expect.poll(frame).toEqual(expected);
+    const fit=await page.locator("#field-depth-window").textContent();
+    await page.locator("#field-contours").evaluate(el=>el.click());
+    await expect.poll(frame).toEqual(expected);
+    await page.evaluate(center=>{chartUnderTest.jumpTo({center});},at(63.5,90.5));
+    await expect(status).toContainText("37 m below EGM2008");
+    await expect(page.locator("#field-depth-window")).toHaveText(fit);
+    await expect.poll(frame).toEqual(expected);
+  });
   test("clips a diagonal shore across a tile seam without filling an island or a missing cell", async ({page}) => {
     const data=numeric(-37);
     for (let y=0; y<256; y++) {

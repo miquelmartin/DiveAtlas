@@ -252,7 +252,15 @@ function paintUnresolved(gridTile, sub, rgba, resolved, chart, source) {
       if (!Number.isFinite(value)) continue;
       if (resolved) resolved[pixel] = 1;
       filled++;
-      if (value >= 0) continue; // A valid dry cell is transparent, not a hole to backfill.
+      if (value >= 0) {
+        // A registered dry cell can disagree with the vector coast. Mark it
+        // separately for display only; never mark an absent BIP value.
+        if (chart && sub.z === bathymetryGrids[source - 1].nativeZoom) {
+          chart.drySources ??= new Uint8Array(COUNT);
+          chart.drySources[pixel] = source;
+        }
+        continue;
+      }
       const i = pixel * 4;
       rgba[i + 3] = 255;
       if (chart) {

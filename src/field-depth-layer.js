@@ -1,8 +1,11 @@
 import { MercatorCoordinate } from "../vendor/maplibre-gl.mjs";
-import { depthColours } from "./field-bathymetry.js";
+import { bathymetryGrids, depthColours } from "./field-bathymetry.js";
 import { contourLabels } from "./field-contours.js";
 
 const size = 256, block = 16;
+// At most two export cells, each enlarged by at most two XYZ levels.
+const coastPad = 8;
+const adjacent = [[0,0],[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
 
 // Keep exact extrema for whole blocks. Only the clipped border blocks need a
 // cell scan when the camera moves. Zero is transparent, never a depth.
@@ -18,7 +21,7 @@ function scan(samples, x0, y0, x1, y1, range) {
   }
 }
 
-function indexTile({ samples, sources, shore }) {
+function indexTile({ samples, sources, shore, drySources }) {
   const blocks = [];
   for (let y = 0; y < size; y += block) {
     for (let x = 0; x < size; x += block) {
@@ -29,7 +32,28 @@ function indexTile({ samples, sources, shore }) {
   }
   const gridIds = new Set(sources);
   gridIds.delete(0);
-  return { samples, sources, shore, gridIds, blocks };
+  return { samples, sources, shore, drySources, gridIds, blocks };
+}
+
+// Only already-loaded neighbours supply the gutter. An absent tile, invalid
+// mask bit or different grid must never provide an estimated colour.
+function coastalCells(neighbours, z) {
+  const width = size + 2 * coastPad, cells = new Float32Array(width * width * 2);
+  // Positive tags identify measured grids; negative tags carry the dry
+  // grid's ID and export-cell width (1, 2 or 4 chart cells). Zero is missing.
+  const dryTags = bathymetryGrids.map((g,i) => -((i+1)*8 + 2**(z-g.nativeZoom)));
+  neighbours.forEach((data,k) => {
+    if (!data) return;
+    const [dx,dy] = adjacent[k], ox = dx*size+coastPad, oy = dy*size+coastPad;
+    for (let y=Math.max(0,-oy); y<Math.min(size,width-oy); y++)
+      for (let x=Math.max(0,-ox); x<Math.min(size,width-ox); x++) {
+        const i=y*size+x, j=((y+oy)*width+x+ox)*2;
+        cells[j] = data.samples[i*2];
+        const dry = data.drySources?.[i];
+        cells[j+1] = dry ? dryTags[dry-1] : data.sources[i];
+      }
+  });
+  return cells;
 }
 
 function includeVisible(tile, x0, y0, x1, y1, range) {
@@ -75,12 +99,16 @@ function programFor(gl) {
         gl_Position = vec4(mix(rect.xy, rect.zw, uv), 0., 1.);
       }`],
     [gl.FRAGMENT_SHADER, `precision highp float;
+      precision highp int;
       uniform highp sampler2D samples;
       uniform highp sampler2D shoreline;
+      uniform highp sampler2D estimates;
       uniform sampler2D ink;
       uniform sampler2D sources;
       uniform highp int pass;
       uniform float pixel, cssScale;
+      uniform vec2 shoreMap;
+      uniform int estimateSize;
       uniform vec4 labelLoops;
       uniform vec2 depths;
       uniform vec3 colours[${depthColours.length}];
@@ -98,11 +126,71 @@ function programFor(gl) {
         int i = int(pos);
         return mix(colours[i], colours[min(i+1, ${depthColours.length - 1})], fract(pos));
       }
+      // Walk one mask texel at a time: a land edge ends the ray before a
+      // second bay or island can donate colour. Positive distance hits a
+      // measured cell; negative hits shore; zero means unknown/out of reach.
+      vec3 coastalHit(vec2 dir, vec2 cell, vec2 maskUV, float wet, float tag, float steps) {
+        float width = float(textureSize(shoreline,0).x);
+        float stepSize = 256./(width*shoreMap.x);
+        for (int i=1;i<=32;i++) {
+          float d = float(i)*stepSize;
+          if (float(i) > steps) break;
+          float nextWet = texture(shoreline,maskUV + dir*(float(i)/width)).r;
+          if (nextWet == 0. || nextWet < wet-0.002) return vec3(-float(i),0.,0.);
+          wet = nextWet;
+          vec2 target = floor(cell+dir*d);
+          vec2 next = texelFetch(samples,ivec2(target)+ivec2(${coastPad}),0).rg;
+          if (next.y == floor(-tag/8.)) return vec3(float(i),target-floor(cell));
+          if (next.y != tag) break;
+        }
+        return vec3(0.);
+      }
+      vec2 coastEstimate(vec2 cell, vec2 maskUV, float wet, float tag) {
+        const vec2 rays[8] = vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),
+          vec2(.707107),vec2(-.707107),vec2(.707107,-.707107),vec2(-.707107,.707107));
+        float steps = floor(2.*mod(-tag,8.)*float(textureSize(shoreline,0).x)*shoreMap.x/256.+.0001);
+        float shore = 1e4;
+        vec3 donor = vec3(1e4,0.,0.);
+        for (int k=0;k<8;k++) {
+          vec3 hit = coastalHit(rays[k],cell,maskUV,wet,tag,min(steps,max(shore,donor.x)));
+          if (hit.x < 0.) shore=min(shore,-hit.x);
+          else if (hit.x > 0. && hit.x < donor.x) donor=hit;
+        }
+        if (shore+donor.x >= steps) return vec2(0.);
+        // Nine bits hold the donor offset in a 17x17 neighbourhood. The
+        // remaining seven fade the outer limit into the ordinary sea colour.
+        int alpha = int(round(127.*(1.-smoothstep(.75*steps,steps,shore+donor.x))));
+        ivec2 offset = ivec2(donor.yz)+ivec2(8);
+        int code = (alpha<<9) + 17*offset.y+offset.x;
+        return vec2(code & 255,code>>8)/255.;
+      }
       void main() {
-        float depth = texture(samples, uv).r;
-        if (depth <= 0.) discard;
-        float wet = texture(shoreline, uv).r;
+        int pad = (textureSize(samples,0).x-256)/2;
+        vec2 cell = pass == 3 ? gl_FragCoord.xy*256./float(estimateSize) : uv*256.;
+        vec2 sampleData = texelFetch(samples,clamp(ivec2(cell),ivec2(0),ivec2(255))+pad,0).rg;
+        vec2 maskUV = uv*shoreMap.x+shoreMap.y;
+        float wet = texture(shoreline,maskUV).r, depth = sampleData.x;
+        if (pass == 3) {
+          vec2 packedOffset = vec2(0.);
+          if (wet > 0. && sampleData.y < 0.) packedOffset = coastEstimate(cell,maskUV,wet,sampleData.y);
+          colour = vec4(packedOffset,0.,1.);
+          return;
+        }
         if (wet == 0.) discard;
+        if (depth <= 0.) {
+          if (pass != 0 || pad == 0 || sampleData.y >= 0.) discard;
+          int factor = textureSize(estimates,0).x/256;
+          ivec2 base = clamp(ivec2(cell),ivec2(0),ivec2(255));
+          ivec2 at = base*factor+min(ivec2(fract(cell)*float(factor)),ivec2(factor-1));
+          ivec2 bytes = ivec2(round(texelFetch(estimates,at,0).rg*255.));
+          int code = bytes.x+(bytes.y<<8), alpha = code>>9;
+          if (alpha == 0) discard;
+          int index = code & 511;
+          vec2 donor = texelFetch(samples,base+ivec2(index%17,index/17),0).rg;
+          if (donor.y != floor(-sampleData.y/8.)) discard;
+          depth = donor.x;
+          wet *= float(alpha)/127.;
+        }
         if (pass == 1) {
           if (round(texture(sources,uv).r*255.) != stroke.z) discard;
           float u = clamp(dot(offset,delta)/max(dot(delta,delta),1e-14),0.,1.);
@@ -153,38 +241,90 @@ function texture(gl, unit, filter) {
 export function viewportDepthLayer(map, provider, band, statusChanged) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
-  let openWater, shoreCanvas, maxTextureSize;
+  let openWater, shoreCanvas, maxTextureSize, shoreMap, estimateFrame, estimateSize;
   let program, quad, rect, depths, colours, pass, cssScale, pixel, labelLoops, generation = 0;
   let worker, job, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fitTimer, nextFit = 0;
-  function bindShore(gl, tile, resolution, settled) {
+  function bindShore(gl, tile, resolution, settled, neighbours) {
     gl.activeTexture(gl.TEXTURE3);
-    if (tile.data.shore === true) {
+    if (!neighbours && tile.data.shore === true) {
       gl.bindTexture(gl.TEXTURE_2D, openWater);
+      gl.uniform2f(shoreMap,1,0);
       return;
     }
     if (!tile.shoreTexture) tile.shoreTexture = texture(gl, gl.TEXTURE3, gl.LINEAR);
     else gl.bindTexture(gl.TEXTURE_2D, tile.shoreTexture);
     // Reuse during a gesture; rasterize at the final drawing-buffer scale
     // once it settles. A pan at constant scale needs no redraw or upload.
-    if (tile.shoreSize && (!settled || tile.shoreSize === resolution)) return;
+    if (tile.shoreSize && (!settled || tile.shoreSize === resolution)) {
+      gl.uniform2f(shoreMap,tile.shoreScale,tile.shoreOffset);
+      return;
+    }
+    const pad = neighbours ? Math.ceil(resolution*coastPad/size) : 0, width = resolution+2*pad;
     shoreCanvas ??= document.createElement("canvas");
-    if (shoreCanvas.width !== resolution || shoreCanvas.height !== resolution)
-      shoreCanvas.width = shoreCanvas.height = resolution;
+    if (shoreCanvas.width !== width || shoreCanvas.height !== width)
+      shoreCanvas.width = shoreCanvas.height = width;
     const ctx = shoreCanvas.getContext("2d", { alpha: false });
-    ctx.setTransform(resolution/size,0,0,resolution/size,0,0);
-    ctx.fillStyle = "black";
-    ctx.fillRect(0,0,size,size);
+    ctx.resetTransform();
+    // Unknown neighbours aren't a coastline. Their numeric gutter is empty.
     ctx.fillStyle = "white";
-    ctx.fill(tile.data.shore);
+    ctx.fillRect(0,0,width,width);
+    (neighbours ?? [tile.data]).forEach((data,k) => {
+      if (!data || data.shore === true) return;
+      const [dx,dy] = adjacent[k];
+      ctx.save();
+      ctx.setTransform(resolution/size,0,0,resolution/size,pad+dx*resolution,pad+dy*resolution);
+      ctx.beginPath();
+      ctx.rect(0,0,size,size);
+      ctx.clip();
+      ctx.fillStyle = "black";
+      ctx.fillRect(0,0,size,size);
+      ctx.fillStyle = "white";
+      ctx.fill(data.shore);
+      ctx.restore();
+    });
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,gl.RED,gl.UNSIGNED_BYTE,shoreCanvas);
     tile.shoreSize = resolution;
+    tile.shoreScale = resolution/width;
+    tile.shoreOffset = pad/width;
+    gl.uniform2f(shoreMap,tile.shoreScale,tile.shoreOffset);
+    // Keep cached texels inside a single data cell even at fractional zoom.
+    if (neighbours) bakeEstimates(gl,tile,size*Math.min(Math.ceil(resolution/size),Math.floor(maxTextureSize/size)));
+  }
+  // Cache donor offsets, not colours: pans and changes of depth band need
+  // just one lookup. The coast/validity search runs only on a changed tile.
+  function bakeEstimates(gl,tile,resolution) {
+    gl.activeTexture(gl.TEXTURE5);
+    if (!tile.estimates) tile.estimates = texture(gl,gl.TEXTURE5,gl.NEAREST);
+    else gl.bindTexture(gl.TEXTURE_2D,tile.estimates);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,resolution,resolution,0,gl.RG,gl.UNSIGNED_BYTE,null);
+    gl.bindTexture(gl.TEXTURE_2D,openWater); // never sample the attached target
+    const previous = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const dither = gl.isEnabled(gl.DITHER);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,estimateFrame);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tile.estimates,0);
+    gl.disable(gl.BLEND);
+    if (dither) gl.disable(gl.DITHER);
+    if (scissor) gl.disable(gl.SCISSOR_TEST);
+    gl.viewport(0,0,resolution,resolution);
+    gl.uniform4f(rect,-1,-1,1,1);
+    gl.uniform1i(estimateSize,resolution);
+    gl.uniform1i(pass,3);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,previous);
+    gl.viewport(...viewport);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
+    if (dither) gl.enable(gl.DITHER);
+    gl.enable(gl.BLEND);
   }
   function release(gl, tile) {
     tile.request.abort();
     if (tile.texture) gl.deleteTexture(tile.texture);
     if (tile.shoreTexture) gl.deleteTexture(tile.shoreTexture);
+    if (tile.estimates) gl.deleteTexture(tile.estimates);
     if (tile.ink) gl.deleteTexture(tile.ink);
     if (tile.source) gl.deleteTexture(tile.source);
     for (const batch of tile.batches ?? []) gl.deleteTexture(batch.mesh);
@@ -279,6 +419,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
     onAdd(_, gl) {
       program = programFor(gl);
       maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+      estimateFrame = gl.createFramebuffer();
       openWater = texture(gl, gl.TEXTURE3, gl.NEAREST);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,1,1,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.of(255));
       quad=gl.createVertexArray();
@@ -289,9 +430,12 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       cssScale = gl.getUniformLocation(program, "cssScale");
       pixel = gl.getUniformLocation(program, "pixel");
       labelLoops = gl.getUniformLocation(program, "labelLoops");
+      shoreMap = gl.getUniformLocation(program, "shoreMap");
+      estimateSize = gl.getUniformLocation(program, "estimateSize");
       gl.useProgram(program);
       gl.uniform1i(gl.getUniformLocation(program,"samples"),0);
       gl.uniform1i(gl.getUniformLocation(program,"shoreline"),3);
+      gl.uniform1i(gl.getUniformLocation(program,"estimates"),5);
       gl.uniform1i(gl.getUniformLocation(program,"ink"),1);
       gl.uniform1i(gl.getUniformLocation(program,"sources"),2);
       gl.uniform1i(gl.getUniformLocation(program,"segments"),4);
@@ -337,6 +481,8 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
           gl.deleteTexture(tile.shoreTexture);
           tile.shoreTexture = null;
           tile.shoreSize = 0;
+          if (tile.estimates) gl.deleteTexture(tile.estimates);
+          tile.estimates = null;
         }
       }
       coverage = { keys: visible, loaded: !pending && !failed };
@@ -391,12 +537,26 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
             showContours=false;
           }
         }
+        let neighbours;
+        if (tile.data.drySources) {
+          const nearby = adjacent.map(([dx,dy])=>tiles.get(keyFor(x+dx,y+dy))?.data);
+          if (nearby.some(data=>data && data.shore !== true)) neighbours = nearby;
+        }
+        const cellsKey = neighbours?.map(data=>data?.generation ?? 0).join("/");
         gl.activeTexture(gl.TEXTURE0);
-        if (!tile.texture) {
-          tile.texture = texture(gl, gl.TEXTURE0, gl.NEAREST);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, size, size, 0, gl.RG, gl.FLOAT, tile.data.samples);
+        if (!tile.texture || tile.cellsKey !== cellsKey) {
+          if (!tile.texture) tile.texture = texture(gl, gl.TEXTURE0, gl.NEAREST);
+          else gl.bindTexture(gl.TEXTURE_2D, tile.texture);
+          const width = neighbours ? size+2*coastPad : size;
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, width, width, 0, gl.RG, gl.FLOAT,
+            neighbours ? coastalCells(neighbours,z) : tile.data.samples);
+          tile.cellsKey = cellsKey;
+          tile.shoreSize = 0;
         } else gl.bindTexture(gl.TEXTURE_2D, tile.texture);
-        bindShore(gl, tile, resolution, settled);
+        bindShore(gl, tile, neighbours ? Math.min(resolution,Math.floor((maxTextureSize-2)*size/(size+2*coastPad))) : resolution,
+          settled, neighbours);
+        gl.activeTexture(gl.TEXTURE5);
+        gl.bindTexture(gl.TEXTURE_2D,neighbours ? tile.estimates : openWater);
         gl.uniform4f(rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
           (x+1-left)*side*2/w-1, 1-(y+1-top)*side*2/h);
         gl.uniform1i(pass,0);
@@ -434,6 +594,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       gl.deleteProgram(program);
       gl.deleteVertexArray(quad);
       gl.deleteTexture(openWater);
+      gl.deleteFramebuffer(estimateFrame);
       shoreCanvas = null;
       statusChanged(false, false);
     },
