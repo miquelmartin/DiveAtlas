@@ -107,7 +107,7 @@ async function gpuPixel(page) {
   );
 }
 
-test("Layers stretches only visible wet cells across tiles and restores the standard chart", async ({ page }) => {
+test("Layers keeps a chosen metre band through partial tiles, camera changes and independent contours", async ({ page }) => {
   const light = [225, 239, 218], dark = [13, 35, 58];
   const late = Promise.withResolvers();
   await mockChartSources(page, () => oceanTile(3840)); // last 16 columns are land
@@ -119,10 +119,10 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
     if (z === 9 && tx === 256 && ty === 255) await late.promise;
     const bytes = numeric(-3), cells = new Float32Array(bytes, 0, 256 * 256);
     const mask = new Uint8Array(bytes, cells.byteLength);
-    if (z === 9) for (let i = 0; i < cells.length; i++) {
+    for (let i = 0; i < cells.length; i++) {
       const x = i % 256;
-      cells[i] = x >= 240 ? -11000 : tx === 255 ? (x < 96 ? -50 : x < 150 ? -1.125 : -1.25)
-        : tx === 256 ? (x >= 160 ? -9 : x >= 96 && ty === 255 ? -1.875 : -1.5) : -4;
+      cells[i] = x >= 240 ? -11000 : x < 150 && tx === 255 ? -10 : x < 40 && tx === 256 ? -100
+        : x > 200 ? -635 : -Math.max(1, x * 3);
       if (x === 110) { cells[i] = -11900; mask[i >> 3] &= ~(128 >> (i & 7)); }
       if (x === 111) cells[i] = 4;
     }
@@ -131,13 +131,20 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
   await open(page, 640, 480, [], []);
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
   const layers = page.getByRole("button", { name: "Layers", exact: true });
-  const toggle = page.getByRole("switch", { name: "Exagerated depths" });
+  const toggle = page.getByRole("switch", { name: "Contour lines" }),
+    lo = page.getByRole("slider", { name: "Shallow colour limit" }),
+    hi = page.getByRole("slider", { name: "Deep colour limit" });
   const go = (center, zoom) => page.evaluate(([center, zoom]) =>
     { chartUnderTest.jumpTo({ center, zoom }); }, [center, zoom]);
   // Sample the actual WebGL framebuffer, not the provider's intended colours.
   const pixels = (points) => page.evaluate(points => new Promise(resolve => {
     chartUnderTest.once("render", () => {
       const gl = chartUnderTest.getCanvas().getContext("webgl2");
+      if (points.length > 8 && points.every((p,i) => p[0] === i && p[1] === points[0][1])) {
+        const row = new Uint8Array(points.length * 4);
+        gl.readPixels(0,gl.drawingBufferHeight-1-points[0][1],points.length,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+        return resolve(points.map((_,i) => [...row.subarray(4*i,4*i+3)]));
+      }
       resolve(points.map(([x, y]) => {
         const rgba = new Uint8Array(4);
         gl.readPixels(x, gl.drawingBufferHeight - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
@@ -149,9 +156,7 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
   const west = [24, 120], east = [560, 120], middle = [380, 360], land = [308, 120];
   const points = [west, middle, land];
   await go([0, 0], 9);
-  const standardLight = [222, 237, 217];
-  await expect.poll(() => pixels([west])).toEqual([standardLight]);
-  const before = await pixels(points);
+  const window = page.locator("#field-depth-window");
   await layers.focus();
   await page.keyboard.press("Enter");
   await expect(layers).toHaveAttribute("aria-expanded", "true");
@@ -159,16 +164,39 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
   await page.keyboard.press("Tab");
-  await expect(toggle).toBeFocused();
+  await expect(lo).toBeFocused();
+  const set = (slider,value) => slider.evaluate((el,v) => {
+    el.value = v; el.dispatchEvent(new Event("input",{bubbles:true}));
+  }, value);
   try {
-    await page.keyboard.press("Space");
-    await expect(toggle).toBeChecked();
-    expect(await thumb()).not.toBe("none");
-    await expect.poll(() => pixels(points)).toEqual([light, dark, before[2]]);
-    await expect(page.locator("#field-sounding")).toHaveText("≈2 m");
-    await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
+    await set(lo,19); await lo.press("ArrowRight");
+    await set(hi,181); await hi.press("ArrowLeft");
+    await expect(window).toHaveText("20 – 180 m");
+    await expect.poll(() => pixels([west,middle])).toEqual([light,[100,161,164]]);
   } finally { late.resolve(); }
-  await expect.poll(() => pixels([west, east, middle])).toEqual([light, dark, [100, 161, 164]]);
+  await expect.poll(() => pixels([west, east, middle])).toEqual([light,dark,[100,161,164]]);
+  const before = await pixels(points), sounding = page.locator("#field-sounding");
+  const transect = Array.from({length: 640}, (_,x) => [x,120]);
+  const withoutLines = await pixels(transect);
+  await expect(sounding).toHaveText("≈100 m");
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
+  await page.evaluate(() => {
+    globalThis.contourText = [];
+    const p = CanvasRenderingContext2D.prototype, stroke = p.strokeText;
+    p.strokeText = function (text,...args) {
+      if (text.endsWith(" m")) contourText.push([chartUnderTest.getZoom(), Number(text.slice(0,-2).replaceAll(",",""))]);
+      return stroke.call(this,text,...args);
+    };
+  });
+  await toggle.press("Space");
+  await expect(toggle).toBeChecked();
+  expect(await thumb()).not.toBe("none");
+  await expect.poll(() => page.evaluate(() => contourText.length)).toBeGreaterThan(0);
+  await expect.poll(async () => (await pixels(transect)).filter((rgb,i) =>
+    rgb.some((v,c) => Math.abs(v-withoutLines[i][c]) > 5)).length).toBeGreaterThan(1);
+  await expect(sounding).toHaveText("≈100 m");
+  await expect(window).toHaveText("20 – 180 m");
+  await expect.poll(() => pixels([land])).toEqual([before[2]]);
   await page.keyboard.press("Escape");
   await expect(layers).toBeFocused();
   await expect(toggle).not.toBeVisible();
@@ -176,21 +204,42 @@ test("Layers stretches only visible wet cells across tiles and restores the stan
   await go([0, 0], 12);
   await expect(page.locator("#field-sounding")).toContainText("coarse");
   await expect.poll(() => pixels([middle])).toEqual([[176, 209, 201]]);
-  // Pan to a uniform tile, then restore the camera. The distant extremes must disappear.
-  await go([18.5, 0], 9);
-  await expect.poll(() => pixels([west, middle, east])).toEqual([light, light, light]);
+  // Both Monterey scales use the finer source, independent of the colour band.
+  for (const [zoom, interval] of [[11.75,50],[14,20]]) {
+    await page.evaluate(() => { contourText.length = 0; });
+    await go([-121.812,36.802],zoom);
+    const readings = () => page.evaluate(z => contourText.filter(([level]) => level === z).map(([,value]) => value), zoom);
+    await expect.poll(readings).not.toEqual([]);
+    const labels = await readings();
+    expect(labels.every(n => n % interval === 0)).toBe(true);
+    await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈10 m");
+    await expect(window).toHaveText("20 – 180 m");
+  }
   await go([0, 0], 9);
   await expect.poll(() => pixels([west, east])).toEqual([light, dark]);
-  // A phone-sized viewport clips both outer bands; the inner two now span the ramp.
   await page.setViewportSize({ width: 320, height: 480 });
-  await expect.poll(() => pixels([[20, 120], [240, 120]])).toEqual([light, dark]);
   await layers.click();
   await expect(toggle).toBeChecked();
-  await page.getByText("Exagerated depths", { exact: true }).click();
+  await page.getByText("Contour lines", { exact: true }).click();
   await expect(toggle).not.toBeChecked();
   await page.setViewportSize({ width: 640, height: 480 });
   await expect.poll(() => pixels(points)).toEqual(before);
+  await page.getByRole("button",{name:"Fit to view"}).click();
+  await expect(window).toHaveText("0 – 650 m");
   await page.setViewportSize({ width: 320, height: 568 });
+  const cdp = await page.context().newCDPSession(page);
+  const camera = () => page.evaluate(() => [chartUnderTest.getCenter().toArray(),chartUnderTest.getZoom()]);
+  const pose = await camera();
+  for (const [slider,dir] of [[lo,1],[hi,-1]]) {
+    const box = await slider.boundingBox(), x = box.x + (dir === 1 ? 12 : box.width-12), y = box.y + box.height/2;
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+    for (let d=5;d<=35;d+=5)
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x+dir*d,y}]});
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    const value = Number(await slider.inputValue());
+    expect(dir === 1 ? value > 0 : value < 650).toBe(true);
+  }
+  expect(await camera()).toEqual(pose);
   await page.context().setOffline(true);
   const warning = page.locator("#field-chart-warning");
   await expect(warning).toContainText("Offline");
@@ -319,7 +368,7 @@ test("tile status waits for bathymetry even after the basemap settles, without f
     await jump(page, 8.6);
     await checkScaleStatus(page);
     await page.waitForFunction(() => chartUnderTest.isSourceLoaded("osm"));
-    expect(await page.evaluate(() => chartUnderTest.isSourceLoaded("field-bathymetry"))).toBe(false);
+    await expect(status).toHaveText("Loading map tiles");
   } finally { release(); }
   await page.waitForFunction(() => chartUnderTest.loaded());
   await expect(status).toBeEmpty();
@@ -340,7 +389,6 @@ test("phone tile status tracks basemap cancellation, leaving the atlas and a fai
   try {
     await jump(page, 8.6);
     await checkScaleStatus(page, true);
-    await page.waitForFunction(() => chartUnderTest.isSourceLoaded("field-bathymetry"));
     expect(await page.evaluate(() => chartUnderTest.isSourceLoaded("osm"))).toBe(false);
     // The old response is still held; the new (warm) view no longer needs it.
     await jump(page, 1);

@@ -41,18 +41,17 @@ async function tour() {
       sharp = undefined;
       return;
     }
-    if (sharp || !motions.length || !map.isSourceLoaded(source)) return;
-    const level = Math.round(z),
-      ids = map.style.tileManagers[source].getVisibleCoordinates();
+    const coverage = map.getLayer(source)?.implementation?.getCoverage();
+    if (sharp || !motions.length || !(coverage?.loaded ?? map.isSourceLoaded(source))) return;
+    const level = Math.round(z);
     const b = map.getBounds(),
       nw = xyz(b.getWest(), b.getNorth(), level),
       se = xyz(b.getEast(), b.getSouth(), level);
-    const keys = new Set(
-      ids.filter((id) => id.canonical.z === level).map((id) => `${id.canonical.x}/${id.canonical.y}`),
-    );
-    for (let x = nw.x; x <= se.x; x++) for (let y = nw.y; y <= se.y; y++) if (!keys.has(`${x}/${y}`)) return;
+    const keys = coverage?.keys ?? new Set(map.style.tileManagers[source].getVisibleCoordinates()
+      .map(({canonical:t}) => `${t.z}/${t.x}/${t.y}`));
+    for (let x = nw.x; x <= se.x; x++) for (let y = nw.y; y <= se.y; y++) if (!keys.has(`${level}/${x}/${y}`)) return;
     sharp = at;
-    footprint = [...keys].sort().map((k) => `${level}/${k}`);
+    footprint = [...keys].sort();
   };
   const end = () => {
     ended = now();

@@ -230,7 +230,7 @@ for (let d = 0, j = 1; d <= 12000; d++) {
   for (let c = 0; c < 3; c++)
     palette[d * 3 + c] = Math.round(a[c + 1] + t * (b[c + 1] - a[c + 1]));
 }
-function paintUnresolved(gridTile, sub, rgba, resolved, samples) {
+function paintUnresolved(gridTile, sub, rgba, resolved, chart, source) {
   let filled = 0;
   for (let y = 0; y < SIZE; y++) {
     const row = Math.floor((sub.dy * SIZE + y + 0.5) / sub.scale) * SIZE;
@@ -247,8 +247,9 @@ function paintUnresolved(gridTile, sub, rgba, resolved, samples) {
       if (value >= 0) continue; // A valid dry cell is transparent, not a hole to backfill.
       const i = pixel * 4;
       rgba[i + 3] = 255;
-      if (samples) {
-        samples[pixel * 2] = -value;
+      if (chart) {
+        chart.samples[pixel * 2] = -value;
+        chart.sources[pixel] = source;
         continue;
       }
       const c = Math.round(-value) * 3;
@@ -506,8 +507,8 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     if (!mask.features.length) return null;
     const [catalogResult] = await registering;
     if (catalogResult.status === "rejected") throw catalogResult.reason;
-    const nextGrid = () => dataFor(grids.pop(), t, signal, catalogResult.value);
-    let part = await nextGrid();
+    let g = grids.pop();
+    let part = await dataFor(g, t, signal, catalogResult.value);
     const canvas =
       typeof OffscreenCanvas === "function"
         ? new OffscreenCanvas(SIZE, SIZE)
@@ -515,14 +516,15 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     canvas.width = canvas.height = SIZE;
     const ctx = canvas.getContext("2d", { willReadFrequently: relative }),
       image = ctx.createImageData(SIZE, SIZE);
-    const samples = relative ? new Float32Array(COUNT * 2) : null;
+    const chart = relative ? { samples: new Float32Array(COUNT * 2), sources: new Uint8Array(COUNT) } : null;
     const resolved = grids.length ? new Uint8Array(COUNT) : null;
     let remaining = COUNT;
     while (true) {
       if (signal.aborted) throw abort();
-      remaining -= paintUnresolved(part.data, part.sub, image.data, resolved, samples);
+      remaining -= paintUnresolved(part.data, part.sub, image.data, resolved, chart, bathymetryGrids.indexOf(g) + 1);
       if (!remaining || !grids.length) break;
-      part = await nextGrid();
+      g = grids.pop();
+      part = await dataFor(g, t, signal, catalogResult.value);
     }
     ctx.putImageData(image, 0, 0);
     clipOcean(ctx, mask, t);
@@ -530,10 +532,10 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     // Use the very same clipped coverage as the standard raster (including island holes).
     const { data } = ctx.getImageData(0, 0, SIZE, SIZE);
     for (let i = 0; i < COUNT; i++) {
-      samples[2 * i + 1] = data[4 * i + 3] / 255;
-      if (!data[4 * i + 3]) samples[2 * i] = 0;
+      chart.samples[2 * i + 1] = data[4 * i + 3] / 255;
+      if (!data[4 * i + 3]) chart.samples[2 * i] = 0;
     }
-    return samples;
+    return chart;
   }
   maplibregl.addProtocol(schema, async ({ url }, { signal }) => {
     const match = /^(\d+)\/(\d+)\/(\d+)$/.exec(url.slice(schema.length + 3));

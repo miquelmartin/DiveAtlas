@@ -12,12 +12,22 @@ The worldwide layer is an on-demand visualization of **numeric seabed grids**, n
 
 ## Registration, transport and limits
 
-**Layers → Exagerated depths** is off by default. Turn it on to compare the
-water currently on screen: the shallowest displayed cell uses the light end of
-the chart palette and the deepest uses the dark end, even in sub-metre relief.
-The colours adjust together as the view or its available tiles change. One
-depth stays a single light colour; land and missing data remain unshaded.
-Only the colours change, not the centre depth, grid spacing, or mapped detail.
+**Layers → Depth colours** spreads the chart palette between the two displayed
+depths in metres. Drag either handle or use its arrow keys. Shallower water
+keeps the lightest colour; deeper water keeps the darkest. The initial band
+fits zero to the deepest visible wet cell (rounded up) once the view finishes
+loading. Adjusting either end fixes both limits, including on pans and zooms.
+**Fit to view** resumes automatic fitting. Neither control changes the centre
+depth, grid spacing, land mask, or source data.
+
+**Contour lines** is independent and off by default. Lines interpolate between
+fully ocean-covered, valid cells of the same named source and datum. The
+interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m at
+8–9, 100 m at 10–11, 50 m at 12–13, and 20 m from 14. A coarser native grid
+keeps its own interval and cell spacing when enlarged. Every fifth line is
+heavier; sparse labels give metres. Contours stop at holes and source boundaries
+and disappear with the source shading beyond mapped detail. They are model
+isolines, not surveyed or navigational soundings.
 
 The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?id=c876e3c96a8642ab8557646a3b4fa0ff) points to the [NCEI numeric ImageServer](https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer). Its default mosaic contains overviews and **mixed, unharmonized** vertical datums. DiveAtlas does **not** report the default mosaic as one datum. A bounded catalog query verifies the named primary grids and their spacing and resolves current object IDs; each [exportImage](https://developers.arcgis.com/rest/services-reference/enterprise/export-image/) locks to one raster. No API key, account, private proxy, hosted infrastructure, preload of an entire ocean, remote JavaScript or paid plan.
 
@@ -34,7 +44,7 @@ The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?
 
 ## Integration and verification
 
-`createBathymetryProvider({addProtocol, removeProtocol})` supplies a `sources` object and `layers` array (source/layer ID `field-bathymetry`). Insert above the opaque OSM ocean fill and below streets and markers. Remove the map before calling `destroy()`. The provider is not a background downloader; disable it offline. The centre guard `sample({lng,lat}, mapZoom, {ocean?, signal?, memoryOnly?})` returns `depth`, `not-ocean`, `no-data` or `unavailable` as `state`. With `memoryOnly:true`, a missing validated tile or catalog returns `pending` without disk or network I/O. An optional `ocean:false` vetoes the request. When `state === "depth"`, `depth` is positive metres, `datum` and `resolution` specify the native grid, `sampleSpacingM` is the approximate horizontal output pixel spacing, and `beyondDisplay` indicates the chart is past that grid's display limit.
+`createBathymetryProvider({addProtocol, removeProtocol})` supplies `depthTile` (grid values, ocean coverage and source IDs) to the Field Atlas WebGL layer `field-bathymetry`, above the opaque OSM ocean fill and below streets and markers. The provider also exposes standard raster `sources` and `layers` for standalone charts. Remove the map before calling `destroy()`. The provider is not a background downloader; disable it offline. The centre guard `sample({lng,lat}, mapZoom, {ocean?, signal?, memoryOnly?})` returns `depth`, `not-ocean`, `no-data` or `unavailable` as `state`. With `memoryOnly:true`, a missing validated tile or catalog returns `pending` without disk or network I/O. An optional `ocean:false` vetoes the request. When `state === "depth"`, `depth` is positive metres, `datum` and `resolution` specify the native grid, `sampleSpacingM` is the approximate horizontal output pixel spacing, and `beyondDisplay` indicates the chart is past that grid's display limit.
 
 `npm test -- --run tests/field-bathymetry.test.js` runs the deterministic regressions. `node scripts/verify-field-bathymetry.mjs` runs a separate, opt-in Chromium check against **public fixed fixtures**, including an independent NOAA `getSamples` comparison at the *exported pixel centres*. The application never calls `getSamples` or `identify`. No service credentials are needed; a configured Playwright Chromium is required. Observed 2026-12-08:
 

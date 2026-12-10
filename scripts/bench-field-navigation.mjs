@@ -188,8 +188,9 @@ function instrument({ probePixels, hashTiles }) {
           once("frame");
           const id = "field-bathymetry",
             b = map.style.tileManagers[id];
-          const ids = b?.getVisibleCoordinates() ?? [];
-          if (ids.length && !t.mark.depth && probePixels) {
+          const coverage = map.getLayer(id)?.implementation?.getCoverage();
+          const keys = coverage?.keys ?? new Set((b?.getVisibleCoordinates() ?? []).map(({canonical:v}) => `${v.z}/${v.x}/${v.y}`));
+          if (keys.size && !t.mark.depth && probePixels) {
             const gl = canvas.getContext("webgl2");
             const pixels = new Uint8Array(gl.drawingBufferWidth * 4);
             for (const y of [0.2, 0.5, 0.8]) {
@@ -219,13 +220,11 @@ function instrument({ probePixels, hashTiles }) {
             once("useful");
           if (
             (t.mark.depth || !probePixels) &&
-            ids.length &&
-            ids.every((v) => v.canonical.z === Math.min(Math.round(zoom), map.getSource(id).maxzoom)) &&
-            map.isSourceLoaded(id)
+            keys.size &&
+            [...keys].every(k => k.startsWith(`${Math.min(Math.round(zoom), map.getSource(id)?.maxzoom ?? Infinity)}/`)) &&
+            (coverage?.loaded ?? map.isSourceLoaded(id))
           ) {
-            const tiles = [...new Set(ids.map((v) => `${v.canonical.z}/${v.canonical.x}/${v.canonical.y}`))]
-              .sort()
-              .join(",");
+            const tiles = [...keys].sort().join(",");
             if (t.target !== tiles) {
               t.target = tiles;
               t.mark.full = now();

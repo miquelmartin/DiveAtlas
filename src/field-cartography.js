@@ -9,6 +9,7 @@ import {
 import { Pbf } from "../vendor/field-vector.js";
 import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
+import { depthBand } from "./field-depth-band.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
@@ -375,8 +376,8 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     readout = "",
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
-  const toggle = document.getElementById("field-exaggerate");
-  const relative = viewportDepthLayer(map, ocean, (pending, failed) => {
+  const band = depthBand(() => map.triggerRepaint());
+  const relative = viewportDepthLayer(map, ocean, band, (pending, failed) => {
     if (pending !== relativePending) {
       relativePending = pending;
       updateLoading();
@@ -388,14 +389,10 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   });
   function updateDepthLayers() {
     if (!ready || lost) return;
-    const enabled = oceanVisible && toggle.checked;
-    for (const { id } of ocean.layers)
-      map.setLayoutProperty(id, "visibility", oceanVisible && !enabled ? "visible" : "none");
-    if (enabled && !map.getLayer(relative.id)) map.addLayer(relative, "osm-streams");
-    else if (!enabled && map.getLayer(relative.id)) map.removeLayer(relative.id);
+    if (oceanVisible && !map.getLayer(relative.id)) map.addLayer(relative, "osm-streams");
+    else if (!oceanVisible && map.getLayer(relative.id)) map.removeLayer(relative.id);
     updateStatus();
   }
-  toggle.addEventListener("change", updateDepthLayers);
   const osmScheme = `field-osm${++nextChart}`;
   addProtocol(osmScheme, async ({ url }, { signal }) => {
     const path = new URL(url).pathname.slice(1);
@@ -405,8 +402,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     bytes.set(paper, tile.length);
     return { data: bytes.buffer };
   });
-  const detailFailures = new Map(),
-    oceanFailures = new Map();
+  const detailFailures = new Map();
   const warning = document.getElementById("field-chart-warning"),
     reticle = document.getElementById("field-reticle"),
     sounding = document.getElementById("field-sounding");
@@ -427,8 +423,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
       warnings.push("Detailed basemap tiles unavailable");
     if (
       oceanVisible &&
-      (toggle.checked ? relativeFailed : [...oceanFailures.values()].some((t) =>
-        tileVisible(map, t, ocean.sources[ocean.layers[0].source].maxzoom)))
+      relativeFailed
     )
       warnings.push("Some bathymetry tiles unavailable");
     if (!lost && oceanVisible && readoutAt === "unavailable") warnings.push(readout);
@@ -536,31 +531,20 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   }
   map.on("error", (event) => {
     const tile = event.tile?.tileID?.canonical;
-    if (["osm", ocean.layers[0].source].includes(event.sourceId) && tile) {
-      const failures =
-        event.sourceId === "osm" ? detailFailures : oceanFailures;
-      failures.set(`${tile.z}/${tile.x}/${tile.y}`, tile);
-      if (failures.size > 96) failures.delete(failures.keys().next().value);
+    if (event.sourceId === "osm" && tile) {
+      detailFailures.set(`${tile.z}/${tile.x}/${tile.y}`, tile);
+      if (detailFailures.size > 96) detailFailures.delete(detailFailures.keys().next().value);
     } else if (event.sourceId === "world") failedWorld = true;
     else console.warn("Field chart:", event.error?.message);
     updateStatus();
   });
   map.on("sourcedata", (event) => {
     const t = event.tile?.tileID?.canonical;
-    const failures =
-      event.sourceId === "osm"
-        ? detailFailures
-        : event.sourceId === ocean.layers[0].source
-          ? oceanFailures
-          : null;
-    if (failures && t && failures.delete(`${t.z}/${t.x}/${t.y}`))
+    if (event.sourceId === "osm" && t && detailFailures.delete(`${t.z}/${t.x}/${t.y}`))
       updateStatus();
   });
   map.once("style.load", () => {
     installBase(map, osmScheme);
-    for (const [id, source] of Object.entries(ocean.sources))
-      map.addSource(id, source);
-    for (const layer of ocean.layers) map.addLayer(layer, "osm-streams");
     ready = true;
     update();
   });
@@ -613,7 +597,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   window.addEventListener("online", update);
   map.once("remove", () => {
     cancelReading();
-    toggle.removeEventListener("change", updateDepthLayers);
+    band.destroy();
     window.removeEventListener("offline", update);
     window.removeEventListener("online", update);
     removeProtocol(osmScheme);
