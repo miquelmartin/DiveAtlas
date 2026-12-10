@@ -17,7 +17,7 @@ test("cached dive flag paints before delayed verification, then reconciles the c
   addDive(api.backup, "cached");
   api.revision = '"r1"';
   await page.goto("/");
-  await expect(page.locator('.field-pin[data-site="cached"]')).toBeInViewport();
+  await expect(page.getByRole("button", { name: "cached, 1 dive", exact: true })).toBeInViewport();
   addDive(api.backup, "new");
   api.revision = '"r2"';
   await page.route(/\/api\/(session|library)$/, async route => {
@@ -29,17 +29,17 @@ test("cached dive flag paints before delayed verification, then reconciles the c
     function frame() {
       const notice = document.getElementById("field-notice");
       if (notice && !notice.hidden && /checking|confirming|verifying/i.test(notice.textContent)) window.startup.loginPlaceholder = true;
-      for (const id of ["cached", "new"]) {
-        const box = document.querySelector(`.field-pin[data-site="${id}"]`)?.getBoundingClientRect();
+      for (const [id, label] of [["cached", "cached, 1 dive"], ["summary", "2 sites, 2 dives"]]) {
+        const box = document.querySelector(`.field-pin[aria-label="${label}"]`)?.getBoundingClientRect();
         if (box?.width && box.height && box.x >= 0 && box.right <= innerWidth && box.y >= 0 && box.bottom <= innerHeight)
           window.startup[id] ??= Math.round(performance.now());
       }
-      if (!window.startup.new) requestAnimationFrame(frame);
+      if (!window.startup.summary) requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   });
   await page.reload();
-  await page.waitForFunction(() => window.startup?.new);
+  await page.waitForFunction(() => window.startup?.summary);
   const times = await page.evaluate(() => ({
     ...window.startup,
     session: Math.round(performance.getEntriesByName(`${location.origin}/api/session`)[0].responseEnd),
@@ -47,7 +47,7 @@ test("cached dive flag paints before delayed verification, then reconciles the c
   }));
   console.log("Warm reload, ms from navigation (1200 ms delay per API):", times);
   expect(times.cached).toBeLessThan(times.session);
-  expect(times.new).toBeGreaterThanOrEqual(times.library);
+  expect(times.summary).toBeGreaterThanOrEqual(times.library);
   expect(times.loginPlaceholder).toBeUndefined();
 });
 
@@ -60,7 +60,7 @@ test("reconciliation keeps a selected cached dive and the user's camera", async 
   addDive(api.backup, "cached");
   api.revision = '"r1"';
   await page.goto("/");
-  const cached = page.locator('.field-pin[data-site="cached"]');
+  const cached = page.getByRole("button", { name: "cached, 1 dive", exact: true });
   await expect(cached).toBeInViewport();
 
   const session = Promise.withResolvers(), library = Promise.withResolvers();
@@ -88,11 +88,17 @@ test("reconciliation keeps a selected cached dive and the user's camera", async 
     await expect.poll(() => conditional).toBe('"r1"');
     await expect(page.locator("#dive-files")).toBeDisabled();
     library.resolve();
-    await expect(page.locator('.field-pin[data-site="new"]')).toBeInViewport();
+    const summary = page.getByRole("button", { name: "2 sites, 2 dives", exact: true });
+    await expect(summary).toBeInViewport();
+    await expect(summary).toHaveAccessibleDescription(/Contains selected dives/);
     await expect(page.locator('[data-dive="cached"]')).toBeChecked();
     expect(await page.evaluate(() => chartUnderTest.getZoom())).toBeCloseTo(9);
     expect(await page.evaluate(() => chartUnderTest.getCenter().lng)).toBeCloseTo(-14.015, 4);
     await expect(page.locator("#dive-files")).toBeEnabled();
+    await summary.press("Enter");
+    const sites = page.getByRole("dialog", { name: "Sites at this flag" });
+    await expect(sites.getByRole("button", { name: "new 1 dive" })).toBeVisible();
+    await expect(sites.getByRole("button", { name: "cached 1 dive" })).toBeVisible();
   } finally { session.resolve(); library.resolve(); }
 });
 
@@ -101,7 +107,7 @@ test("unchanged revision does not replace the flag or rewrite the saved snapshot
   api.revision = '"same"';
   addDive(api.backup, "cached");
   await page.goto("/");
-  const pin = page.locator('.field-pin[data-site="cached"]');
+  const pin = page.getByRole("button", { name: "cached, 1 dive", exact: true });
   await expect(pin).toBeInViewport();
   const savedAt = () => page.evaluate(async () => {
     const { CloudCache } = await import("/src/cloud-cache.js");
