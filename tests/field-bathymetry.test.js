@@ -332,6 +332,7 @@ it("shares the basemap response with the mask, overlapping registration without 
 });
 
 it("renders only the finest export needed; coarse pixels fill holes, not valid wet or dry cells", async () => {
+  vi.stubGlobal("Path2D", class { moveTo() {} lineTo() {} });
   const ctx = {
     createImageData: () => ({ data: new Uint8ClampedArray(n * 4) }),
     putImageData: vi.fn(),

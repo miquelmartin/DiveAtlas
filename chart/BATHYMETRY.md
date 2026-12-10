@@ -12,6 +12,11 @@ The worldwide layer is an on-demand visualization of **numeric seabed grids**, n
 
 ## Registration, transport and limits
 
+The chart clips each valid seabed cell against the vector ocean shoreline at
+the current render resolution, including island holes. Only coastline coverage
+is antialiased: depth colours still use nearest-neighbour measurements, so real
+grid boundaries and gaps remain square. Open-ocean tiles share a constant mask.
+
 **Layers → Depth colours** spreads the chart palette between the two displayed
 depths in metres. **Fit to view** starts on: the disabled handles follow the
 shallowest and deepest valid water cells currently displayed, even as the map
