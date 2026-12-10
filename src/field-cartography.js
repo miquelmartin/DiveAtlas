@@ -82,6 +82,23 @@ function paperLayer() {
 const paper = paperLayer();
 let nextChart = 0;
 
+// Raster XYZs round camera zoom, just like the depth layer (vector sources
+// floor it). Paint the same ocean rings over paper without waiting for NOAA.
+function coastPaper(shore, density) {
+  const width = Math.min(2, Math.ceil(density)) * 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = typeof shore === "boolean" ? 1 : width;
+  const ctx = canvas.getContext("2d", { alpha: false });
+  ctx.fillStyle = shore === true ? sea : land;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (typeof shore !== "boolean") {
+    ctx.scale(width / 256, width / 256);
+    ctx.fillStyle = sea;
+    ctx.fill(shore);
+  }
+  return createImageBitmap(canvas);
+}
+
 const resizingBuffer = new WeakSet();
 // Resize before the next gesture, not halfway through one: MapLibre's public
 // setPixelRatio resizes the map and can stop an in-flight camera animation.
@@ -296,6 +313,14 @@ function installBase(map, scheme) {
     source: "world",
     paint: { "fill-color": land, "fill-outline-color": "#739788" },
   });
+  map.addSource("regional-coast", {
+    type: "raster", tiles: [`${scheme}://coast/{z}/{x}/{y}`],
+    tileSize: 512, minzoom: 2, maxzoom: 4,
+  });
+  map.addLayer({
+    id: "regional-coast", source: "regional-coast", type: "raster", minzoom: 2, maxzoom: 4,
+    layout: { visibility: "none" }, paint: { "raster-fade-duration": 0 },
+  });
   map.addSource("osm", {
     type: "vector",
     tiles: [`${scheme}://tile/{z}/{x}/{y}`],
@@ -397,7 +422,16 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   }
   const osmScheme = `field-osm${++nextChart}`;
   addProtocol(osmScheme, async ({ url }, { signal }) => {
-    const path = new URL(url).pathname.slice(1);
+    const { hostname, pathname } = new URL(url), path = pathname.slice(1);
+    if (hostname === "coast") {
+      const match = /^([234])\/(\d+)\/(\d+)$/.exec(path);
+      if (!match) throw new Error("Invalid regional coastline tile");
+      const [z, x, y] = match.slice(1).map(Number);
+      if (x >= 2 ** z || y >= 2 ** z) throw new Error("Invalid regional coastline tile");
+      const shore = await ocean.footprintFor({ z, x, y }, signal);
+      signal.throwIfAborted();
+      return { data: await coastPaper(shore, window.devicePixelRatio) };
+    }
     const tile = new Uint8Array(await ocean.vectorTile(path, signal));
     const bytes = new Uint8Array(tile.length + paper.length);
     bytes.set(tile);
@@ -457,8 +491,9 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (
-      detailVisible &&
-      [...detailFailures.values()].some((t) => tileVisible(map, t))
+      [...detailFailures.values()].some(({ source, tile }) =>
+        (source === "osm" ? detailVisible : oceanVisible && map.getZoom() >= 2 && map.getZoom() < 4)
+        && tileVisible(map, tile))
     )
       warnings.push("Detailed basemap tiles unavailable");
     if (
@@ -560,6 +595,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     }
     if (showOcean !== oceanVisible) {
       oceanVisible = showOcean;
+      map.setLayoutProperty("regional-coast", "visibility", showOcean ? "visible" : "none");
       updateDepthLayers();
     }
     cancelReading();
@@ -572,8 +608,8 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   }
   map.on("error", (event) => {
     const tile = event.tile?.tileID?.canonical;
-    if (event.sourceId === "osm" && tile) {
-      detailFailures.set(`${tile.z}/${tile.x}/${tile.y}`, tile);
+    if ((event.sourceId === "osm" || event.sourceId === "regional-coast") && tile) {
+      detailFailures.set(`${event.sourceId}/${tile.z}/${tile.x}/${tile.y}`, { source: event.sourceId, tile });
       if (detailFailures.size > 96) detailFailures.delete(detailFailures.keys().next().value);
     } else if (event.sourceId === "world") failedWorld = true;
     else if (event.sourceId === "landmarks") landmarksFailed = true;
@@ -582,7 +618,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   });
   map.on("sourcedata", (event) => {
     const t = event.tile?.tileID?.canonical;
-    if (event.sourceId === "osm" && t && detailFailures.delete(`${t.z}/${t.x}/${t.y}`))
+    if (t && detailFailures.delete(`${event.sourceId}/${t.z}/${t.x}/${t.y}`))
       updateStatus();
   });
   map.once("style.load", () => {

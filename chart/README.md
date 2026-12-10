@@ -6,6 +6,8 @@ Basemap place labels follow the browser's preferred languages in order, falling 
 
 The map shows the linked OpenStreetMap credit for at least five visible seconds at startup. **Settings → About & credits** always includes the contributors, licence, tile provider and chart details. See the [OSMF interactive map guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines#Interactive_maps) and [VersaTiles terms](https://versatiles.org/terms/).
 
+At regional camera zooms **2 to below 4**, the online map paints land and sea from the same Shortbread ocean polygons used to clip the depth colours. This brings bays, islands and headlands into the continental view without showing roads or labels, increasing NOAA resolution, or requesting finer child tiles. Regional and depth tiles both round the camera zoom to the nearest XYZ level. The land silhouette can appear before the depth grid arrives. Zoom 4 and above keeps the detailed vector basemap; the bundled Natural Earth overview remains underneath and is the offline fallback.
+
 ### Optional undersea landmarks
 
 IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.gebco.net/data-products/undersea-feature-names). SCUFN maintains the names; GEBCO links to the [official NOAA/IHO DCDB FeatureServer](https://services2.arcgis.com/C8EMgrsFcRFL6LrL/arcgis/rest/services/Undersea_Features/FeatureServer). Its [item terms](https://noaa.maps.arcgis.com/home/item.html?id=f09d579c68b84c5184fef1ac69ea7b24) request the citation above when reproducing the data in products. The Gazetteer is not DiveAtlas code or the GEBCO bathymetric grid.

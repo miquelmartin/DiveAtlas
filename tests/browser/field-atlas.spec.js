@@ -553,6 +553,48 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   expect(options.x + options.width).toBeLessThan(zoom.x);
 });
 
+test("regional land, ocean and depths use one mask below the full basemap transition", async ({page,context}) => {
+  const maskReady=Promise.withResolvers(), tileURL="https://tiles.versatiles.org/tiles/osm-vector/4/7/5";
+  let maskLoads=0;
+  await mockChartSources(page,()=>oceanTile());
+  await page.route(tileURL,async r=>{
+    maskLoads++; await maskReady.promise;
+    await r.fulfill({contentType:"application/vnd.mapbox-vector-tile",body:Buffer.from(oceanTile(2048))});
+  });
+  const bytes=numeric(-12000), valid=new Uint8Array(bytes,256*256*4);
+  for(let y=0;y<256;y++) valid[y*32+15]=0; // water, no NOAA data in columns 120–127
+  await page.route("**/ImageServer/exportImage?*",r=>r.fulfill({contentType:"application/octet-stream",body:Buffer.from(bytes)}));
+  await open(page,370,310,[],[]);
+  await page.waitForFunction(()=>window.chartUnderTest?.loaded());
+  // This real location is offshore. Only the rounded z4 fixture has land
+  // east of column 128; a floored z3 mask or the world overview has none.
+  const center=x=>[(7+x/256)*360/16-180,Math.atan(Math.sinh(Math.PI*(1-2*(5+180/256)/16)))*180/Math.PI];
+  const go=(x,zoom)=>page.evaluate(c=>{chartUnderTest.jumpTo(c);},{center:center(x),zoom});
+  const land=[238,230,205,255], sea=[176,209,201,255], depth=[13,35,58,255];
+  try {
+    await go(135,3.74);
+    await expect.poll(()=>maskLoads).toBe(1);
+    await expect.poll(()=>gpuPixel(page)).toEqual(sea); // overview while the vector is pending
+  } finally { maskReady.resolve(); }
+  for(const zoom of [3.74,4.05]) {
+    await go(135,zoom);
+    await expect.poll(()=>gpuPixel(page)).toEqual(land);
+    await expect(page.locator("#field-chart-status")).toHaveText("Centre outside ocean mask");
+    await go(123,zoom);
+    await expect.poll(()=>gpuPixel(page)).toEqual(sea);
+    await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
+    await go(114,zoom);
+    await expect.poll(()=>gpuPixel(page)).toEqual(depth);
+    await expect(page.locator("#field-chart-status")).toContainText("12,000 m below EGM2008");
+  }
+  await go(135,3.74);
+  await expect.poll(()=>gpuPixel(page)).toEqual(land);
+  await context.setOffline(true);
+  await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");
+  await expect.poll(()=>gpuPixel(page)).toEqual(sea);
+  expect(maskLoads).toBe(1);
+});
+
 test.describe("device-resolution shoreline", () => {
   test.use({deviceScaleFactor:2});
   test("borrows colour across a tile edge only between same-grid water and a nearby coastline", async ({page}) => {
