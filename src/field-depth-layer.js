@@ -53,23 +53,25 @@ function programFor(gl) {
     [gl.VERTEX_SHADER, `uniform vec4 rect;
       uniform highp int pass;
       uniform float cssScale, pixel;
-      layout(location=0) in vec4 ends;
-      layout(location=1) in vec4 style;
-      layout(location=2) in vec2 corner;
+      uniform highp sampler2D segments;
       out vec2 offset;
       flat out vec2 delta;
       flat out vec4 stroke;
       out vec2 uv;
       void main() {
-        uv = corner;
         if (pass == 1) {
+          int i = (gl_VertexID / 6) * 2, w = textureSize(segments,0).x;
+          ivec2 texel = ivec2(i%w,i/w);
+          vec4 ends = texelFetch(segments,texel,0), style = texelFetch(segments,texel+ivec2(1,0),0);
+          int v = gl_VertexID % 6;
+          uv = vec2(v==1 || v>=4, v==2 || v==3 || v==5);
           float pad = (style.y * .5 + pixel) / cssScale;
           vec2 pos = clamp(mix(min(ends.xy,ends.zw)-pad,max(ends.xy,ends.zw)+pad,uv),0.,256.);
           uv = pos / 256.;
           offset = (pos - ends.xy) * cssScale;
           delta = (ends.zw - ends.xy) * cssScale;
           stroke = style;
-        }
+        } else uv = vec2(gl_VertexID & 1,gl_VertexID >> 1);
         gl_Position = vec4(mix(rect.xy, rect.zw, uv), 0., 1.);
       }`],
     [gl.FRAGMENT_SHADER, `precision highp float;
@@ -106,7 +108,11 @@ function programFor(gl) {
           float u = clamp(dot(offset,delta)/max(dot(delta,delta),1e-14),0.,1.);
           float distance = length(offset-u*delta);
           float alpha = clamp(.5+(stroke.y*.5-distance)/pixel,0.,1.) * wet * ringOpacity(stroke.w,stroke.y);
-          colour = vec4(mix(water(stroke.x),vec3(1.),.2)*alpha,alpha);
+          vec3 fill = water(depth), line = mix(water(stroke.x),vec3(1.),.2);
+          // A white tint almost disappears on pale water, especially at subpixel widths.
+          const vec3 luma = vec3(.2126,.7152,.0722);
+          if (dot(fill,luma) > .55 && abs(dot(line-fill,luma)) < .09) line = fill*.62;
+          colour = vec4(line*alpha,alpha);
         } else if (pass == 2) {
           // Each label is confined to its own half of the two-anchor texture.
           vec2 ring = uv.x+uv.y < 1. ? labelLoops.xy : labelLoops.zw;
@@ -148,7 +154,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let openWater, shoreCanvas, maxTextureSize;
-  let program, quad, corners, rect, depths, colours, pass, cssScale, pixel, labelLoops, generation = 0;
+  let program, quad, rect, depths, colours, pass, cssScale, pixel, labelLoops, generation = 0;
   let worker, job, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fitTimer, nextFit = 0;
@@ -181,8 +187,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
     if (tile.shoreTexture) gl.deleteTexture(tile.shoreTexture);
     if (tile.ink) gl.deleteTexture(tile.ink);
     if (tile.source) gl.deleteTexture(tile.source);
-    if (tile.buffer) gl.deleteBuffer(tile.buffer);
-    if (tile.vao) gl.deleteVertexArray(tile.vao);
+    for (const batch of tile.batches ?? []) gl.deleteTexture(batch.mesh);
     if (tile.data && sent.delete(tile.data.generation)) worker?.postMessage({drop:tile.data.generation});
   }
   function prepare(tile, neighbours, z, key) {
@@ -214,22 +219,25 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
   function install(gl, tile) {
     const {segments,labels}=tile.result;
     tile.count=segments.length/8;
+    for (const batch of tile.batches ?? []) gl.deleteTexture(batch.mesh);
+    tile.batches=[];
     if (tile.count) {
       if (!tile.source) {
         tile.source=texture(gl,gl.TEXTURE2,gl.NEAREST);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,size,size,0,gl.RED,gl.UNSIGNED_BYTE,tile.data.sources);
       }
-      tile.vao ??= quadArray(gl);
-      tile.buffer ??= gl.createBuffer();
-      gl.bindVertexArray(tile.vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER,tile.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER,segments,gl.STATIC_DRAW);
-      for (const [location,count,offset] of [[0,4,0],[1,4,16]]) {
-        gl.enableVertexAttribArray(location);
-        gl.vertexAttribPointer(location,count,gl.FLOAT,false,32,offset);
-        gl.vertexAttribDivisor(location,1);
+      // Draw a contiguous triangle list rather than one GPU instance for each
+      // tiny span. Keep just two float texels per span, not six vertex copies.
+      const width=Math.min(1024,maxTextureSize,2*tile.count);
+      for (let first=0;first<tile.count;) {
+        const count=Math.min(tile.count-first,width*maxTextureSize/2);
+        const mesh=texture(gl,gl.TEXTURE4,gl.NEAREST), rows=Math.floor(count*2/width), tail=count*2%width;
+        gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,width,rows+Number(!!tail));
+        if (rows) gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,rows,gl.RGBA,gl.FLOAT,segments,first*8);
+        if (tail) gl.texSubImage2D(gl.TEXTURE_2D,0,0,rows,tail,1,gl.RGBA,gl.FLOAT,segments,first*8+rows*width*4);
+        tile.batches.push({mesh,count});
+        first+=count;
       }
-      gl.bindVertexArray(quad);
     }
     if (tile.ink) gl.deleteTexture(tile.ink);
     tile.ink=null;
@@ -244,14 +252,6 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
     }
     tile.inkKey=tile.resultKey; tile.result=null;
-  }
-  function quadArray(gl) {
-    const vao=gl.createVertexArray();
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER,corners);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2,2,gl.FLOAT,false,0,0);
-    return vao;
   }
   function request(z, x, y) {
     const tile = { request: new AbortController(), pending: true };
@@ -281,11 +281,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
       openWater = texture(gl, gl.TEXTURE3, gl.NEAREST);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,1,1,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.of(255));
-      corners=gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER,corners);
-      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);
-      quad=quadArray(gl);
-      gl.bindVertexArray(null);
+      quad=gl.createVertexArray();
       rect = gl.getUniformLocation(program, "rect");
       depths = gl.getUniformLocation(program, "depths");
       colours = gl.getUniformLocation(program, "colours");
@@ -298,6 +294,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       gl.uniform1i(gl.getUniformLocation(program,"shoreline"),3);
       gl.uniform1i(gl.getUniformLocation(program,"ink"),1);
       gl.uniform1i(gl.getUniformLocation(program,"sources"),2);
+      gl.uniform1i(gl.getUniformLocation(program,"segments"),4);
     },
     render(gl) {
       const zoom = map.getZoom(), z = Math.round(zoom), n = 2 ** z;
@@ -407,10 +404,12 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         if (showContours && tile.count) {
           gl.activeTexture(gl.TEXTURE2);
           gl.bindTexture(gl.TEXTURE_2D,tile.source);
-          gl.bindVertexArray(tile.vao);
           gl.uniform1i(pass,1);
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,tile.count);
-          gl.bindVertexArray(quad);
+          gl.activeTexture(gl.TEXTURE4);
+          for (const batch of tile.batches) {
+            gl.bindTexture(gl.TEXTURE_2D,batch.mesh);
+            gl.drawArrays(gl.TRIANGLES,0,batch.count*6);
+          }
         }
         if (showContours && tile.ink) {
           gl.activeTexture(gl.TEXTURE1);
@@ -434,7 +433,6 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       band.observe(Infinity, -Infinity, false);
       gl.deleteProgram(program);
       gl.deleteVertexArray(quad);
-      gl.deleteBuffer(corners);
       gl.deleteTexture(openWater);
       shoreCanvas = null;
       statusChanged(false, false);

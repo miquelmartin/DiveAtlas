@@ -271,8 +271,19 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
   await fit.check();
   await expect(window).toHaveText("10 – 635 m");
-  await expect.poll(()=>inkError([151,197,191])).toBeLessThanOrEqual(4);
+  const luma = ([r,g,b]) => .2126*r + .7152*g + .0722*b;
+  const contrast = async (x,y) => {
+    const [water,stroke]=await pixels([[x-2,y],[x,y]]);
+    return luma(water)-luma(stroke);
+  };
+  await expect.poll(()=>contrast(1950,480)).toBeGreaterThan(45);
   await fit.uncheck();
+  await set(lo,300);
+  await page.evaluate(() => { chartUnderTest.setPixelRatio(1); });
+  // The same ordinary line now lies on the palest fill. Even its
+  // antialiased subpixel stroke must visibly separate at native DPR 1.
+  await expect.poll(()=>contrast(487,120)).toBeGreaterThan(30);
+  await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
   await set(lo,20); await set(hi,180);
   await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
   await page.evaluate(() => { chartUnderTest.setPixelRatio(null); });
@@ -535,7 +546,10 @@ test("Fit to view follows clipped wet cells during a held pan and as a late tile
     await page.mouse.move(200,190,{ steps:8 });
     await expect(label).toHaveText("88.25 – 747.25 m");
     expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
+    await page.evaluate(() => { window.dragSettled = chartUnderTest.once("moveend").then(() => {}); });
   } finally { await page.mouse.up(); }
+  // The queued release/glide must not move the camera after the next jump.
+  await page.evaluate(() => window.dragSettled);
   await go(longitude);
   await layers.click();
   await expect(label).toHaveText("68.25 – 727.25 m");

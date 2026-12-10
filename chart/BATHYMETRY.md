@@ -34,9 +34,12 @@ interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m a
 keeps its own interval and cell spacing when enlarged. Bends are rounded within
 valid water; turns that could meet another contour or cross a mask boundary
 retain their original geometry. A single unoutlined stroke is coloured 20%
-towards white from the lighter adjacent water fill. It follows the current
-colour band without retracing the geometry. Ordinary strokes are 0.625 CSS px
-wide; every fifth is 1.5 CSS px wide, not darker. Sparse labels give metres.
+towards white from the lighter adjacent water fill. On light water (above 55%
+of the sRGB luma scale), if that tint differs from the local fill by less
+than 9% of the scale, the stroke uses the fill darkened by 38% instead.
+Both follow the current colour band without retracing the geometry. Ordinary
+strokes are 0.625 CSS px wide; every fifth is 1.5 CSS px wide, not darker.
+Sparse labels give metres.
 Only small, fully closed loops surrounded by valid water fade with zoom.
 Their conservative on-screen diameter (bounding-box diagonal) minus their
 stroke width leaves an estimated opening: at 2 CSS px or less the loop and
