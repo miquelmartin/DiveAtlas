@@ -18,26 +18,26 @@ export function depthBand(repaint) {
   const colours = depthColours.map(rgb => `rgb(${rgb.join(" ")})`);
   track.style.setProperty("--palette", colours.join(","));
   function show() {
-    const [lo, hi] = range;
+    const [lo, hi] = range, fitted = fit.checked;
     const format = (lo > 0 && normal.format(lo) === normal.format(0)) ||
       (lo !== hi && normal.format(lo) === normal.format(hi)) ? precise : normal;
     const metres = lo === hi ? `${format.format(lo)} m` : `${format.format(lo)} – ${format.format(hi)} m`;
-    const unknown = fit.checked && !visible;
+    const unknown = fitted && !visible;
     let label = metres;
     if (unknown) label = pending ? (lastWet ? `Last: ${metres}` : "Loading depths…") : "No visible depths";
     for (const [slider, v] of [[low,lo],[high,hi]]) {
-      slider.disabled = fit.checked;
-      slider.max = domain;
-      slider.value = v;
+      slider.disabled = fitted;
+      // The locked rail shows the full fitted palette, even for a single uniform depth.
+      slider.max = fitted ? 1 : domain;
+      slider.value = fitted ? Number(slider === high) : v;
       slider.setAttribute("aria-valuetext", unknown ? label : `${format.format(v)} metres`);
     }
-    low.setAttribute("aria-valuemax", hi);
-    high.setAttribute("aria-valuemin", lo);
+    low.setAttribute("aria-valuemax", fitted ? 1 : hi);
+    high.setAttribute("aria-valuemin", fitted ? 0 : lo);
     // Two thumb widths are reserved, so even adjoining endpoints can be grabbed.
     const position = (v, offset) => `calc(${100*v/domain}% + ${offset-2*v/domain} * var(--thumb))`;
-    track.style.setProperty("--shallow", position(lo,.5));
-    track.style.setProperty("--deep", position(hi,1.5));
-    track.classList.toggle("no-depths", unknown && !(pending && lastWet));
+    track.style.setProperty("--shallow", position(fitted ? 0 : lo,.5));
+    track.style.setProperty("--deep", position(fitted ? domain : hi,1.5));
     output.textContent = label;
   }
   function sync() {

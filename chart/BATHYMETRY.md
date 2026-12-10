@@ -18,8 +18,9 @@ is antialiased: depth colours still use nearest-neighbour measurements, so real
 grid boundaries and gaps remain square. Open-ocean tiles share a constant mask.
 
 **Layers → Depth colours** spreads the chart palette between the two displayed
-depths in metres. **Fit to view** starts on: the disabled handles follow the
-shallowest and deepest valid water cells currently displayed, even as the map
+depths in metres. **Fit depth range to view** starts on: the disabled handles
+stay at the ends of a grayscale slider. The map colours and displayed limits follow
+the shallowest and deepest valid water cells currently displayed, even as the map
 moves or more tiles arrive. A uniform view has one depth and one colour; a
 view with no valid water has no measured range. Turn the switch off to unlock
 the current limits. Drag either handle or use its arrow keys; the metre limits

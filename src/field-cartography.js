@@ -13,6 +13,7 @@ import { depthBand } from "./field-depth-band.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
+const labelFont = ["Segoe UI", "Arial", "sans-serif"];
 export const latitudeLimit = 85.0511287798066;
 export const diagonalMetres = ([sw, ne]) =>
   LngLat.convert(sw).distanceTo(LngLat.convert(ne));
@@ -352,7 +353,7 @@ function installBase(map, scheme) {
     {
       "text-field": placeLabel(),
       "text-size": 11,
-      "text-font": ["Segoe UI", "Arial", "sans-serif"],
+      "text-font": labelFont,
       "text-max-width": 26,
     },
   );
@@ -420,12 +421,12 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
         filter: ["<=", ["get", "z"], ["zoom"]],
         layout: {
           "text-field": ["get", "name"],
-          "text-font": ["Georgia", "serif"],
-          "text-size": ["case", ["<=", ["get", "z"], 2], 14, 12],
+          "text-font": labelFont,
+          "text-size": ["case", ["<=", ["get", "z"], 2], 10.5, 10],
           "text-max-width": 13, "text-padding": 7,
           "symbol-sort-key": ["coalesce", ["get", "rank"], ["get", "z"]],
         },
-        paint: { "text-color": "#163f43", "text-halo-color": "#edf3df", "text-halo-width": 1.6 },
+        paint: { "text-color": "#355657", "text-halo-color": "#e9f1e7", "text-halo-width": 1.2 },
       }, "osm-places");
     } else if (!landmarks.checked && map.getSource("landmarks")) {
       map.removeLayer("landmarks");
