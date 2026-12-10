@@ -7,10 +7,35 @@ const id = "wreck-dives";
 const layers = ["wreck-dive-pin", "wreck-dive-name"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });
 const decoder = new TextDecoder();
+const ink = "#6b453a", halo = "#e9f1e7";
+
+function silhouette(ctx, vector, haloWidth = 2.1) {
+  const shape = new Path2D(vector);
+  ctx.strokeStyle = halo; ctx.lineWidth = haloWidth; ctx.stroke(shape);
+  ctx.fillStyle = ink; ctx.fill(shape);
+  return shape;
+}
+
+function drawLiner(ctx) {
+  // Clip the tilted liner at the water's surface; the sea line stays level.
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, 18, 11.3); ctx.clip();
+  ctx.translate(9, 8.5); ctx.rotate(26 * Math.PI / 180); ctx.translate(-9, -8);
+  silhouette(ctx, "M0.9 7.5 H3.8 V6.45 H5 V3.35 H7.3 V6.45 H9.5 V3.35 H11.8 V6.45 H13.4 L14 7.55 H17.75 L15.75 10.6 H4.15 L1.55 9.25 Z");
+  ctx.restore();
+  const sea = new Path2D("M1.1 12.15 H16.9");
+  ctx.strokeStyle = halo; ctx.lineWidth = 2.8; ctx.stroke(sea);
+  ctx.strokeStyle = ink; ctx.lineWidth = 1.25; ctx.stroke(sea);
+}
+
 const symbols = [
-  { id: "dive-hull", types: ["wreck"], path: "M5 3.2 Q7 4.3 9 3.2 T13 3.2 M2 7.7 L7.8 9 L7 12 L4.2 11 Z M10 9.3 L16.4 8.5 L13.7 12.7 L9.1 12.4 Z M11.1 9.2 L11.8 6.2" },
-  { id: "dive-pier", types: ["pier", "artificial_reef", "quarry", "pool"], path: "M2 5 H16 V7 H2 Z M5.2 7 V13 M12.8 7 V13" },
-  { id: "dive-ridge", types: ["reef", "wall", "cave", "cavern", "cenote", "blue_hole", "lake", "river", "spring", "muck", "kelp_forest"], path: "M1.5 12.5 L5.3 8.4 L7.2 9.4 L11.5 3.4 L12.4 9.2 L16.5 12.5 Z" },
+  { id: "dive-liner", types: ["wreck"], draw: drawLiner },
+  { id: "dive-bridge", types: ["pier", "artificial_reef", "quarry", "pool"],
+    draw: ctx => silhouette(ctx, "M1.1 13.35 V5.55 H3 V4 H15 V5.55 H16.9 V13.35 H13 V11.9 A4 4 0 0 0 5 11.9 V13.35 Z") },
+  { id: "dive-ridge", types: ["reef", "wall", "cave", "cavern", "cenote", "blue_hole", "lake", "river", "spring", "muck", "kelp_forest"],
+    draw(ctx) {
+      const ridge = silhouette(ctx, "M1.5 12.5 L5.3 8.4 L7.2 9.4 L11.5 3.4 L12.4 9.2 L16.5 12.5 Z", 3.1);
+      ctx.strokeStyle = ink; ctx.lineWidth = 1.15; ctx.stroke(ridge);
+    } },
 ];
 
 export function diveSiteIcon(types) {
@@ -18,17 +43,14 @@ export function diveSiteIcon(types) {
 }
 
 function addSymbols(map) {
-  for (const { id, path } of symbols) {
+  for (const { id, draw } of symbols) {
     if (map.hasImage(id)) continue;
     const canvas = document.createElement("canvas");
     canvas.width = 54; canvas.height = 48;
     const ctx = canvas.getContext("2d");
     ctx.scale(3, 3);
     ctx.lineJoin = ctx.lineCap = "round";
-    const shape = new Path2D(path);
-    ctx.strokeStyle = "#e9f1e7"; ctx.lineWidth = 3.1; ctx.stroke(shape);
-    ctx.fillStyle = ctx.strokeStyle = "#6b453a"; ctx.lineWidth = 1.15;
-    ctx.fill(shape); ctx.stroke(shape);
+    draw(ctx);
     map.addImage(id, ctx.getImageData(0, 0, canvas.width, canvas.height), { pixelRatio: 3 });
   }
 }

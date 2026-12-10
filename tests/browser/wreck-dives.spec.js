@@ -132,7 +132,7 @@ for (const upgrade of [false, true]) {
       await contains(page, "MV Karwela", "MV Xlendi", "MV Cominoland");
       await expect(page.locator("#field-chart-warning")).not.toContainText("wreck dives unavailable");
       const data = await page.evaluate(() => chartUnderTest.getSource("wreck-dives").getData());
-      expect(data.features.every(f => f.geometry.type === "Point" && f.properties.name && f.properties.icon === "dive-hull")).toBe(true);
+      expect(data.features.every(f => f.geometry.type === "Point" && f.properties.name && f.properties.icon === "dive-liner")).toBe(true);
       const style = await page.evaluate(async () => {
         const { diveSiteIcon } = await import("/src/field-wreck-dives.js");
         const layer = chartUnderTest.getStyle().layers.find(l => l.id === "wreck-dive-pin");
@@ -140,7 +140,7 @@ for (const upgrade of [false, true]) {
         return { type: layer.type, image: layer.layout["icon-image"], icons,
           registered: icons.slice(0, 3).every(icon => chartUnderTest.hasImage(icon)) };
       });
-      expect(style).toEqual({ type: "symbol", image: ["get", "icon"], icons: ["dive-hull", "dive-pier", "dive-ridge", undefined], registered: true });
+      expect(style).toEqual({ type: "symbol", image: ["get", "icon"], icons: ["dive-liner", "dive-bridge", "dive-ridge", undefined], registered: true });
       expect(await page.evaluate(() => chartUnderTest.getStyle().layers.map(l => l.id))).not.toContain("report-outline");
       const warm = transfers.length;
       await go(page, [0, 0], 11);

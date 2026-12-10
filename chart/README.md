@@ -20,7 +20,7 @@ The [wreck dive database](wreck-dives/v3-20261210/credits.html) contains named w
 
 `types` preserves the full ordered array from Submersion whenever a site has a Submersion record. Only Scuba Guide-only records use `[kind]`. `typeSource` identifies the classification record; `positionSource` independently identifies the plotted coordinate record. Neither field adds candidates or changes duplicate matching.
 
-Each site gets one map symbol: a tilted broken hull for wrecks, a pier for built or excavated sites, or a rocky ridge for natural sites, in that priority order. All 171 sites in this edition are wrecks, so only the hull appears on the map.
+Each site gets one map symbol: a sinking ocean liner for wrecks, a masonry bridge for built or excavated sites, or a rocky ridge for natural sites, in that priority order. All 171 sites in this edition are wrecks, so only the liner appears on the map.
 
 Run `python tests/test_wreck_dives.py` to check the builder's classification precedence, including multi-type inputs not present in the screened release.
 
