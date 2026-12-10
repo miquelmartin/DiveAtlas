@@ -322,10 +322,28 @@ function sharedCache(limit) {
     },
   };
 }
+const retryableStatus = new Set([408, 429, 500, 502, 503, 504]);
+class TransientChartError extends Error {}
+
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(abort());
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, Math.min(ms, 2147483647));
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(abort());
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
 function downloader() {
   let active = 0;
   const queue = [], retryAfter = new Map();
-  return async (url, signal, mediaTypes) => {
+  async function attempt(url, origin, signal, mediaTypes, retrying) {
     if (signal.aborted) throw abort();
     if (active >= 6) {
       await new Promise((resolve, reject) => {
@@ -346,8 +364,8 @@ function downloader() {
     const timeout = setTimeout(cancel, 20000);
     try {
       if (signal.aborted) throw abort();
-      const origin = new URL(url).origin;
-      if (retryAfter.get(origin) > Date.now()) throw new Error("Chart service rate limited");
+      // Another request may have closed this origin while we queued for a slot.
+      if (retryAfter.get(origin) > Date.now()) return null;
       signal.addEventListener("abort", cancel, { once: true });
       const response = await fetch(url, {
         signal: ctl.signal,
@@ -355,13 +373,16 @@ function downloader() {
         credentials: "omit",
         referrerPolicy: "no-referrer",
         // A retired NOAA object ID can be reused; don't replay an HTTP-cached export under its new name.
-        cache: url.startsWith(NOAA) ? "no-store" : "default",
+        cache: url.startsWith(NOAA) ? "no-store" : retrying ? "reload" : "default",
       });
-      if (response.status === 429) {
-        const header = response.headers.get("retry-after");
-        const until = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+      if (retryableStatus.has(response.status)) {
+        const header = response.headers.get("retry-after")?.trim();
+        let until = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000
+          : header && /[a-z]{3}/i.test(header) ? Date.parse(header) : NaN;
         // Cross-origin services need not expose Retry-After to JavaScript.
-        retryAfter.set(origin, Math.max(retryAfter.get(origin) ?? 0, Number.isFinite(until) ? until : Date.now() + 60000));
+        if (response.status === 429 && !Number.isFinite(until)) until = Date.now() + 60000;
+        if (Number.isFinite(until)) retryAfter.set(origin, Math.max(retryAfter.get(origin) ?? 0, until));
+        throw new TransientChartError(`Chart service unavailable (${response.status})`);
       }
       if (response.status !== 200)
         throw new Error(`Chart service unavailable (${response.status})`);
@@ -372,12 +393,42 @@ function downloader() {
         bytes, fetched: Date.now(),
         storable: !/\b(no-store|private)\b/i.test(response.headers.get("cache-control") ?? ""),
       };
+    } catch (error) {
+      if (signal.aborted) throw abort();
+      if (ctl.signal.aborted) throw new TransientChartError("Chart service timed out", { cause: error });
+      ctl.abort(); // Discard any unread error response before releasing its slot.
+      // Fetch rejects network errors (including interrupted response bodies) with TypeError.
+      if (error instanceof TypeError) throw new TransientChartError("Chart network request failed", { cause: error });
+      throw error;
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
       if (queue.length) queue.shift()();
       else active--;
     }
+  }
+  return async (url, signal, mediaTypes) => {
+    const origin = new URL(url).origin;
+    let retries = 0, next = 0;
+    while (!signal.aborted) {
+      const cooldown = retryAfter.get(origin) ?? 0;
+      const delay = Math.max(cooldown, next) - Date.now();
+      if (delay > 0) {
+        // Spread waiters at the end of a shared cooldown. Neither sleep nor
+        // queued cooldown checks spend a network attempt or hold a fetch slot.
+        await pause(delay + (cooldown >= next ? Math.random() * 1000 : 0), signal);
+        continue;
+      }
+      try {
+        const result = await attempt(url, origin, signal, mediaTypes, retries > 0);
+        if (result) return result;
+      } catch (error) {
+        if (!(error instanceof TransientChartError) || retries === 3) throw error;
+        next = Date.now() + 1000 * 2 ** retries * (0.8 + 0.4 * Math.random());
+        retries++;
+      }
+    }
+    throw abort();
   };
 }
 function catalogURL() {
@@ -502,10 +553,19 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     if (!grids.length) return null;
     // The catalog query is identical everywhere; overlap it with the first masks.
     // A dry tile needs no NOAA export and does not depend on catalog availability.
-    const registering = Promise.allSettled([registration(signal)]);
-    const mask = await maskFor(t, signal);
-    if (!mask.features.length) return null;
-    const [catalogResult] = await registering;
+    if (signal.aborted) throw abort();
+    const interest = new AbortController(), leaveCatalog = () => interest.abort();
+    signal.addEventListener("abort", leaveCatalog, { once: true });
+    const registering = Promise.allSettled([registration(interest.signal)]);
+    let mask, catalogResult;
+    try {
+      mask = await maskFor(t, signal);
+      if (!mask.features.length) return null;
+      [catalogResult] = await registering;
+    } finally {
+      signal.removeEventListener("abort", leaveCatalog);
+      leaveCatalog(); // No pending catalogue retries on behalf of dry or failed masks.
+    }
     if (catalogResult.status === "rejected") throw catalogResult.reason;
     let g = grids.pop();
     let part = await dataFor(g, t, signal, catalogResult.value);

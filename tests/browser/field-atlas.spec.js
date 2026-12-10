@@ -380,6 +380,73 @@ test("tile status waits for bathymetry even after the basemap settles, without f
   expect(await page.evaluate(() => tileMessages)).toEqual(["Loading map tiles"]);
 });
 
+test("a missing Genoa tile, its contours and the centre sounding recover without moving or reloading", async ({ page }) => {
+  const center = [9, 44], zoom = 7, t = tileAt(...center, zoom);
+  const target = numericTileURL(1, t), resume = Promise.withResolvers(), requests = new Map();
+  let atGenoa = false, registrations = 0;
+  const slope = numeric(-200), cells = new Float32Array(slope, 0, 256*256);
+  for (let i=0; i<cells.length; i++) cells[i] -= 6*(i%256);
+  const expectedDepth = -cells[Math.floor(t.v*256)*256 + Math.floor(t.u*256)];
+  await mockChartSources(page, z => z === zoom ? oceanTile() : new Uint8Array());
+  await page.route("**/ImageServer/query?*", route => {
+    // The dry opening view has no saved catalogue. Exercise shared recovery
+    // on the target view rather than accidentally reusing a successful lookup.
+    if (!atGenoa) return route.fulfill({ status:404 });
+    if (++registrations === 1) return route.fulfill({ status:503 });
+    return route.fallback();
+  });
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const url = route.request().url(), count = (requests.get(url) ?? 0) + 1;
+    requests.set(url,count);
+    if (url === target && count === 1) return route.fulfill({ status:503, body:"Temporarily unavailable" });
+    if (url === target) await resume.promise;
+    return route.fulfill({ contentType:"application/octet-stream", body:Buffer.from(url === target ? slope : numeric(-3000)) });
+  });
+  await open(page,640,480,[],[]);
+  await page.waitForFunction(() => window.chartUnderTest?.getLayer("field-bathymetry") && chartUnderTest.loaded());
+  await page.getByRole("button",{name:"Layers",exact:true}).click();
+  await page.getByRole("switch",{name:"Contour lines"}).check();
+  await page.keyboard.press("Escape");
+  atGenoa = true;
+  await page.evaluate(({ center, zoom }) => {
+    const map = chartUnderTest;
+    globalThis.recovery = { moves:0, labels:[], pixels:null };
+    const proto = CanvasRenderingContext2D.prototype, stroke = proto.strokeText;
+    proto.strokeText = function(text,...args) {
+      if (text.endsWith(" m")) recovery.labels.push(text);
+      return stroke.call(this,text,...args);
+    };
+    // Observe real scheduled frames only. Forcing a repaint here would mask a regression.
+    map.on("render", () => {
+      const gl = map.getCanvas().getContext("webgl2"), mid = Math.floor(gl.drawingBufferWidth/2);
+      recovery.pixels = [mid,32].map(x => {
+        const rgba = new Uint8Array(4);
+        gl.readPixels(x,Math.floor(gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+        return [...rgba.slice(0,3)].join(",");
+      });
+    });
+    map.jumpTo({ center, zoom });
+    map.on("move", () => recovery.moves++);
+  },{ center, zoom });
+  const tileStatus = page.locator(".field-tile-status");
+  try {
+    await expect.poll(() => requests.get(target)).toBe(2);
+    await expect(tileStatus).toHaveText("Loading map tiles");
+    // The failed centre footprint remains unshaded while a neighbouring tile renders normally.
+    await page.waitForFunction(() => recovery.pixels?.[0] === "176,209,201" && recovery.pixels[1] !== recovery.pixels[0]);
+    await expect(page.locator("#field-sounding")).toBeEmpty();
+  } finally { resume.resolve(); }
+  await expect(page.locator("#field-sounding")).toHaveText(`≈${expectedDepth} m`);
+  await expect(page.locator("#field-chart-status")).toContainText("below EGM2008 at centre");
+  await expect(tileStatus).toBeEmpty();
+  await page.waitForFunction(() => recovery.pixels[0] !== "176,209,201" && recovery.labels.includes("500 m"));
+  await expect(page.locator("#field-chart-warning")).toBeHidden();
+  expect(await page.evaluate(() => recovery.moves)).toBe(0);
+  expect(registrations).toBe(2);
+  expect(requests.get(target)).toBe(2);
+  expect([...requests].filter(([url,count]) => url !== target && count !== 1)).toEqual([]);
+});
+
 test("phone tile status tracks basemap cancellation, leaving the atlas and a failed tile without motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const release = await holdTile(page, 8);
@@ -401,7 +468,7 @@ test("phone tile status tracks basemap cancellation, leaving the atlas and a fai
     await page.locator(".return-atlas").click();
     await expect(status).toHaveText("Loading map tiles");
   } finally { release("fail"); }
-  await expect(page.locator("#field-chart-warning")).toContainText("basemap tiles unavailable");
+  await expect(page.locator("#field-chart-warning")).toContainText("basemap tiles unavailable", { timeout:15000 });
   await expect(page.locator("#field-chart-warning")).toBeVisible();
   await expect(status).toBeEmpty();
 });
@@ -1327,6 +1394,7 @@ test("a failed tile is not invented land or depth", async ({
   await open(page, 800, 600, [["Pacific site", -151.5, -16.5]], [0]);
   await expect(page.locator("#field-chart-warning")).toContainText(
     "basemap tiles unavailable",
+    { timeout:15000 },
   );
   await expect(page.locator("#field-chart-status")).toContainText(
     "Ocean bathymetry unavailable",

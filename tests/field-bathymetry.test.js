@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { numeric, oceanTile } from "./fixtures/ocean-grid.js";
 import { IDBFactory } from "fake-indexeddb";
 import { PublicChartCache } from "../src/public-chart-cache.js";
@@ -112,7 +112,7 @@ it("pan probes use validated memory only and never fetch for a missing mask, gri
 it("does not persist HTTP errors, malformed payloads, private or no-store public-source responses", async () => {
   const disk = new PublicChartCache({ indexedDB: new IDBFactory() }), key = "8/100/125";
   const responses = [
-    new Response(null, { status: 429 }),
+    new Response(null, { status: 403 }),
     new Response("<html>upstream unavailable</html>", { headers: { "content-type": "text/html" } }),
     new Response(new Uint8Array([0xfe])),
     ...["private", "no-store", "public"].map(policy => new Response(oceanTile(), {
@@ -130,27 +130,99 @@ it("does not persist HTTP errors, malformed payloads, private or no-store public
   expect(fetcher).toHaveBeenCalledTimes(6);
 });
 
-it("backs off a rate-limited tile host without saving the error or blocking later live reads when disk is disabled", async () => {
-  const clock = vi.spyOn(Date, "now"), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const disk = new PublicChartCache({ indexedDB: { open() { throw new DOMException("denied", "SecurityError"); } } });
-  const p = createProvider(api(), disk), fetcher = vi.fn()
-    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "30" } }))
-    .mockResolvedValueOnce(new Response(oceanTile()));
-  vi.stubGlobal("fetch", fetcher);
-  try {
-    clock.mockReturnValue(1000);
-    await expect(p.vectorTile("8/100/125")).rejects.toThrow("429");
-    clock.mockReturnValue(30999);
-    await expect(p.vectorTile("8/101/125")).rejects.toThrow("rate limited");
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    clock.mockReturnValue(31000);
-    expect(new Uint8Array(await p.vectorTile("8/100/125"))).toEqual(oceanTile());
+describe("public chart retries", () => {
+  let provider, random;
+  const point = { lng: 8.9, lat: 44.1 }, z = 7;
+  const catalog = () => Response.json({ features: [
+    { attributes: { Name: worldName, OBJECTID: 8, LowPS: 15 / 3600 } },
+  ] });
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    random = vi.spyOn(Math, "random").mockReturnValue(.5);
+    provider = createProvider(api(), { read: async () => ({ epoch: 0 }), write: async () => {} });
+  });
+  afterEach(() => { provider.destroy(); random.mockRestore(); vi.useRealTimers(); });
+
+  it("recovers a timed-out shared NOAA registration once for both waiting samples", async () => {
+    const calls = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, { signal }) => {
+      if (url.includes("versatiles.org")) return new Response(oceanTile());
+      calls.push([url.includes("/query?") ? "catalog" : "export", Date.now()]);
+      if (calls.length === 1) return new Promise((_, no) =>
+        signal.addEventListener("abort", () => no(new DOMException("Aborted", "AbortError")), { once: true }));
+      return url.includes("/query?") ? catalog() : new Response(numeric(-317));
+    }));
+    const both = Promise.all([provider.sample(point,z), provider.sample(point,z)]);
+    await vi.advanceTimersByTimeAsync(20999);
+    expect(calls).toEqual([["catalog",0]]);
+    await vi.advanceTimersByTimeAsync(1);
+    for (const sample of await both) expect(sample).toMatchObject({ state: "depth", depth: 317 });
+    expect(calls).toEqual([["catalog",0],["catalog",21000],["export",21000]]);
+  });
+
+  it("uses a single 1/2/4-second budget for a shared network failure, 408 and 5xx", async () => {
+    const times = [];
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      times.push(Date.now());
+      if (times.length === 1) throw new TypeError("Failed to fetch");
+      return new Response(null, { status: [408,502,504][times.length-2] });
+    }));
+    const results = Promise.allSettled([provider.vectorTile("7/67/46"),provider.vectorTile("7/67/46")]);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(times).toEqual([0,1000,3000,7000]);
+    for (const result of await results) expect(result.reason.message).toMatch(/504/);
+  });
+
+  it.each([
+    [429, "30", 30000], [503, new Date(30000).toUTCString(), 30000], [429, null, 60000],
+  ])("honours %i Retry-After %s for the whole origin without occupying six slots", async (status, header, cooldown) => {
+    const mask = tileAt(point.lng,point.lat,z), times = [];
+    let throttle = false;
+    vi.stubGlobal("fetch", vi.fn(async url => {
+      if (url.includes("/query?")) return catalog();
+      if (url.includes("/exportImage?")) return new Response(numeric(-94));
+      if (throttle) {
+        times.push(Date.now());
+        if (times.length === 1) return new Response(null, { status, headers: header ? { "Retry-After": header } : {} });
+      }
+      return new Response(oceanTile());
+    }));
+    await provider.vectorTile(`${z}/${mask.x}/${mask.y}`);
+    throttle = true;
+    const first = provider.vectorTile("7/50/46");
+    await vi.advanceTimersByTimeAsync(0);
+    const others = Array.from({length:6}, (_, i) => provider.vectorTile(`7/${51+i}/46`));
+    await vi.advanceTimersByTimeAsync(cooldown-1);
+    expect(times).toEqual([0]);
+    // The independently hosted catalogue/export can use a slot right now.
+    expect(await provider.sample(point,z)).toMatchObject({ depth: 94 });
+    await vi.advanceTimersByTimeAsync(1001);
+    await Promise.all([first,...others]);
+    expect(times).toHaveLength(8);
+    expect(times.slice(1).every(time => time >= cooldown)).toBe(true);
+  });
+
+  it("cancels sleeping jobs on last departure or provider destruction, not on the first shared departure", async () => {
+    const fetcher = vi.fn(() => Promise.resolve(new Response(null,{status:503})));
+    vi.stubGlobal("fetch",fetcher);
+    const a = new AbortController(), b = new AbortController();
+    const one = provider.vectorTile("7/67/46",a.signal).catch(e => e.name);
+    const two = provider.vectorTile("7/67/46",b.signal).catch(e => e.name);
+    await vi.advanceTimersByTimeAsync(0);
+    a.abort();
+    expect(await one).toBe("AbortError");
+    await vi.advanceTimersByTimeAsync(1000);
     expect(fetcher).toHaveBeenCalledTimes(2);
-  } finally {
-    clock.mockRestore();
-    warn.mockRestore();
-    p.destroy();
-  }
+    b.abort();
+    expect(await two).toBe("AbortError");
+    const three = provider.vectorTile("7/68/46").catch(e => e.name);
+    await vi.advanceTimersByTimeAsync(0);
+    provider.destroy();
+    expect(await three).toBe("AbortError");
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
 });
 
 it("distinguishes ocean, island holes and detached water polygons", () => {
@@ -234,9 +306,13 @@ function renderAt(lib, t) {
 it("shares the basemap response with the mask, overlapping registration without exporting land or waiting on NOAA for dry tiles", async () => {
   const osm = Promise.withResolvers(),
     catalog = Promise.withResolvers();
-  const fetcher = vi.fn((url) => {
+  let catalogSignal;
+  const fetcher = vi.fn((url, { signal }) => {
     if (url.includes("versatiles.org")) return osm.promise;
-    if (url.includes("/query?")) return catalog.promise;
+    if (url.includes("/query?")) {
+      catalogSignal = signal;
+      return catalog.promise;
+    }
     throw Error("Unexpected numeric export");
   });
   vi.stubGlobal("fetch", fetcher);
@@ -249,6 +325,7 @@ it("shares the basemap response with the mask, overlapping registration without 
   osm.resolve(new Response(new Uint8Array()));
   expect((await base).byteLength).toBe(0);
   expect(await image).toEqual({ data: null });
+  await vi.waitFor(() => expect(catalogSignal.aborted).toBe(true));
   catalog.resolve(Response.json({ features: [] }));
   expect(fetcher).toHaveBeenCalledTimes(2);
   p.destroy();
