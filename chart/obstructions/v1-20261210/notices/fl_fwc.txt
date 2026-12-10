@@ -1,0 +1,11 @@
+Artificial Reefs in Florida
+Florida Fish and Wildlife Conservation Commission, Fish and Wildlife Research Institute and Division of Marine Fisheries Management
+deployments through 2026-05-07
+Source: https://geodata.myfwc.com/datasets/myfwc::artificial-reefs-in-florida/about
+Accessed: 2026-12-10
+Licence / applicable terms: Public domain; original FWC notices apply
+https://www.arcgis.com/sharing/rest/content/items/eb2bfd225149405bba23604f20159f56/info/metadata/metadata.xml
+
+Source: Florida Fish and Wildlife Conservation Commission (FWC-FWRI), Division of Marine Fisheries Management. Adapted from its dataset, not a new official FWC product. FWC states it is public domain, available without restriction, and that recipients may not assert proprietary rights or misrepresent the source. It requests citation of the original metadata and sharing of edits. Provided as-is without warranty; users assume responsibility; not a legal, survey or navigation dataset.
+
+Changes: subset selection, safety screening, normalized labels and fields, conservative identity handling and position generalization. See READ-ME-first.md for definitions and limitations. No endorsement, accuracy, legal-access, navigation or dive-planning assurance. Keep this notice with data from this partition.

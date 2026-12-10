@@ -638,7 +638,7 @@ export function createFieldAtlas(navigate) {
   by("fit").onclick = () => fit();
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
-  for (const id of ["contours", "landmarks"]) {
+  for (const id of ["contours", "landmarks", "obstructions"]) {
     const control = by(id), key = `diveatlas-layer-${id}`;
     try {
       const saved = localStorage.getItem(key);

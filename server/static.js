@@ -16,7 +16,10 @@ const types = {
   ".csv": "text/csv; charset=utf-8",
   ".uddf": "application/xml; charset=utf-8",
   ".md": "text/plain; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
 };
+
+export const isVersionedChart = path => /^\/chart\/obstructions\/v\d+-\d{8}\//.test(path);
 
 export async function serveStatic(request, root) {
   const headers = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin" };
@@ -40,7 +43,8 @@ export async function serveStatic(request, root) {
       headers: {
         ...headers,
         "Content-Type": types[extname(absolute)] ?? "application/octet-stream",
-        "Cache-Control": ["/index.html", "/sw.js"].includes(pathname) ? "no-cache" : "public, max-age=3600",
+        "Cache-Control": isVersionedChart(pathname) ? "public, max-age=31536000, immutable" :
+          ["/index.html", "/sw.js"].includes(pathname) ? "no-cache" : "public, max-age=3600",
         ...(pathname === "/sw.js" ? { "Service-Worker-Allowed": "/" } : {}),
       },
       ...(request.method === "HEAD" ? {} : { body }),
