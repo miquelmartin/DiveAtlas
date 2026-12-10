@@ -1,4 +1,4 @@
-const CACHE_NAME = "diveatlas-shell-v46";
+const CACHE_NAME = "diveatlas-shell-v47";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -15,11 +15,15 @@ const APP_SHELL = [
   "./src/field-cartography.js",
   "./src/field-profile.js",
   "./manifest.webmanifest",
+  "./manifest.webmanifest?v=e23",
   "./samples/bajon-del-rio.uddf",
   "./samples/ss-thistlegorm.uddf",
   "./samples/locations.csv",
-  "./icons/logo-192.png",
-  "./icons/logo.png",
+  "./icons/logo-192.png?v=e23",
+  "./icons/logo.png?v=e23",
+  "./icons/logo-maskable.png",
+  "./icons/favicon-16.png",
+  "./icons/favicon-32.png",
   "./images/welcome-dashboard.jpg",
   "./vendor/leaflet.css",
   "./vendor/leaflet.js",
