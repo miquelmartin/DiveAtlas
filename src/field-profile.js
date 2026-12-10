@@ -1,4 +1,8 @@
-const colors = ["#b9492c", "#277879", "#795b98"];
+const seriesStyles = [
+  { color: "var(--field-accent)", dash: "none", legend: "solid" },
+  { color: "#277879", dash: "7 4", legend: "dashed" },
+  { color: "#795b98", dash: "2 3", legend: "dotted" },
+];
 
 function svg(tag, attributes, parent, text) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -86,6 +90,7 @@ export function drawFieldProfile(parent, dives, profiles) {
   );
   if (dives.length <= 3) {
     series.forEach(({ points, name }, i) => {
+      const { color, dash, legend } = seriesStyles[i];
       const pointsText = points.map((p) => xy(p.time, p.depth)).join(" ");
       if (points.length === 1)
         svg(
@@ -94,7 +99,7 @@ export function drawFieldProfile(parent, dives, profiles) {
             cx: x(points[0].time),
             cy: y(points[0].depth),
             r: 3,
-            fill: colors[i],
+            fill: color,
           },
           graph,
         );
@@ -104,15 +109,16 @@ export function drawFieldProfile(parent, dives, profiles) {
           {
             points: pointsText,
             fill: "none",
-            stroke: colors[i],
+            stroke: color,
             "stroke-width": 2.5,
-            "stroke-dasharray": ["none", "7 4", "2 3"][i],
+            "stroke-dasharray": dash,
           },
           graph,
         );
       const label = document.createElement("span");
       label.className = "field-series";
-      label.style.setProperty("--series", colors[i]);
+      label.style.setProperty("--series", color);
+      label.style.setProperty("--series-style", legend);
       label.textContent = name;
       parent.append(label);
     });
@@ -129,7 +135,10 @@ export function drawFieldProfile(parent, dives, profiles) {
       if (!median.length) return;
       svg(
         "polygon",
-        { points: [...low, ...high.reverse()].join(" "), fill: "#faeadd" },
+        {
+          points: [...low, ...high.reverse()].join(" "),
+          fill: "var(--field-accent-tint)",
+        },
         graph,
       );
       svg(

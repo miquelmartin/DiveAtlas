@@ -85,7 +85,8 @@ for (const upgrade of [false, true]) {
       const world = page.waitForResponse(r => r.url() === `${origin}/chart/world-land.json`);
       await page.reload();
       expect((await world).fromServiceWorker()).toBe(true);
-      await expect(page.locator("#field-chart-status")).toHaveText("Offline · world overview only");
+      await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");
+      await expect(page.locator("#field-chart-warning")).toBeVisible();
       await expect(page.locator("#field-reticle")).toBeHidden();
       await expect.poll(async () => {
         const canvas = page.locator("#field-map .maplibregl-canvas");

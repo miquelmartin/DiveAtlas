@@ -17,6 +17,20 @@ import {
   sortDives,
 } from "./view-model.js";
 
+// Text inputs match :focus-visible even after a tap. Only keyboard navigation
+// should bring back the keyboard cue; typing in a clicked search box shouldn't.
+window.addEventListener("pointerdown", () => {
+  document.documentElement.setAttribute("data-pointer-focus", "");
+}, true);
+window.addEventListener("keydown", (event) => {
+  if (["Tab", "Enter", "Escape", "Home", "End", "PageUp", "PageDown"].includes(event.key) ||
+      event.key.startsWith("Arrow") || (event.key === " " && event.target.matches?.(
+        'button, [role="button"], summary, select, input:is([type="checkbox"], [type="radio"], [type="file"])',
+      ))) {
+    document.documentElement.removeAttribute("data-pointer-focus");
+  }
+}, true);
+
 const state = {
   dives: [],
   mappings: [],

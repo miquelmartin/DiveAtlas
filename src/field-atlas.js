@@ -31,6 +31,136 @@ function text(tag, value, parent, cls) {
   return el;
 }
 
+const comparisonMetrics = [
+  { key: "maxDepth", label: "Max depth", format: depth, unit: "m" },
+  { key: "durationSeconds", label: "Duration", format: duration, unit: "min" },
+  { key: "minTemperature", label: "Min. temp.", format: temp, unit: "°C" },
+];
+const comparisonColumns = [{ key: "site", label: "Dive" }, ...comparisonMetrics];
+const siteOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function rangeEnd(value, unit) {
+  if (unit === "min") {
+    const total = Math.round(Math.abs(value)), seconds = total % 60;
+    return `${value < 0 ? "-" : ""}${Math.floor(total / 60)} min${seconds ? ` ${seconds} s` : ""}`;
+  }
+  return `${Number(value.toPrecision(4))} ${unit}`;
+}
+
+function drawComparison(body, ds, sort) {
+  const table = text("table", "", body);
+  table.setAttribute("aria-label", "Side by side: selected dives");
+  table.setAttribute("aria-describedby", "field-comparison-scales");
+  const header = table.createTHead().insertRow(), rows = table.createTBody();
+  const limits = new Map(), scales = [];
+  for (const { key, label, unit } of comparisonColumns) {
+    const th = text("th", "", header);
+    th.scope = "col";
+    const button = text("button", label + " ", th);
+    button.type = "button";
+    text("span", "", button, "field-sort-arrow").setAttribute("aria-hidden", "true");
+    button.onclick = () => {
+      sort.ascending = key === sort.key ? !sort.ascending : key === "site";
+      sort.key = key;
+      renderRows();
+    };
+    if (!unit) continue;
+    let min = 0, max = 0, recorded = false;
+    for (const d of ds) {
+      if (!Number.isFinite(d[key])) continue;
+      recorded = true;
+      min = Math.min(min, d[key]);
+      max = Math.max(max, d[key]);
+    }
+    limits.set(key, { min, max });
+    const range = (min === max ? "" : `${min === 0 ? "0" : rangeEnd(min, unit)} to `) + rangeEnd(max, unit);
+    scales.push(`${label}: ${recorded ? range : "not recorded"}`);
+  }
+  const legend = text("p", `Selected scales · ${scales.join(" · ")}. ` +
+    "Dashed line = 0 °C. — = not recorded.", body);
+  legend.id = "field-comparison-scales";
+
+  const rowFor = new Map();
+  for (const d of ds) {
+    const row = rows.insertRow();
+    rowFor.set(d, row);
+    const dive = text("th", "", row);
+    dive.scope = "row";
+    text("strong", name(d), dive);
+    text("small", `#${d.number ?? "—"}`, dive);
+    for (const { key, format } of comparisonMetrics) {
+      const cell = row.insertCell(), v = d[key];
+      if (!Number.isFinite(v)) {
+        text("span", "—", cell).setAttribute("aria-hidden", "true");
+        text("span", "Not recorded", cell, "visually-hidden");
+        continue;
+      }
+      const { min, max } = limits.get(key), span = max - min || 1;
+      const bar = text("span", "", cell, "field-cell-bar");
+      bar.setAttribute("aria-hidden", "true");
+      bar.classList.toggle("signed", key === "minTemperature");
+      bar.classList.toggle("negative", v < 0);
+      bar.classList.toggle("zero", v === 0);
+      bar.style.setProperty("--origin", `${-min / span * 100}%`);
+      bar.style.setProperty("--start", `${(Math.min(0, v) - min) / span * 100}%`);
+      bar.style.setProperty("--length", `${Math.abs(v) / span * 100}%`);
+      text("span", format(d), cell);
+    }
+  }
+
+  function renderRows() {
+    comparisonColumns.forEach(({ key, label }, i) => {
+      const th = header.cells[i], button = th.firstChild, active = key === sort.key;
+      if (active) th.setAttribute("aria-sort", sort.ascending ? "ascending" : "descending");
+      else th.removeAttribute("aria-sort");
+      button.lastChild.textContent = active ? (sort.ascending ? "↑" : "↓") : "↕";
+      const nextAscending = active ? !sort.ascending : key === "site";
+      button.setAttribute("aria-label", `${label}: sort ${nextAscending ? "ascending" : "descending"}`);
+    });
+    const byName = sort.key === "site";
+    const ordered = [...ds].sort((a, b) => {
+      const x = byName ? a.site || a.location : a[sort.key];
+      const y = byName ? b.site || b.location : b[sort.key];
+      const hasX = byName ? Boolean(x) : Number.isFinite(x);
+      const hasY = byName ? Boolean(y) : Number.isFinite(y);
+      if (hasX !== hasY) return hasX ? -1 : 1;
+      if (!hasX) return 0;
+      let cmp = byName ? siteOrder.compare(x, y) : x - y;
+      if (byName && !cmp) {
+        const hasA = Number.isFinite(a.number), hasB = Number.isFinite(b.number);
+        if (hasA !== hasB) return hasA ? -1 : 1;
+        if (hasA) cmp = a.number - b.number;
+      }
+      return sort.ascending ? cmp : -cmp;
+    });
+    const fragment = document.createDocumentFragment();
+    for (const d of ordered) fragment.append(rowFor.get(d));
+    rows.replaceChildren(fragment);
+  }
+  renderRows();
+}
+
+function hitFlag(event) {
+  if (!event.detail) return event.currentTarget; // Keyboard activation belongs to the focused button.
+  const { clientX: x, clientY: y } = event;
+  const hits = document.elementsFromPoint(x, y);
+  const glyph = hits.find((el) => el.closest(".field-pin svg"));
+  if (glyph) return glyph.closest(".field-pin");
+
+  // Where transparent targets overlap, use the nearest actual stem foot, not DOM stacking order.
+  let closest = event.currentTarget, distance = Infinity;
+  for (const el of hits) {
+    if (!el.matches(".field-pin")) continue;
+    const r = el.getBoundingClientRect();
+    const d = Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2);
+    if (d < distance) {
+      closest = el;
+      distance = d;
+    }
+  }
+  return closest;
+}
+
 export function createFieldAtlas(navigate) {
   const stage = by("stage"),
     picker = by("picker"),
@@ -40,6 +170,7 @@ export function createFieldAtlas(navigate) {
     settings = by("settings-dialog");
   const picks = new Set(),
     markers = new Map();
+  const comparisonSort = { key: "maxDepth", ascending: false };
   let map, enableDetail, librarySettled = false,
     unavailable = false,
     dives = [],
@@ -195,14 +326,7 @@ export function createFieldAtlas(navigate) {
         el = marker.getElement();
       if (!el) continue;
       const picked = g.dives.some((d) => picks.has(d.id));
-      el.classList.toggle("picked", picked);
-      el.setAttribute(
-        "aria-label",
-        `${g.label}, ${g.dives.length} ${g.dives.length === 1 ? "dive" : "dives"}`,
-      );
       el.setAttribute("aria-pressed", String(picked));
-      el.querySelector(".dot").textContent = picked ? "✓" : g.dives.length;
-      el.querySelector(".pin-label").hidden = !picked;
     }
   }
   function rebuildMarkers() {
@@ -210,16 +334,23 @@ export function createFieldAtlas(navigate) {
     for (const marker of markers.values()) marker.remove();
     markers.clear();
     for (const g of groups.values()) {
-      const content = document.createElement("button");
-      content.type = "button";
-      content.className = "field-pin";
+      const content = by("flag-template").content.firstElementChild.cloneNode(true);
+      const count = g.dives.length;
+      content.dataset.site = g.key;
       content.title = g.label;
-      text("span", "", content, "dot");
-      text("span", g.label, content, "pin-label");
+      content.setAttribute("aria-label", `${g.label}, ${count} ${count === 1 ? "dive" : "dives"}`);
+      content.querySelector(".pin-label").textContent = g.label;
+      if (count > 1) {
+        const end = 9 + String(count).length * 6;
+        content.querySelector(".flag-sail").setAttribute("d", `M0 -20H${end + 3}L${end} -14l3 7H0Z`);
+        content.querySelector("text").textContent = count;
+      }
       const marker = siteMarker(map, g.coords, content);
       content.onclick = (event) => {
         event.stopPropagation();
-        pickGroup(g, content);
+        const hit = hitFlag(event);
+        if (hit !== content) hit.focus({ preventScroll: true });
+        pickGroup(groups.get(hit.dataset.site), hit);
       };
       markers.set(g.key, marker);
     }
@@ -327,24 +458,7 @@ export function createFieldAtlas(navigate) {
         ["Dive number", d.number ?? "—"],
       ])
         text("strong", value, text("div", key, grid));
-    } else {
-      const table = document.createElement("table");
-      body.append(table);
-      const header = table.createTHead().insertRow();
-      ["Dive", "Max depth", "Duration", "Min. temp."].forEach((k) =>
-        text("th", k, header),
-      );
-      const tbody = table.createTBody();
-      for (const d of ds) {
-        const row = tbody.insertRow();
-        [
-          `${name(d)} · #${d.number ?? "—"}`,
-          depth(d),
-          duration(d),
-          temp(d),
-        ].forEach((v) => text("td", v, row));
-      }
-    }
+    } else drawComparison(body, ds, comparisonSort);
     by("detail-back").textContent = fromPicker ? "‹ Dive list" : "‹ Atlas";
   }
   function sync() {
@@ -436,7 +550,6 @@ export function createFieldAtlas(navigate) {
   by("query").oninput = sync;
   picker.querySelector(".field-dismiss").onclick = by("picker-back").onclick =
     closePicker;
-  by("done").onclick = closePicker;
   by("area").onclick = () => {
     const ds = visibleGroups().flatMap((g) => g.dives);
     const remove = mobile.matches && ds.every((d) => picks.has(d.id));
@@ -508,11 +621,11 @@ export function createFieldAtlas(navigate) {
         } catch (error) {
           unavailable = true;
           console.warn("Field Atlas WebGL initialization failed", error);
-          const status = by("chart-status");
-          status.parentElement.hidden = false;
-          status.textContent =
+          const warning = by("chart-warning");
+          warning.textContent =
             "WebGL 2 chart unavailable on this device. Use Find to explore your logbook.";
-          by("depth-title").textContent = "Chart unavailable";
+          warning.hidden = false;
+          by("chart-status").textContent = warning.textContent;
           for (const control of ["plus", "minus", "fit"])
             by(control).disabled = true;
           sync();

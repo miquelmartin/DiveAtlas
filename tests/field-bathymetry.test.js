@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { Pbf } from "../vendor/field-vector.js";
+import { numeric, oceanTile } from "./fixtures/ocean-grid.js";
 import { IDBFactory } from "fake-indexeddb";
 import { PublicChartCache } from "../src/public-chart-cache.js";
 import {
@@ -15,33 +15,6 @@ import {
 const api = () => ({ addProtocol: vi.fn(), removeProtocol: vi.fn() });
 const createBathymetryProvider = (lib) => createProvider(lib, new PublicChartCache({ indexedDB: new IDBFactory() }));
 const n = 256 * 256;
-function numeric(value, mask = 255) {
-  const bytes = new ArrayBuffer(n * 4 + n / 8);
-  new Float32Array(bytes, 0, n).fill(value);
-  new Uint8Array(bytes, n * 4).fill(mask);
-  return bytes;
-}
-function oceanTile() {
-  const v = new Pbf();
-  v.writeMessage(
-    3,
-    (_, l) => {
-      l.writeStringField(1, "ocean");
-      l.writeVarintField(5, 4096);
-      l.writeVarintField(15, 2);
-      l.writeMessage(
-        2,
-        (_, f) => {
-          f.writeVarintField(3, 3);
-          f.writePackedVarint(4, [9, 0, 0, 26, 8192, 0, 0, 8192, 8191, 0, 15]);
-        },
-        null,
-      );
-    },
-    null,
-  );
-  return v.finish();
-}
 const worldName = "ETOPO_2022_v1_15s_surface_elev";
 function mockServer({
   data = () => numeric(-32.125),

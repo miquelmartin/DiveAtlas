@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
 import { readFile } from "node:fs/promises";
+import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
+import { numeric, oceanTile } from "../fixtures/ocean-grid.js";
 
 const sites = [
   ["El Cotillo", -14.022, 28.684],
@@ -104,6 +106,202 @@ async function gpuPixel(page) {
       }),
   );
 }
+
+// At camera 8.6 the basemap requests z8 and the raster mask z9. Hold just
+// one tile so the other source (and the rest of the viewport) can settle.
+async function holdTile(page, z) {
+  const gate = Promise.withResolvers();
+  let url;
+  await page.route(`https://tiles.versatiles.org/tiles/osm-vector/${z}/**`, async route => {
+    url ??= route.request().url();
+    if (route.request().url() === url && await gate.promise === "fail")
+      return route.fulfill({ status: 503, body: "Tile unavailable" });
+    await route.fallback();
+  });
+  return gate.resolve;
+}
+
+async function jump(page, zoom) {
+  await page.evaluate(z => {
+    chartUnderTest.jumpTo({ center: z === 1 ? [0, 18] : [-35, -2], zoom: z });
+  }, zoom);
+}
+
+async function checkScaleStatus(page, reduced = false) {
+  const indicator = page.locator(".field-tile-status");
+  await expect(indicator).toHaveText("Loading map tiles");
+  await expect(indicator).toHaveRole("status");
+  const [scale, grid, ring, credits] = await Promise.all([
+    page.locator(".maplibregl-ctrl-scale").boundingBox(),
+    page.locator(".field-grid-spacing").boundingBox(),
+    indicator.boundingBox(),
+    page.locator("#field-credits").boundingBox(),
+  ]);
+  if (grid) {
+    expect(grid.x - scale.x - scale.width).toBeCloseTo(7, 0);
+    expect(Math.abs(grid.y + grid.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
+  }
+  const previous = grid ?? scale;
+  expect(ring.x - previous.x - previous.width).toBeCloseTo(7, 0);
+  expect(Math.abs(ring.y + ring.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
+  expect(ring.x + ring.width).toBeLessThan(credits.x);
+  expect(await indicator.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return [getComputedStyle(el, "::before").animationName,
+      document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName];
+  })).toEqual([reduced ? "none" : "field-tiles-spin", "CANVAS"]);
+}
+
+test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
+  const release = await holdTile(page, 9);
+  await open(page, 960, 640, [], []);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const status = page.locator(".field-tile-status");
+  await expect(status).toBeEmpty();
+  await status.evaluate(el => {
+    window.tileMessages = [];
+    new MutationObserver(records => {
+      for (const r of records) for (const node of r.addedNodes) tileMessages.push(node.textContent);
+    }).observe(el, { childList: true });
+  });
+  try {
+    await jump(page, 8.6);
+    await checkScaleStatus(page);
+    await page.waitForFunction(() => chartUnderTest.isSourceLoaded("osm"));
+    expect(await page.evaluate(() => chartUnderTest.isSourceLoaded("field-bathymetry"))).toBe(false);
+  } finally { release(); }
+  await page.waitForFunction(() => chartUnderTest.loaded());
+  await expect(status).toBeEmpty();
+  for (const z of [1, 8.6]) {
+    await jump(page, z);
+    await page.waitForFunction(() => chartUnderTest.loaded());
+  }
+  await expect(status).toBeEmpty();
+  expect(await page.evaluate(() => tileMessages)).toEqual(["Loading map tiles"]);
+});
+
+test("phone tile status tracks basemap cancellation, leaving the atlas and a failed tile without motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const release = await holdTile(page, 8);
+  await open(page, 390, 785, [], []);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const status = page.locator(".field-tile-status");
+  try {
+    await jump(page, 8.6);
+    await checkScaleStatus(page, true);
+    await page.waitForFunction(() => chartUnderTest.isSourceLoaded("field-bathymetry"));
+    expect(await page.evaluate(() => chartUnderTest.isSourceLoaded("osm"))).toBe(false);
+    // The old response is still held; the new (warm) view no longer needs it.
+    await jump(page, 1);
+    await expect(status).toBeEmpty();
+    await jump(page, 8.6);
+    await expect(status).toHaveText("Loading map tiles");
+    await page.locator("#field-settings").click();
+    await page.locator("#field-go-view").click();
+    await expect(status).toBeEmpty();
+    await page.locator(".return-atlas").click();
+    await expect(status).toHaveText("Loading map tiles");
+  } finally { release("fail"); }
+  await expect(page.locator("#field-chart-warning")).toContainText("basemap tiles unavailable");
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
+  await expect(status).toBeEmpty();
+});
+
+test("centre grid and sounding share the valid sample, including a fine-grid hole, and clear together", async ({ page }) => {
+  const center = [-122.09, 36.78], t = tileAt(...center, 13);
+  const id = bathymetryGrids.findIndex(g => g.name === "monterey_ca_mhw") + 1;
+  const hole = numeric(-24), cell = Math.floor(t.v * 256) * 256 + Math.floor(t.u * 256);
+  new Uint8Array(hole, 256 * 256 * 4)[cell >> 3] &= ~(128 >> (cell & 7));
+  const withHole = numericTileURL(id, t), dry = numericTileURL(id, tileAt(...center, 14));
+  const shallow = numericTileURL(id, tileAt(...center, 12));
+  const delayed = numericTileURL(1, tileAt(72, -21, 9));
+  const pending = Promise.withResolvers(), resume = Promise.withResolvers();
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const url = route.request().url();
+    if (url === delayed) { pending.resolve(); await resume.promise; }
+    return route.fulfill({ contentType: "application/octet-stream",
+      body: Buffer.from(url === withHole ? hole : numeric(url === dry ? 5 : url === shallow ? -0.37 : -28.7)) });
+  });
+  await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
+    features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
+  } }));
+  await page.route("https://tiles.versatiles.org/**", route => route.fulfill({
+    contentType: "application/vnd.mapbox-vector-tile",
+    body: route.request().url().includes("/osm-vector/7/") ? Buffer.alloc(0) : Buffer.from(oceanTile()),
+  }));
+  const release = await holdTile(page, 11);
+  await open(page, 320, 700, [], []);
+  const grid = page.locator(".field-grid-spacing"), sounding = page.locator("#field-sounding");
+  const go = zoom => page.evaluate(([center, zoom]) => {
+    chartUnderTest.jumpTo({ center, zoom });
+  }, [center, zoom]);
+  try {
+    await expect(grid).toHaveText("Grid ≈460 m");
+    await expect(grid).toHaveAccessibleDescription(/ETOPO.*15″.*north–south.*more coarsely/);
+    await jump(page, 13);
+    await expect(grid).toHaveAccessibleDescription(/ETOPO.*Beyond mapped detail/);
+    await expect(sounding).toHaveText("≈29 m · coarse");
+    await go(11.6);
+    await expect(grid).toHaveText("Grid ≈10 m");
+    await expect(grid).toHaveAccessibleDescription(/Monterey DEM.*⅓″/);
+    await expect(sounding).toHaveText("<1 m");
+    await expect(page.locator("#field-chart-status")).toContainText("<1 m below MHW");
+    await checkScaleStatus(page);
+    await page.evaluate(() => {
+      window.gridAtStart = chartUnderTest.once("movestart")
+        .then(() => [document.querySelector(".field-grid-spacing").textContent,
+          document.querySelector("#field-sounding").textContent]);
+    });
+    await grid.hover();
+    await page.mouse.wheel(0, -120);
+    expect(await page.evaluate(() => window.gridAtStart)).toEqual(["", ""]);
+    await page.waitForFunction(() => !chartUnderTest.isMoving() && chartUnderTest.getZoom() > 11.6);
+  } finally { release(); }
+  await go(13);
+  await expect(grid).toHaveText("Grid ≈31 m");
+  await expect(grid).toHaveAccessibleDescription(/Southern California v2.*1″/);
+  await expect(sounding).toHaveText("≈29 m");
+  for (const width of [320, 960]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect(sounding).toBeVisible();
+    const box = await sounding.boundingBox();
+    expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
+    expect(box.y).toBeCloseTo(350 + 12, 0);
+    expect(await page.evaluate(({ x, y, width, height }) =>
+      document.elementFromPoint(x + width / 2, y + height / 2)?.tagName, box)).toBe("CANVAS");
+    const details = page.locator("#field-chart-status");
+    await expect(details).toBeHidden();
+    await expect(page.locator("#field-chart-warning")).toBeHidden();
+    await page.getByRole("link", { name: /Chart details and credits/ }).click();
+    await expect(details).toBeVisible();
+    await expect(details).toContainText("29 m below MSL at centre · NOAA CRM · Southern California v2 · 1″ grid");
+    await page.getByRole("button", { name: "Close settings" }).click();
+  }
+  // An old, readout-only export must not restore its depth after a camera change.
+  try {
+    await page.evaluate(() => chartUnderTest.jumpTo({ center: [72, -21], zoom: 17 }));
+    await pending.promise;
+    await expect(sounding).toBeEmpty();
+    await expect(sounding).toBeHidden();
+    await go(11.6);
+    await expect(sounding).toHaveText("<1 m");
+  } finally { resume.resolve(); }
+  await page.waitForFunction(() => chartUnderTest.loaded());
+  await expect(sounding).toHaveText("<1 m");
+  await go(14);
+  await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
+  await expect(grid).toBeHidden();
+  await expect(sounding).toBeHidden();
+  await expect(sounding).toBeEmpty();
+  await go(13);
+  await expect(grid).toHaveText("Grid ≈31 m");
+  await go(7);
+  await expect(page.locator("#field-chart-status")).toHaveText("Centre outside ocean mask");
+  await expect(grid).toBeHidden();
+  await expect(grid).not.toHaveAttribute("title");
+  await expect(sounding).toBeHidden();
+  await expect(sounding).toBeEmpty();
+});
 
 test("wheel notches travel farther without amplifying fine trackpad input", async ({
   page,
@@ -242,6 +440,11 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
   await expect(page.locator("#field-results-count")).toContainText("12 dives");
   await page.locator("#field-rows input").nth(0).check();
   await page.locator("#field-rows input").nth(1).check();
+  await expect(page.locator("#field-picker footer button")).toHaveText(["Clear", "Explore →"]);
+  await page.getByRole("button", { name: "Back to atlas", exact: true }).press("Enter");
+  await expect(page.locator("#field-find")).toBeFocused();
+  await page.locator("#field-find").press("Enter");
+  await expect(page.locator("#field-picked")).toHaveText("2 selected");
   await page.locator("#field-open-detail").click();
   const panel = page.locator("#field-detail");
   await expect(panel).toContainText("Dive comparison");
@@ -281,6 +484,296 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
   );
 });
 
+for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
+  test.describe(`comparison table on ${device}`, () => {
+    test.use({ hasTouch: device === "phone" });
+    test("sorts only selected rows and shades raw values from zero", async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 850 });
+      const api = await mockCloud(page);
+      fixture(api, sites, [0, 1, 2, 0, 3]);
+      const ds = api.backup.data.dives;
+      [
+        ["Wall 2", 32, 2521, 4.5],
+        ["Cove", 8.5, 2522, -1.5],
+        ["Wall 10", 20, 1620, 0],
+        ["Wall 2", null, null, null],
+        ["Not selected", 99, 9000, 38],
+      ].forEach(([site, maxDepth, durationSeconds, minTemperature], i) =>
+        Object.assign(ds[i], { site, maxDepth, durationSeconds, minTemperature }));
+      await page.goto("/");
+      await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
+      await page.locator("#field-find").click();
+      const checks = page.locator("#field-rows input");
+      for (let i = 0; i < 4; i++) await checks.nth(i).check();
+      await page.locator("#field-open-detail").click();
+      const detail = page.locator("#field-detail");
+      const table = detail.getByRole("table", { name: /side by side/i });
+      const numbers = table.getByRole("rowheader").locator("small");
+      const sort = (label) => table.getByRole("button", { name: new RegExp(`^${label}:`) });
+      const profile = await detail.locator("svg").elementHandle();
+      const measurements = () => table.locator("tbody tr").evaluateAll(rows =>
+        Object.fromEntries(rows.map(row => {
+          const bar = row.cells[3].querySelector(".field-cell-bar");
+          const number = row.cells[0].querySelector("small").textContent;
+          if (!bar) return [number, null];
+          const style = getComputedStyle(bar, "::before"), width = bar.getBoundingClientRect().width;
+          return [number,
+            [parseFloat(style.left) / width, parseFloat(style.width) / width]];
+        })));
+      const before = await measurements();
+      expect(before["#127"][0]).toBe(0);
+      expect(before["#127"][1]).toBeCloseTo(0.25, 2);
+      expect(before["#128"][0]).toBeCloseTo(0.25, 2);
+      expect(before["#128"][1]).toBeCloseTo(0.75, 2);
+      await expect(table.getByRole("row").filter({ hasText: "#125" }).getByText("Not recorded")).toHaveCount(3);
+      await expect(table.getByRole("row").filter({ hasText: "#126" })).toContainText("0 °C");
+      await expect(detail.locator("#field-comparison-scales")).toContainText("Min. temp.: -1.5 °C to 4.5 °C");
+
+      for (const [label, firstDirection, first, second] of [
+        ["Max depth", "ascending", [127,126,128,125], [128,126,127,125]],
+        ["Dive", "ascending", [127,125,128,126], [126,128,125,127]],
+        ["Duration", "descending", [127,128,126,125], [126,128,127,125]],
+        ["Min. temp.", "descending", [128,126,127,125], [127,126,128,125]],
+      ]) {
+        const button = sort(label);
+        if (device === "phone") await button.tap();
+        else await button.click();
+        await expect(button.locator("..")).toHaveAttribute("aria-sort", firstDirection);
+        await expect(numbers).toHaveText(first.map(n => `#${n}`));
+        await button.press(device === "phone" ? "Space" : "Enter");
+        await expect(numbers).toHaveText(second.map(n => `#${n}`));
+        await expect(button).toBeFocused();
+        await expect(table.locator("[aria-sort]")).toHaveCount(1);
+      }
+      expect(await measurements()).toEqual(before);
+      expect(await profile.evaluate(svg => svg.isConnected)).toBe(true);
+      expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await table.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`comparison-${device}.png`) });
+
+      if (device === "phone") await page.locator("#field-detail-back").click();
+      await expect(page.locator("#field-rows strong")).toHaveText(ds.map(d => d.site));
+      await expect(page.locator("#field-rows input:checked")).toHaveCount(4);
+      // Only a zero and an absent reading remain: no arbitrary temperature span.
+      await checks.nth(0).uncheck();
+      await checks.nth(1).uncheck();
+      await page.locator("#field-open-detail").click();
+      await expect(detail.locator("#field-comparison-scales")).toContainText("Min. temp.: 0 °C");
+      await expect(table.locator(".signed.zero")).toHaveCount(1);
+      await expect(detail.locator(".field-series")).toHaveText(["Wall 10", "Wall 2"]);
+    });
+  });
+}
+
+test.describe("borderless focus", () => {
+  const paint = (node) => node.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { outline: s.outlineStyle, border: s.borderStyle === "none" ? "none" : s.border,
+      shadow: s.boxShadow, fill: s.backgroundColor };
+  });
+
+  test("pointer search stays plain; keyboard highlights Atlas controls, markers and sort headings", async ({ page }, info) => {
+    await open(page, 1440, 850);
+    await page.locator("#field-find").click();
+    const query = page.locator("#field-query"), original = await paint(query);
+    await expect(query).toBeFocused();
+    expect(original.outline).toBe("none");
+    await query.pressSequentially("Lobos");
+    expect(await paint(query)).toEqual(original);
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(query).toBeFocused();
+    expect(await paint(query)).toMatchObject({ outline: "none", border: original.border, shadow: original.shadow });
+    expect((await paint(query)).fill).not.toBe(original.fill);
+    await query.click();
+    expect(await paint(query)).toEqual(original);
+    const checks = page.locator("#field-rows input");
+    await checks.nth(0).check();
+    await checks.nth(1).check();
+    await page.locator("#field-open-detail").click();
+    const button = page.getByRole("button", { name: /^Duration: sort/ });
+    const neutral = await paint(button);
+    await page.keyboard.press("Tab");
+    await button.focus();
+    await button.press("Enter");
+    await expect(button).toBeFocused();
+    expect(await paint(button)).toMatchObject({ outline: "none", shadow: neutral.shadow, border: neutral.border });
+    expect((await paint(button)).fill).not.toBe(neutral.fill);
+    await page.locator("#field-detail").screenshot({ path: info.outputPath("keyboard-sort.png") });
+    await page.keyboard.press("Escape");
+    const settings = page.locator("#field-settings");
+    await page.locator("#field-account").focus();
+    await page.keyboard.press("Tab");
+    await expect(settings).toBeFocused();
+    const on = await paint(settings);
+    await settings.press("Enter");
+    await page.keyboard.press("Escape");
+    await page.locator("#field-query").click();
+    await page.mouse.move(900, 590);
+    const off = await paint(settings);
+    expect(on).toMatchObject({ outline: "none", border: off.border, shadow: off.shadow });
+    expect(on.fill).not.toBe(off.fill);
+
+    await page.keyboard.press("Tab");
+    const marker = page.locator('.field-pin[aria-pressed="true"]').first();
+    await marker.focus();
+    await expect(marker).toHaveCSS("outline-style", "none");
+    await expect(marker.locator(".flag-ring")).toBeVisible(); // selection, not focus
+    await expect(marker.locator(".pin-label")).toBeVisible();
+    await expect(marker.locator(".pin-label")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await page.locator("#field-map canvas").focus();
+    expect(await page.locator("#field-map").evaluate(el => getComputedStyle(el,"::after").content)).toContain("Map keyboard focus");
+    await page.evaluate(async () => {
+      const { NavigationControl } = await import("/vendor/maplibre-gl.mjs");
+      chartUnderTest.addControl(new NavigationControl());
+    });
+    const zoom = page.locator(".maplibregl-ctrl-zoom-in");
+    await zoom.focus();
+    await expect(zoom).toHaveCSS("box-shadow", "none");
+    await expect(zoom).toHaveCSS("outline-style", "none");
+  });
+
+  test("file-picker labels show keyboard focus without changing their drop zone border", async ({ page }) => {
+    await open(page, 390, 785);
+    await page.locator("#field-settings").click();
+    await page.locator("#field-go-upload").click();
+    const picker = page.locator("#dive-files");
+    const label = page.locator("#dive-drop-zone .library-picker");
+    const zone = page.locator("#dive-drop-zone");
+    const plain = await paint(label), drop = await paint(zone);
+    await picker.focus();
+    expect(await paint(label)).toEqual(plain);
+    expect(await paint(zone)).toEqual(drop);
+    await page.locator("#field-upload-dialog [data-dialog-back]").focus();
+    await page.keyboard.press("Tab");
+    await expect(picker).toBeFocused();
+    await expect(label).toHaveCSS("text-decoration-line", "underline");
+    expect(await paint(label)).toMatchObject({ outline:"none", border:plain.border, shadow:plain.shadow });
+    expect(await paint(zone)).toEqual(drop);
+    await zone.dispatchEvent("dragenter");
+    expect((await paint(zone)).border).not.toBe(drop.border);
+    await zone.dispatchEvent("dragleave");
+    expect(await paint(zone)).toEqual(drop);
+    await page.emulateMedia({forcedColors:"active"});
+    await expect(label).toHaveCSS("text-decoration-line","underline");
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveCSS("outline-style","none");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#field-go-upload")).toBeFocused();
+    await page.keyboard.press("Escape");
+    const settings = page.locator("#field-settings");
+    await expect(settings).toBeFocused();
+    const systemFocus = await paint(settings);
+    await page.keyboard.press("Tab");
+    expect(systemFocus.fill).not.toBe((await paint(settings)).fill);
+    expect(systemFocus.outline).toBe("none");
+  });
+
+  test("dark dashboard search, menu and Leaflet map have keyboard cues without rings", async ({ page }) => {
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.route(/https:\/\/(?:server\.arcgisonline|[^/]*tile\.openstreetmap|tiles\.openseamap)\.org\/|https:\/\/server\.arcgisonline\.com\//, route => route.abort());
+    await open(page, 1000, 750);
+    await page.locator("#field-settings").click();
+    await page.locator("#field-go-view").click();
+    const search = page.locator("#view-search"), menu = page.locator("#app-menu-button");
+    await expect(search).toBeFocused();
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+    const plain = await paint(search);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(search).toBeFocused();
+    expect((await paint(search)).fill).not.toBe(plain.fill);
+    expect(await paint(search)).toMatchObject({ outline:"none", border:plain.border, shadow:plain.shadow });
+    await menu.focus();
+    await menu.press("Enter");
+    await expect(menu).toHaveAttribute("aria-expanded","true");
+    await expect(menu).toHaveCSS("outline-style","none");
+    await menu.press("Enter");
+    await page.locator("#map").focus();
+    expect(await page.locator("#map").evaluate(el => getComputedStyle(el,"::after").content)).toContain("Map keyboard focus");
+    const zoom = page.locator(".leaflet-control-zoom-in");
+    await zoom.focus();
+    await expect(zoom).toHaveCSS("outline-style","none");
+    await expect(zoom).toHaveCSS("text-decoration-line","underline");
+    await page.locator("#select-list-dives").click();
+    await page.keyboard.press("Tab");
+    const point = page.locator(".scatter-hit-area").first();
+    await point.focus();
+    await expect(point).toHaveCSS("outline-style", "none");
+    await expect(point).toHaveCSS("stroke","none");
+    await expect(point).not.toHaveCSS("fill","rgba(0, 0, 0, 0)");
+  });
+});
+
+test("overlapping survey flags resolve to their own sites and keep the total when partly selected", async ({ page }) => {
+  const places = [["Shelf", -121.9531, 36.5445], ["Arch", -121.9507, 36.5448]];
+  await open(page, 980, 650, places, [...Array(12).fill(0), 1]);
+  const shelf = page.getByRole("button", { name: "Shelf, 12 dives", exact: true });
+  const arch = page.getByRole("button", { name: "Arch, 1 dive", exact: true });
+  const [foot, other] = await Promise.all([shelf, arch].map(pin => pin.locator(".flag-foot").boundingBox()));
+  const x = foot.x + foot.width / 2, y = foot.y + foot.height / 2;
+  expect(Math.abs(other.x - foot.x)).toBeLessThan(20);
+  const anchor = await page.evaluate(coords => {
+    const { x, y } = chartUnderTest.project(coords), box = chartUnderTest.getContainer().getBoundingClientRect();
+    return [box.left + x, box.top + y];
+  }, places[0].slice(1));
+  expect(x).toBeCloseTo(anchor[0], 1);
+  expect(y).toBeCloseTo(anchor[1], 1);
+
+  // Both transparent targets contain this point, but it is nearer Shelf's foot.
+  await page.mouse.click(x + 1, y + 8);
+  await expect(page.locator("#field-picker-title")).toHaveText("Shelf");
+  await expect(page.locator("#field-rows input")).toHaveCount(12);
+  await page.locator("#field-rows input").first().check();
+  await page.locator(".field-dismiss").click();
+  await expect(shelf).toBeFocused();
+  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf.locator("svg text")).toHaveText("12");
+  await expect(shelf.locator(".flag-ring")).toBeVisible();
+  await expect(shelf.locator(".pin-label")).toHaveText("Shelf");
+  await expect(arch.locator("svg text")).toBeEmpty();
+
+  await arch.press("Space");
+  await expect(page.locator("#field-picker-title")).toHaveText("Arch");
+  await expect(page.locator("#field-rows input")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(arch).toBeFocused();
+  await expect(arch.locator(".pin-label")).toBeVisible();
+  await expect(arch.locator(".flag-ring")).toBeHidden();
+  await expect(arch).toHaveCSS("outline-style", "none");
+});
+
+test("selection controls, pins and depth plots inherit the same Field Atlas accents", async ({ page }) => {
+  await open(page, 1440, 850);
+  await page.locator("#field-find").click();
+  const rows = page.locator("#field-rows input");
+  await rows.nth(0).check();
+  await rows.nth(1).check();
+  await page.locator("#field-open-detail").click();
+
+  // Change the inherited tokens after rendering: existing SVG and DOM should update together.
+  const solid = "rgb(65, 53, 95)", tint = "rgb(240, 233, 246)";
+  await page.locator("#atlas-workspace").evaluate((root, { solid, tint }) => {
+    root.style.setProperty("--field-accent", solid);
+    root.style.setProperty("--field-accent-tint", tint);
+  }, { solid, tint });
+  const detail = page.locator("#field-detail");
+  await expect(page.locator("#field-open-detail")).toHaveCSS("background-color", solid);
+  await expect(rows.first()).toHaveCSS("background-color", solid);
+  await expect(page.locator('.field-pin[aria-pressed="true"] .flag-sail').first()).toHaveCSS("fill", solid);
+  expect(await detail.locator(".field-cell-bar").first().evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(tint);
+  await expect(detail.locator("svg polyline").first()).toHaveCSS("stroke", solid);
+  expect(await detail.locator(".field-series").evaluateAll((keys) =>
+    keys.map((key) => getComputedStyle(key, "::before").borderTopStyle),
+  )).toEqual(["solid", "dashed"]);
+
+  await rows.nth(2).check();
+  await rows.nth(3).check();
+  await expect(page.locator(".field-row:has(:checked)").first()).toHaveCSS("background-color", tint);
+  await expect(detail.locator("svg polygon")).toHaveCSS("fill", tint);
+  await expect(detail.locator("svg polyline")).not.toHaveCSS("stroke", solid);
+});
+
 test("phone marker choices keep the map on screen; only explicit Find opens full-screen search", async ({
   page,
 }, info) => {
@@ -315,7 +808,9 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
     height: 785,
   });
   await page.screenshot({ path: info.outputPath("phone-find.png") });
-  await page.locator("#field-done").click();
+  await page.getByRole("button", { name: "Back to atlas", exact: true }).click();
+  await expect(page.locator("#field-find")).toBeFocused();
+  await expect(page.locator("#field-explore")).toBeVisible();
   await page.locator("#field-credits").click();
   await expect(page.locator("#field-settings-heading")).toHaveText(
     "About & credits",
@@ -349,9 +844,10 @@ test("world chart restores after context loss; changing account clears the detai
     window.lossUnderTest = gl.getExtension("WEBGL_lose_context");
     lossUnderTest.loseContext();
   });
-  await expect(page.locator("#field-chart-status")).toContainText(
+  await expect(page.locator("#field-chart-warning")).toContainText(
     "WebGL chart interrupted",
   );
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
   await page.evaluate(() => lossUnderTest.restoreContext());
   await expect(page.locator("#field-chart-status")).toContainText(
     "Ocean bathymetry unavailable",
@@ -413,16 +909,18 @@ test("without WebGL2 the logbook, comparison and Settings remain available", asy
     };
   });
   await open(page, 390, 785);
-  await expect(page.locator("#field-chart-status")).toContainText(
+  await expect(page.locator("#field-chart-warning")).toContainText(
     "WebGL 2 chart unavailable",
   );
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
   await expect(page.locator("#field-area")).toBeDisabled();
   await page.locator("#field-find").click();
   await page.locator("#field-rows input").first().check();
   await page.locator("#field-open-detail").click();
   await expect(page.locator("#field-detail")).toContainText("Depth profile");
   await page.locator("#field-detail-back").click();
-  await page.locator("#field-done").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#field-find")).toBeFocused();
   await page.locator("#field-settings").click();
   await expect(page.locator("#field-go-upload")).toBeVisible();
 });
@@ -434,14 +932,15 @@ test("a failed tile is not invented land or depth", async ({
     route.abort("internetdisconnected"),
   );
   await open(page, 800, 600, [["Pacific site", -151.5, -16.5]], [0]);
-  await expect(page.locator("#field-chart-status")).toContainText(
+  await expect(page.locator("#field-chart-warning")).toContainText(
     "basemap tiles unavailable",
   );
   await expect(page.locator("#field-chart-status")).toContainText(
     "Ocean bathymetry unavailable",
   );
   await page.context().setOffline(true);
-  await expect(page.locator("#field-chart-status")).toContainText("Offline");
+  await expect(page.locator("#field-chart-warning")).toContainText("Offline");
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
   await expect(page.locator("#field-reticle")).toBeHidden();
 });
 
