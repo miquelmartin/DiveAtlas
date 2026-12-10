@@ -138,8 +138,8 @@ test("Undersea landmarks loads only on demand and reveals actual Gazetteer label
   await expect(page.getByRole("switch", { name: "Fit to view" })).not.toBeChecked();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Test flag, 1 dive" }).click();
-  await expect(page.locator("#field-picker")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.locator("#field-explore b")).toHaveText("1");
+  await expect(page.locator("#field-picker")).toBeHidden();
   await layers.click();
   await toggle.uncheck();
   expect(await page.evaluate(() => !!chartUnderTest.getLayer("landmarks"))).toBe(false);
@@ -1523,7 +1523,7 @@ test.describe("borderless focus", () => {
     expect(on.fill).not.toBe(off.fill);
 
     await page.keyboard.press("Tab");
-    const marker = page.locator('.field-pin[aria-pressed="true"]').first();
+    const marker = page.locator(".field-pin.picked").first();
     await marker.focus();
     await expect(marker).toHaveCSS("outline-style", "none");
     await expect(marker.locator(".flag-ring")).toBeVisible(); // selection, not focus
@@ -1630,46 +1630,46 @@ test("overlapping touch targets of separate flags resolve to their own sites and
 
   // Both transparent targets contain this point, but it is nearer Shelf's foot.
   await page.mouse.click(x + 1, y + 8);
-  await expect(page.locator("#field-picker-title")).toHaveText("Shelf");
-  await expect(page.locator("#field-rows input")).toHaveCount(12);
-  await page.locator("#field-rows input").first().check();
-  await page.locator(".field-dismiss").click();
+  await expect(page.locator("#field-picker")).toBeHidden();
+  await expect(page.locator("#field-explore b")).toHaveText("12");
   await expect(shelf).toBeFocused();
-  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf).toHaveAccessibleDescription(/12 of 12 selected/);
+  await expect(arch).toHaveAccessibleDescription(/0 of 1 selected/);
   await expect(shelf.locator("svg text")).toHaveText("12");
   await expect(shelf.locator(".flag-ring")).toBeVisible();
   await expect(shelf.locator(".pin-label")).toHaveText("Shelf");
   await expect(arch.locator("svg text")).toBeEmpty();
 
   await arch.press("Space");
-  await expect(page.locator("#field-picker-title")).toHaveText("Arch");
-  await expect(page.locator("#field-rows input")).toHaveCount(1);
-  await page.keyboard.press("Escape");
+  await expect(page.locator("#field-explore b")).toHaveText("13");
   await expect(arch).toBeFocused();
   await expect(arch.locator(".pin-label")).toBeVisible();
-  await expect(arch.locator(".flag-ring")).toBeHidden();
+  await expect(arch.locator(".flag-ring")).toBeVisible();
   await expect(arch).toHaveCSS("outline-style", "none");
+  await page.locator("#field-explore").click();
+  await expect(page.locator("#field-detail")).toContainText("13 selected dives");
 });
 
-test("a summary reveals its sites, preserves a partial selection and splits only after zoom settles", async ({ page }) => {
+test("a summary adds every represented dive to a partial selection and splits only after zoom settles", async ({ page }) => {
   await open(page, 980, 650, [
     ["Outer Shelf", -121.9555, 36.5485], ["Low Arch", -121.9521, 36.5487], ["Kelp Garden", -121.941, 36.551],
-  ], [...Array(12).fill(0), 1, 1, 1, 2]);
+  ], [...Array(12).fill(0), 1, 1, 1, 2, -1]);
   const combined = page.getByRole("button", { name: "2 sites, 15 dives", exact: true });
   const separate = page.getByRole("button", { name: "Kelp Garden, 1 dive", exact: true });
   await expect(page.locator(".field-pin")).toHaveCount(2);
   await expect(separate).toBeVisible();
   await expect(combined.locator("svg text")).toHaveText("15");
-  await combined.press("Enter");
-  const list = page.getByRole("dialog", { name: "Sites at this flag" });
-  await expect(list.getByRole("button", { name: "Low Arch 3 dives" })).toBeFocused();
-  await list.getByRole("button", { name: "Outer Shelf 12 dives" }).click();
-  await expect(page.locator("#field-picker-title")).toHaveText("Outer Shelf");
-  await expect(page.locator("#field-rows input")).toHaveCount(12);
-  await page.locator("#field-rows input").first().check();
+  await page.locator("#field-find").click();
+  await page.locator('[data-dive="fixture-0"]').check();
+  await page.locator('[data-dive="fixture-16"]').check(); // An unmapped dive outside all flags.
   await page.keyboard.press("Escape");
+  await expect(combined).toHaveAccessibleDescription(/1 of 15 selected/);
+  await combined.press("Enter");
   await expect(combined).toBeFocused();
-  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+  await expect(combined).toHaveAccessibleDescription(/15 of 15 selected/);
+  await expect(separate).toHaveAccessibleDescription(/0 of 1 selected/);
+  await expect(page.locator("#field-explore b")).toHaveText("16");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(combined.locator(".flag-sail")).toHaveCSS("fill", "rgb(191, 50, 135)");
   await expect(combined.locator(".flag-ring")).toBeVisible();
   await expect(combined.locator("svg text")).toHaveCSS("fill", "rgb(252, 251, 242)");
@@ -1690,32 +1690,34 @@ test("a summary reveals its sites, preserves a partial selection and splits only
   const shelf = page.getByRole("button", { name: "Outer Shelf, 12 dives" });
   await expect(combined).toHaveCount(0);
   await expect(page.locator(".field-pin")).toHaveCount(3);
-  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf).toHaveAccessibleDescription(/12 of 12 selected/);
+  await expect(page.getByRole("button", { name: "Low Arch, 3 dives" })).toHaveAccessibleDescription(/3 of 3 selected/);
   await expect(shelf.locator("svg text")).toHaveText("12");
   await page.evaluate(() => chartUnderTest.jumpTo({ zoom: 11 }));
-  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+  await expect(combined).toHaveAccessibleDescription(/15 of 15 selected/);
+  await page.locator("#field-find").click();
+  await expect(page.locator('[data-dive="fixture-16"]')).toBeChecked();
+  await page.locator('[data-dive="fixture-0"]').uncheck();
+  await expect(combined).toHaveAccessibleDescription(/14 of 15 selected/);
 });
 
 test.describe("touch summary", () => {
   test.use({ hasTouch: true, isMobile: true });
-  test("coincident sites remain reachable at maximum zoom without changing same-site selection", async ({ page }) => {
+  test("tapping coincident sites selects all represented dives without a chooser or toggle", async ({ page }) => {
     await open(page, 375, 740, [["Wall", -122, 36.6], ["Reef", -122, 36.6], ["Arch", -121.9996, 36.6]], [0, 0, 1, 2]);
     await expect(page.getByRole("button", { name: "3 sites, 4 dives", exact: true })).toBeVisible();
     await page.evaluate(() => chartUnderTest.jumpTo({ zoom: chartUnderTest.getMaxZoom() }));
     await expect(page.getByRole("button", { name: "Arch, 1 dive", exact: true })).toBeInViewport();
     const summary = page.getByRole("button", { name: "2 sites, 3 dives", exact: true });
     await summary.tap();
-    const list = page.getByRole("dialog", { name: "Sites at this flag" });
-    await list.getByRole("button", { name: "Reef 1 dive" }).tap();
-    await expect(list).toBeHidden();
-    await expect(page.locator("#field-explore b")).toHaveText("1");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Dives at this site" })).toHaveCount(0);
+    await expect(page.locator("#field-explore b")).toHaveText("3");
+    await expect(summary).toHaveAccessibleDescription(/3 of 3 selected/);
     await summary.tap();
-    await list.getByRole("button", { name: "Wall 2 dives" }).tap();
-    await expect(page.locator("#field-chooser header strong")).toHaveText("Wall");
-    await expect(page.locator("#field-chooser input")).toHaveCount(2);
-    await page.locator("#field-chooser input").first().check();
-    await expect(page.locator("#field-explore b")).toHaveText("2");
-    await expect(summary.locator("svg text")).toHaveText("3");
+    await page.locator("#field-find").tap();
+    await expect(page.locator("#field-rows input:checked")).toHaveCount(3);
+    await expect(page.locator('[data-dive="fixture-3"]')).not.toBeChecked();
   });
 });
 
@@ -1738,7 +1740,7 @@ test("selected flags use fuchsia ink while controls and depth plots keep the Fie
   const detail = page.locator("#field-detail");
   await expect(page.locator("#field-open-detail")).toHaveCSS("background-color", solid);
   await expect(rows.first()).toHaveCSS("background-color", solid);
-  await expect(page.locator('.field-pin[aria-pressed="true"] .flag-sail').first()).toHaveCSS("fill", "rgb(191, 50, 135)");
+  await expect(page.locator(".field-pin.picked .flag-sail").first()).toHaveCSS("fill", "rgb(191, 50, 135)");
   expect(await detail.locator(".field-cell-bar").first().evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(tint);
   await expect(detail.locator("svg polyline").first()).toHaveCSS("stroke", solid);
   expect(await detail.locator(".field-series").evaluateAll((keys) =>
@@ -1755,7 +1757,7 @@ test("selected flags use fuchsia ink while controls and depth plots keep the Fie
   await expect(sail).toHaveCSS("fill", original);
 });
 
-test("phone marker choices keep the map on screen; only explicit Find opens full-screen search", async ({
+test("phone site flags select directly; only explicit Find opens full-screen search", async ({
   page,
 }, info) => {
   await open(page, 390, 785);
@@ -1765,10 +1767,9 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
     exact: true,
   });
   await pin.click();
-  await expect(page.locator("#field-chooser")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Dives at this site" })).toHaveCount(0);
   await expect(page.locator("#field-picker")).toBeHidden();
-  await page.locator("#field-chooser input").first().check();
-  await expect(page.locator("#field-explore")).toBeVisible();
+  await expect(page.locator("#field-explore b")).toHaveText("2");
   await page.screenshot({ path: info.outputPath("phone-selection.png") });
   await page.locator("#field-explore").click();
   await expect(page.locator("#field-detail")).toContainText("Depth profile");
