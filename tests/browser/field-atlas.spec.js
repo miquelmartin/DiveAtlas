@@ -1378,8 +1378,10 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
 test("world chart restores after context loss; changing account clears the detail, location and readout", async ({
   page,
 }) => {
-  // Fail the site's detailed mask only; after the account change the world view has a different readout.
-  await page.route(/tiles\.versatiles\.org\/tiles\/osm-vector\/12\//, (route) => route.abort());
+  // A permanently missing site mask stays unavailable across context restoration.
+  await page.route(/tiles\.versatiles\.org\/tiles\/osm-vector\/12\//, (route) =>
+    route.fulfill({ status: 404, body: "Tile not found" }),
+  );
   const api = await open(
     page,
     1000,
