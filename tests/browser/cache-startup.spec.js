@@ -82,7 +82,7 @@ test("reconciliation keeps a selected cached dive and the user's camera", async 
     await expect(page.locator("#owner-access")).toBeHidden();
     await expect(page.locator("#dive-files")).toBeDisabled();
     await cached.click();
-    await page.locator('[data-dive="cached"]').check();
+    await expect(cached).toHaveAccessibleDescription(/1 of 1 selected/);
     await page.evaluate(() => chartUnderTest.jumpTo({ center: [-14.015, 28.01], zoom: 9 }));
     session.resolve();
     await expect.poll(() => conditional).toBe('"r1"');
@@ -90,15 +90,15 @@ test("reconciliation keeps a selected cached dive and the user's camera", async 
     library.resolve();
     const summary = page.getByRole("button", { name: "2 sites, 2 dives", exact: true });
     await expect(summary).toBeInViewport();
-    await expect(summary).toHaveAccessibleDescription(/Contains selected dives/);
-    await expect(page.locator('[data-dive="cached"]')).toBeChecked();
+    await expect(summary).toHaveAccessibleDescription(/1 of 2 selected/);
     expect(await page.evaluate(() => chartUnderTest.getZoom())).toBeCloseTo(9);
     expect(await page.evaluate(() => chartUnderTest.getCenter().lng)).toBeCloseTo(-14.015, 4);
     await expect(page.locator("#dive-files")).toBeEnabled();
     await summary.press("Enter");
-    const sites = page.getByRole("dialog", { name: "Sites at this flag" });
-    await expect(sites.getByRole("button", { name: "new 1 dive" })).toBeVisible();
-    await expect(sites.getByRole("button", { name: "cached 1 dive" })).toBeVisible();
+    await expect(summary).toHaveAccessibleDescription(/2 of 2 selected/);
+    await page.locator("#field-find").click();
+    await expect(page.locator('[data-dive="new"]')).toBeChecked();
+    await expect(page.locator('[data-dive="cached"]')).toBeChecked();
   } finally { session.resolve(); library.resolve(); }
 });
 

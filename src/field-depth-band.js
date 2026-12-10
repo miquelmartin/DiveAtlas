@@ -34,10 +34,9 @@ export function depthBand(repaint) {
     }
     low.setAttribute("aria-valuemax", fitted ? 1 : hi);
     high.setAttribute("aria-valuemin", fitted ? 0 : lo);
-    // Two thumb widths are reserved, so even adjoining endpoints can be grabbed.
-    const position = (v, offset) => `calc(${100*v/domain}% + ${offset-2*v/domain} * var(--thumb))`;
-    track.style.setProperty("--shallow", position(fitted ? 0 : lo,.5));
-    track.style.setProperty("--deep", position(fitted ? domain : hi,1.5));
+    const position = (v) => `${100 * v / domain}%`;
+    track.style.setProperty("--shallow", position(fitted ? 0 : lo));
+    track.style.setProperty("--deep", position(fitted ? domain : hi));
     output.textContent = label;
   }
   function sync() {

@@ -165,10 +165,8 @@ function hitFlag(event) {
 export function createFieldAtlas(navigate) {
   const stage = by("stage"),
     picker = by("picker"),
-    detail = by("detail"),
-    chooser = by("chooser");
+    detail = by("detail");
   const accountDialog = by("account-dialog"),
-    siteDialog = by("sites-dialog"),
     settings = by("settings-dialog");
   const picks = new Set(),
     markers = new Map();
@@ -179,9 +177,7 @@ export function createFieldAtlas(navigate) {
     profiles = new Map(),
     locations = new Map(),
     groups = new Map(), polarSites = false;
-  let scope = null,
-    choice = null,
-    trigger,
+  let trigger,
     fromPicker = false,
     fitPending = true,
     sessionKey = null;
@@ -262,15 +258,8 @@ export function createFieldAtlas(navigate) {
         : "Select visible";
   }
   const toggle = (id) => (picks.has(id) ? picks.delete(id) : picks.add(id));
-  function closeChoice() {
-    choice = null;
-    chooser.hidden = true;
-    chooser.querySelector("div").replaceChildren();
-  }
-  function openPicker(key = null, origin = by("find")) {
-    scope = key;
+  function openPicker(origin = by("find")) {
     trigger = origin;
-    closeChoice();
     picker.hidden = false;
     if (mobile.matches) detail.hidden = true;
     by("query").value = "";
@@ -285,7 +274,6 @@ export function createFieldAtlas(navigate) {
   function openDetail() {
     if (!picks.size) return;
     fromPicker = !picker.hidden;
-    closeChoice();
     if (mobile.matches) picker.hidden = true;
     detail.hidden = false;
     sync();
@@ -297,61 +285,27 @@ export function createFieldAtlas(navigate) {
     sync();
     (!picker.hidden
       ? by("open-detail")
-      : mobile.matches && picks.size
+      : picks.size
         ? by("explore")
         : by("find")
     ).focus();
   }
-  function pickGroup(g, origin) {
-    if (!mobile.matches) {
-      openPicker(g.key, origin);
-      return;
-    }
-    if (g.dives.length === 1) {
-      closeChoice();
-      toggle(g.dives[0].id);
-      sync();
-      return;
-    }
-    if (choice === g.key) {
-      closeChoice();
-      return;
-    }
-    choice = g.key;
-    sync();
-    chooser.querySelector("input")?.focus({ preventScroll: true });
-  }
   function paintMarkers() {
-    for (const { marker, sites } of markers.values()) {
+    for (const { marker, sites, count } of markers.values()) {
       const el = marker.getElement();
-      const picked = sites.some(g => g.dives.some(d => picks.has(d.id)));
-      el.classList.toggle("picked", picked);
-      if (sites.length === 1) el.setAttribute("aria-pressed", String(picked));
-      else el.setAttribute("aria-description", picked ? "Contains selected dives. Show sites." : "Show sites.");
+      let selected = 0;
+      for (const site of sites) for (const dive of site.dives) if (picks.has(dive.id)) selected++;
+      el.classList.toggle("picked", selected > 0);
+      el.setAttribute("aria-description", `Select all dives at this flag. ${selected} of ${count} selected.`);
     }
   }
   function activateFlag(event) {
     event.stopPropagation();
-    const hit = hitFlag(event), { sites, count } = markers.get(hit.dataset.flag);
-    if (hit !== event.currentTarget) hit.focus({ preventScroll: true });
-    if (sites.length === 1) return pickGroup(sites[0], hit);
-    closeChoice();
-    by("sites-caption").textContent = `${sites.length} sites · ${count} dives. Choose a site.`;
-    const options = by("site-options");
-    options.replaceChildren();
-    for (const g of [...sites].sort((a, b) => siteOrder.compare(a.label, b.label))) {
-      const button = text("button", g.label, options);
-      button.type = "button";
-      text("small", `${g.dives.length} ${g.dives.length === 1 ? "dive" : "dives"}`, button);
-      button.onclick = () => {
-        siteDialog.close();
-        pickGroup(g, hit);
-      };
-    }
-    siteDialog.showModal();
-    options.firstElementChild.focus();
+    const hit = hitFlag(event), { sites } = markers.get(hit.dataset.flag);
+    hit.focus({ preventScroll: true });
+    for (const site of sites) for (const dive of site.dives) picks.add(dive.id);
+    sync();
   }
-  siteDialog.querySelector("header button").onclick = () => siteDialog.close();
 
   function layoutMarkers() {
     if (!map) return;
@@ -377,9 +331,9 @@ export function createFieldAtlas(navigate) {
       const content = by("flag-template").content.firstElementChild.cloneNode(true);
       content.dataset.flag = key;
       content.classList.toggle("combined", combined);
-      content.title = combined ? `${label}, ${count} dives · Show sites` : label;
-      content.setAttribute("aria-label", `${label}, ${count} ${count === 1 ? "dive" : "dives"}`);
-      if (combined) content.setAttribute("aria-haspopup", "dialog");
+      const description = `${label}, ${count} ${count === 1 ? "dive" : "dives"}`;
+      content.title = `${description} · Select all dives at this flag`;
+      content.setAttribute("aria-label", description);
       content.querySelector(".pin-label").textContent = label;
       if (count > 1) {
         const end = sailEnd(count);
@@ -400,15 +354,13 @@ export function createFieldAtlas(navigate) {
     focusTarget?.focus({ preventScroll: true });
   }
   function rebuildMarkers() {
-    if (siteDialog.open) siteDialog.close();
-    by("site-options").replaceChildren();
     for (const { marker } of markers.values()) marker.remove();
     markers.clear();
     layoutMarkers();
   }
   function filtered() {
     const query = by("query").value.trim().toLowerCase();
-    return (scope === null ? dives : groups.get(scope)?.dives || []).filter(
+    return dives.filter(
       (d) =>
         [name(d), d.location, d.region, d.dateTime, `#${d.number ?? ""}`]
           .join(" ")
@@ -416,7 +368,7 @@ export function createFieldAtlas(navigate) {
           .includes(query),
     );
   }
-  function rows(container, items, compact = false) {
+  function rows(container, items) {
     const scroll = container.scrollTop;
     const active = container.contains(document.activeElement)
       ? document.activeElement.dataset.dive
@@ -436,22 +388,14 @@ export function createFieldAtlas(navigate) {
       row.append(check);
       const info = document.createElement("span");
       row.append(info);
-      text(
-        "strong",
-        compact ? `#${d.number ?? "—"} · ${when(d)}` : name(d),
-        info,
-      );
+      text("strong", name(d), info);
       text(
         "small",
-        compact
-          ? `${depth(d)} · ${duration(d)}`
-          : `#${d.number ?? "—"} · ${when(d)}${locations.has(d.mappingKey) ? "" : " · Not mapped"}`,
+        `#${d.number ?? "—"} · ${when(d)}${locations.has(d.mappingKey) ? "" : " · Not mapped"}`,
         info,
       );
-      if (!compact) {
-        const metric = text("span", depth(d), row, "field-metric");
-        text("small", duration(d), metric);
-      }
+      const metric = text("span", depth(d), row, "field-metric");
+      text("small", duration(d), metric);
       frag.append(row);
     }
     if (!items.length)
@@ -517,7 +461,7 @@ export function createFieldAtlas(navigate) {
       by("detail-body").replaceChildren();
     }
     by("find").hidden = !picker.hidden;
-    by("explore").hidden = !picks.size;
+    by("explore").hidden = !picks.size || !picker.hidden || !detail.hidden;
     by("explore").querySelector("b").textContent = picks.size;
     stage.inert = mobile.matches && (!picker.hidden || !detail.hidden);
     // On phones Find is a modal sheet. Keep Layers inside its focus boundary, not in the inert map.
@@ -528,7 +472,6 @@ export function createFieldAtlas(navigate) {
     detail.setAttribute("aria-modal", String(mobile.matches));
     if (!picker.hidden) {
       const ds = filtered();
-      by("picker-title").textContent = groups.get(scope)?.label || "Find dives";
       by("results-count").textContent =
         `${ds.length} ${ds.length === 1 ? "dive" : "dives"} · Newest first`;
       by("select-results").disabled = !ds.some((d) => !picks.has(d.id));
@@ -537,12 +480,6 @@ export function createFieldAtlas(navigate) {
       by("open-detail").disabled = !picks.size;
       rows(by("rows"), ds);
     }
-    if (choice !== null && groups.has(choice)) {
-      const g = groups.get(choice);
-      chooser.hidden = false;
-      chooser.querySelector("strong").textContent = g.label;
-      rows(chooser.querySelector("div"), g.dives, true);
-    } else closeChoice();
     if (!detail.hidden) renderDetails();
     paintMarkers();
     summary();
@@ -615,10 +552,8 @@ export function createFieldAtlas(navigate) {
     const ds = visibleGroups().flatMap((g) => g.dives);
     const remove = mobile.matches && ds.every((d) => picks.has(d.id));
     ds.forEach((d) => (remove ? picks.delete(d.id) : picks.add(d.id)));
-    if (mobile.matches) {
-      closeChoice();
-      sync();
-    } else openPicker(null, by("area"));
+    if (mobile.matches) sync();
+    else openPicker(by("area"));
   };
   by("clear").onclick = () => {
     picks.clear();
@@ -632,7 +567,6 @@ export function createFieldAtlas(navigate) {
   by("detail-back").onclick = detail.querySelector(
     "header button:last-child",
   ).onclick = closeDetail;
-  chooser.querySelector("button").onclick = closeChoice;
   by("plus").onclick = () => map?.zoomIn({ duration: 200 });
   by("minus").onclick = () => map?.zoomOut({ duration: 200 });
   by("fit").onclick = () => fit();
@@ -683,7 +617,6 @@ export function createFieldAtlas(navigate) {
         layers.focus();
       } else if (!detail.hidden) closeDetail();
       else if (!picker.hidden) closePicker();
-      else closeChoice();
     }
     if (
       event.key === "Tab" &&
@@ -707,7 +640,6 @@ export function createFieldAtlas(navigate) {
     }
   });
   mobile.addEventListener("change", () => {
-    closeChoice();
     if (mobile.matches && !detail.hidden) picker.hidden = true;
     sync();
   });
@@ -761,12 +693,11 @@ export function createFieldAtlas(navigate) {
         enableDetail = attachChart(map, by("chart-status"), { deferDetail: true });
         map.on("moveend", () => { layoutMarkers(); summary(); });
         map.on("touchstart", event => {
-          // A tap on the site-list button is not the first half of a map double-tap.
+          // Repeated flag taps select dives; they aren't a map double-tap.
           const touch = event.originalEvent;
-          if (touch.touches.length === 1 && touch.target.closest(".field-pin.combined"))
+          if (touch.touches.length === 1 && touch.target.closest(".field-pin"))
             event.preventDefault();
         });
-        map.on("click", closeChoice);
         rebuildMarkers();
       }
       map?.resize();
@@ -778,16 +709,12 @@ export function createFieldAtlas(navigate) {
       if (sessionKey !== cloud.epoch) {
         sessionKey = cloud.epoch;
         picks.clear();
-        closeChoice();
         picker.hidden = true;
         detail.hidden = true;
-        scope = null;
         by("query").value = "";
-        by("picker-title").textContent = "Find dives";
         by("results-count").textContent = "";
         by("rows").replaceChildren();
         by("detail-body").replaceChildren();
-        chooser.querySelector("strong").textContent = "";
         fitPending = true;
       }
       dives = records;
@@ -814,8 +741,6 @@ export function createFieldAtlas(navigate) {
       const ids = new Set(dives.map((d) => d.id));
       for (const id of picks) if (!ids.has(id)) picks.delete(id);
       if (hadSites !== (groups.size > 0)) fitPending = true;
-      if (scope !== null && !groups.has(scope)) scope = null;
-      if (choice !== null && !groups.has(choice)) closeChoice();
       rebuildMarkers();
       updateStatus(cloud);
       sync();

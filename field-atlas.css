@@ -736,10 +736,13 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 #field-detail #field-comparison-scales { margin-top: 10px; font-size: 11px; }
 #field-detail-back,
 #field-picker-back,
-#field-picker header small,
-#field-explore,
-#field-chooser {
+#field-picker header small {
   display: none;
+}
+#field-explore {
+  position: absolute;
+  right: 64px;
+  bottom: 37px;
 }
 .field-dialog {
   position: fixed;
@@ -755,22 +758,6 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 .field-dialog h2 {
   font-size: 25px;
-}
-#field-site-options {
-  display: grid;
-  gap: 4px;
-}
-#field-site-options button {
-  min-height: 44px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  text-align: left;
-}
-#field-site-options small {
-  white-space: nowrap;
-  color: var(--muted);
 }
 .field-dialog h3 {
   font-size: 16px;
@@ -921,20 +908,9 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
     flex-direction: column;
   }
   .field-screen #field-explore {
-    display: block;
-    position: absolute;
     right: 12px;
     bottom: 38px;
     min-height: 44px;
-  }
-  #field-chooser {
-    display: block;
-    position: static;
-    width: min(254px, calc(100vw - 76px));
-    padding: 8px 12px;
-    z-index: 1;
-    max-height: 36dvh;
-    overflow: auto;
   }
   .field-lower-tools { left: 12px; }
   .field-screen #field-chart-warning {

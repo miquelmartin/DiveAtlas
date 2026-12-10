@@ -135,11 +135,11 @@ test("Undersea landmarks loads only on demand and reveals actual Gazetteer label
   await expect.poll(names).toEqual(expect.arrayContaining(["Monterey Canyon", "Davidson Seamount"]));
   expect(requests).toEqual([new URL("/chart/undersea-landmarks.json", page.url()).href]);
   await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
-  await expect(page.getByRole("switch", { name: "Fit depth range to view" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Fit to view" })).not.toBeChecked();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Test flag, 1 dive" }).click();
-  await expect(page.locator("#field-picker")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.locator("#field-explore b")).toHaveText("1");
+  await expect(page.locator("#field-picker")).toBeHidden();
   await layers.click();
   await toggle.uncheck();
   expect(await page.evaluate(() => !!chartUnderTest.getLayer("landmarks"))).toBe(false);
@@ -189,9 +189,9 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await menu(page);
     await expect(toggle(page, "Contour lines")).toBeChecked();
     await expect(toggle(page, "Undersea landmarks")).toBeChecked();
-    await expect(toggle(page, "Fit depth range to view")).toBeChecked();
-    await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeDisabled();
-    await expect(page.locator("#field-depth-window")).toHaveText("501 – 1,521 m");
+    await expect(toggle(page, "Fit to view")).not.toBeChecked();
+    await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeEnabled();
+    await expect(page.locator("#field-depth-window")).toHaveText("0 – 12,000 m");
     await expect.poll(() => page.evaluate(() => contourDrawn)).toBe(true);
     await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers:["landmarks"] })
       .map(f => f.properties.name))).toContain("Monterey Canyon");
@@ -201,10 +201,9 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     let page = context.pages()[0];
     await setup(page);
     await menu(page);
-    await expect(page.locator("#field-depth-window")).toHaveText("501 – 1,521 m");
+    await expect(page.locator("#field-depth-window")).toHaveText("0 – 12,000 m");
     const stored = () => page.evaluate(() => JSON.stringify({...localStorage}));
     const before = await stored();
-    await toggle(page, "Fit depth range to view").uncheck();
     for (const [name,val] of [["Shallow colour limit",505],["Deep colour limit",510]]) {
       await page.getByRole("slider", { name }).evaluate((el, value) => {
         el.value = value;
@@ -230,7 +229,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
 
     await setup(fresh);
     await menu(fresh);
-    await expect(toggle(fresh, "Fit depth range to view")).toBeChecked();
+    await expect(toggle(fresh, "Fit to view")).not.toBeChecked();
     await expect(toggle(fresh, "Contour lines")).not.toBeChecked();
     await expect(toggle(fresh, "Undersea landmarks")).not.toBeChecked();
     expect(await fresh.evaluate(() => !!chartUnderTest.getSource("landmarks"))).toBe(false);
@@ -257,9 +256,8 @@ for (const unavailable of [false, true]) {
     const landmarks = page.getByRole("switch", {name:"Undersea landmarks"});
     await expect(landmarks).not.toBeChecked();
     await expect(page.getByRole("switch", {name:"Contour lines"})).not.toBeChecked();
-    const fit = page.getByRole("switch", {name:"Fit depth range to view"});
-    await expect(fit).toBeChecked();
-    await fit.uncheck();
+    const fit = page.getByRole("switch", {name:"Fit to view"});
+    await expect(fit).not.toBeChecked();
     await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeEnabled();
     await landmarks.check();
     await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({layers:["landmarks"]}).length)).toBeGreaterThan(0);
@@ -333,7 +331,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await open(page, 640, 480, [], []);
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
   const layers = page.getByRole("button", { name: "Layers", exact: true });
-  const fit = page.getByRole("switch", { name: "Fit depth range to view", exact:true }),
+  const fit = page.getByRole("switch", { name: "Fit to view", exact:true }),
     toggle = page.getByRole("switch", { name: "Contour lines" }),
     lo = page.getByRole("slider", { name: "Shallow colour limit" }),
     hi = page.getByRole("slider", { name: "Deep colour limit" });
@@ -367,19 +365,37 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
   await page.keyboard.press("Tab");
-  await expect(fit).toBeFocused();
+  await expect(lo).toBeFocused();
   const set = (slider,value) => slider.evaluate((el,v) => {
     el.value = v; el.dispatchEvent(new Event("input",{bubbles:true}));
   }, value);
+  const rail = page.locator("#field-depth-band");
+  const band = () => rail.evaluate(el => ({
+    shallow: getComputedStyle(el).getPropertyValue("--shallow").trim(),
+    deep: getComputedStyle(el).getPropertyValue("--deep").trim(),
+  }));
+  async function checkFullSpanRail() {
+    const png = await rail.screenshot();
+    const appearance = await page.evaluate(async data => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], { type:"image/png" }));
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      const row = y => ctx.getImageData(0, y, bitmap.width, 1).data;
+      const track = row(22);
+      const luma = ([r,g,b]) => .2126*r + .7152*g + .0722*b;
+      const left = track.slice(2*4,2*4+3), right = track.slice((bitmap.width-3)*4,(bitmap.width-3)*4+3);
+      bitmap.close();
+      return { contrast: luma(left)-luma(right) };
+    }, png.toString("base64"));
+    expect(appearance.contrast).toBeGreaterThan(120);
+  }
   try {
-    await expect(fit).toBeChecked();
-    await expect(lo).toBeDisabled();
-    await expect(hi).toBeDisabled();
-    await expect(window).toHaveText("10 – 635 m");
-    await fit.press("Space");
+    await expect(fit).not.toBeChecked();
     await expect(lo).toBeEnabled();
     await expect(hi).toBeEnabled();
-    await expect(window).toHaveText("10 – 635 m");
+    await expect(window).toHaveText("0 – 12,000 m");
+    await expect.poll(band).toEqual({ shallow: "0%", deep: "100%" });
+    await checkFullSpanRail();
     await set(lo,19); await lo.press("ArrowRight");
     await set(hi,181); await hi.press("ArrowLeft");
     await expect(window).toHaveText("20 – 180 m");
@@ -463,7 +479,6 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await page.setViewportSize({ width: 640, height: 480 });
   await expect.poll(() => pixels(points)).toEqual(before);
   const menu = page.locator(".field-layers");
-  const rail = page.locator("#field-depth-band");
   async function checkFittedRail() {
     const png = await rail.screenshot();
     const appearance = await page.evaluate(async data => {
@@ -477,11 +492,11 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
         const [r,g,b] = thumbs.subarray(x*4,x*4+3);
         if (r === g && r === b && r < 245) ink.push(x);
       }
-      const track = row(22).slice(12*4, -12*4);
+      const track = row(22);
       const grey = track.every((v,i) => i%4 === 3 || Math.abs(v-track[i-i%4]) <= 1);
       bitmap.close();
       return { left:ink[0], right:thumbs.length/4-1-ink.at(-1), grey,
-        darkest: Math.min(...track), thumb: thumbs[12*4] };
+        darkest: Math.min(...track), thumb: thumbs[8*4] };
     }, png.toString("base64"));
     expect(appearance.left).toBeLessThan(8);
     expect(appearance.right).toBeLessThan(8);
@@ -491,6 +506,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   }
   await menu.screenshot({path:info.outputPath("fit-manual.png")});
   await fit.check();
+  await expect.poll(band).toEqual({ shallow: "0%", deep: "100%" });
   await checkFittedRail();
   await expect(window).toHaveText("10 – 635 m");
   await expect.poll(() => pixels([west,[244,120],middle])).toEqual([light,dark,[184,218,202]]);
@@ -539,6 +555,62 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
 
 test.describe("device-resolution shoreline", () => {
   test.use({deviceScaleFactor:2});
+  test("borrows colour across a tile edge only between same-grid water and a nearby coastline", async ({page}) => {
+    // At z11, four chart cells share one ETOPO export cell. The wet donor at
+    // x=63 is in the previous chart tile; the coast is at x=64.75 or 66.5.
+    const bytes=numeric(-37), values=new Float32Array(bytes,0,65536), mask=new Uint8Array(bytes,65536*4);
+    for (let y=0;y<256;y++) {
+      for (let x=64;x<256;x++) values[y*256+x]=2;
+      values[y*256+59]=2; // offshore gap, not bounded by a shoreline
+      if (y===92) mask[(y*256+64)>>3] &= ~128; // genuinely missing
+    }
+    await mockChartSources(page);
+    await page.route("**/ImageServer/exportImage?*",r=>r.fulfill({contentType:"application/octet-stream",body:Buffer.from(bytes)}));
+    await page.route("https://tiles.versatiles.org/**",r=>{
+      const [z,x]=r.request().url().split("/").slice(-3).map(Number);
+      const shore=oceanPolygon([
+        [[0,0],[48,0],[48,2112],[160,2112],[160,4096],[0,4096]],
+        [[10,1920],[10,2048],[21,2048],[21,1920]], // narrow island; don't borrow through it
+      ]);
+      return r.fulfill({contentType:"application/vnd.mapbox-vector-tile",body:Buffer.from(z===11 && x%4===1 ? shore : oceanTile())});
+    });
+    const at=(x,y)=>[(256+x/256)*360/512-180,Math.atan(Math.sinh(Math.PI*(1-2*(255+y/256)/512)))*180/Math.PI];
+    await open(page,370,310,[],[]);
+    await page.waitForFunction(()=>window.chartUnderTest?.loaded());
+    await page.getByRole("button",{name:"Layers",exact:true}).click();
+    await page.getByRole("switch",{name:"Fit to view",exact:true}).check();
+    await page.keyboard.press("Escape");
+    await page.evaluate(center=>{
+      chartUnderTest.jumpTo({center,zoom:11.4});
+      for (const id of ["osm-paper","osm-ocean","world-land"]) chartUnderTest.setPaintProperty(id,"fill-color","#000000");
+      chartUnderTest.setPaintProperty("sea","background-color","#000000");
+    },at(64.4,90.5));
+    const status=page.locator("#field-chart-status");
+    await expect(status).toHaveText("No submerged grid value at centre");
+    const points=[[63.5,90.5],[64.4,90.5],[64.9,90.5],[64.45,92.5],[64.28,95.5],
+      [64.55,95.5],[64.4,99.5],[65.95,99.5],[59.5,90.5]];
+    const locations=points.map(([x,y])=>at(x,y));
+    const frame=()=>page.evaluate(coords=>new Promise(resolve=>{
+      chartUnderTest.once("render",()=>{
+        const map=chartUnderTest, gl=map.getCanvas().getContext("webgl2"), dpr=gl.drawingBufferWidth/map.getCanvas().clientWidth;
+        resolve(coords.map(c=>{
+          const p=map.project(c), pixel=new Uint8Array(4);
+          gl.readPixels(Math.floor(p.x*dpr),gl.drawingBufferHeight-1-Math.floor(p.y*dpr),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+          return pixel[0];
+        }));
+      });
+      chartUnderTest.triggerRepaint();
+    }),locations);
+    const expected=[225,225,0,0,0,0,0,0,0];
+    await expect.poll(frame).toEqual(expected);
+    await expect(page.locator("#field-depth-window")).toHaveText("37 m");
+    await page.locator("#field-contours").evaluate(el=>el.click());
+    await expect.poll(frame).toEqual(expected);
+    await page.evaluate(center=>{chartUnderTest.jumpTo({center});},at(63.5,90.5));
+    await expect(status).toContainText("37 m below EGM2008");
+    await expect(page.locator("#field-depth-window")).toHaveText("37 m");
+    await expect.poll(frame).toEqual(expected);
+  });
   test("clips a diagonal shore across a tile seam without filling an island or a missing cell", async ({page}) => {
     const data=numeric(-37);
     for (let y=0; y<256; y++) {
@@ -606,6 +678,9 @@ test("zoom restores the same closed contour and its label without changing the s
   }));
   await open(page,320,240,[],[]);
   // Keep the 5,000 m ring at screen centre and stay on XYZ level 3.
+  await page.getByRole("button",{name:"Layers",exact:true}).click();
+  await page.getByRole("switch",{name:"Fit to view",exact:true}).check();
+  await page.keyboard.press("Escape");
   const centre=[(4+71/256)*45-180,
     Math.atan(Math.sinh(Math.PI*(1-2*(3+73/256)/8)))*180/Math.PI];
   const go=zoom=>page.evaluate(([center,zoom])=>{chartUnderTest.jumpTo({center,zoom});},[centre,zoom]);
@@ -688,7 +763,7 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
   }
 });
 
-test("Fit depth range to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
+test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
   const late = Promise.withResolvers(), longitude = .3515625; // Centre of z9/x256.
   await mockChartSources(page, z => z === 9 ? oceanTile() : new Uint8Array());
   const t = tileAt(longitude, 0, 9);
@@ -708,8 +783,9 @@ test("Fit depth range to view follows clipped wet cells during a held pan and as
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
   const go = x => page.evaluate(lng => { chartUnderTest.jumpTo({ center:[lng,0], zoom:9 }); }, x);
   const label = page.locator("#field-depth-window"), layers = page.getByRole("button",{ name:"Layers",exact:true });
-  const fit = page.getByRole("switch",{ name:"Fit depth range to view" }), lo = page.locator("#field-shallow"), hi = page.locator("#field-deep");
+  const fit = page.getByRole("switch",{ name:"Fit to view" }), lo = page.locator("#field-shallow"), hi = page.locator("#field-deep");
   await layers.click();
+  await fit.check();
   try {
     await go(longitude);
     await expect(label).toHaveText("68.25 – 227.25 m");
@@ -1167,11 +1243,22 @@ test("the phone crosshair stays visible during a one-finger swipe and its inerti
   await jump(page, 8);
   const sounding = page.locator("#field-sounding");
   await expect(sounding).toHaveText("≈42 m");
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const map = chartUnderTest;
+    // Keep the simulated finger speed independent of a software GPU's frame
+    // time. Otherwise the real fling handler correctly treats slow CI as a hold.
+    const {now,setNow,restoreNow} = await import("/vendor/maplibre-gl.mjs");
+    let time = now();
+    setNow(time);
+    const tick = () => setNow(time += 16);
+    map.on("drag",tick);
     let released = false;
     window.glide = { frames: 0, hidden: 0 };
-    map.once("dragend", () => { released = true; });
+    map.once("dragend", () => {
+      released = true;
+      const progress = map.on("render",tick);
+      map.once("moveend", () => { progress.unsubscribe(); map.off("drag",tick); restoreNow(); });
+    });
     map.on("move", () => {
       if (!released) return;
       glide.frames++;
@@ -1187,7 +1274,13 @@ test("the phone crosshair stays visible during a one-finger swipe and its inerti
   try {
     await touch("touchMove", 170);
     await expect(sounding).toHaveText("Last: ≈42 m");
-    for (const x of [140, 110, 75, 35]) await touch("touchMove", x);
+    // Inertia needs separate camera samples, not a burst of touch events
+    // that a slower renderer can coalesce into one drag frame.
+    for (const x of [140, 110, 75, 35]) {
+      await page.evaluate(() => { window.nextDrag = chartUnderTest.once("drag"); });
+      await touch("touchMove", x);
+      await page.evaluate(async () => { await window.nextDrag; });
+    }
   } finally { await touch("touchEnd"); }
   await expect.poll(() => page.evaluate(() => glide.frames)).toBeGreaterThan(0);
   await expect(sounding).toHaveText("≈42 m");
@@ -1506,7 +1599,7 @@ test.describe("borderless focus", () => {
     expect(on.fill).not.toBe(off.fill);
 
     await page.keyboard.press("Tab");
-    const marker = page.locator('.field-pin[aria-pressed="true"]').first();
+    const marker = page.locator(".field-pin.picked").first();
     await marker.focus();
     await expect(marker).toHaveCSS("outline-style", "none");
     await expect(marker.locator(".flag-ring")).toBeVisible(); // selection, not focus
@@ -1613,46 +1706,46 @@ test("overlapping touch targets of separate flags resolve to their own sites and
 
   // Both transparent targets contain this point, but it is nearer Shelf's foot.
   await page.mouse.click(x + 1, y + 8);
-  await expect(page.locator("#field-picker-title")).toHaveText("Shelf");
-  await expect(page.locator("#field-rows input")).toHaveCount(12);
-  await page.locator("#field-rows input").first().check();
-  await page.locator(".field-dismiss").click();
+  await expect(page.locator("#field-picker")).toBeHidden();
+  await expect(page.locator("#field-explore b")).toHaveText("12");
   await expect(shelf).toBeFocused();
-  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf).toHaveAccessibleDescription(/12 of 12 selected/);
+  await expect(arch).toHaveAccessibleDescription(/0 of 1 selected/);
   await expect(shelf.locator("svg text")).toHaveText("12");
   await expect(shelf.locator(".flag-ring")).toBeVisible();
   await expect(shelf.locator(".pin-label")).toHaveText("Shelf");
   await expect(arch.locator("svg text")).toBeEmpty();
 
   await arch.press("Space");
-  await expect(page.locator("#field-picker-title")).toHaveText("Arch");
-  await expect(page.locator("#field-rows input")).toHaveCount(1);
-  await page.keyboard.press("Escape");
+  await expect(page.locator("#field-explore b")).toHaveText("13");
   await expect(arch).toBeFocused();
   await expect(arch.locator(".pin-label")).toBeVisible();
-  await expect(arch.locator(".flag-ring")).toBeHidden();
+  await expect(arch.locator(".flag-ring")).toBeVisible();
   await expect(arch).toHaveCSS("outline-style", "none");
+  await page.locator("#field-explore").click();
+  await expect(page.locator("#field-detail")).toContainText("13 selected dives");
 });
 
-test("a summary reveals its sites, preserves a partial selection and splits only after zoom settles", async ({ page }) => {
+test("a summary adds every represented dive to a partial selection and splits only after zoom settles", async ({ page }) => {
   await open(page, 980, 650, [
     ["Outer Shelf", -121.9555, 36.5485], ["Low Arch", -121.9521, 36.5487], ["Kelp Garden", -121.941, 36.551],
-  ], [...Array(12).fill(0), 1, 1, 1, 2]);
+  ], [...Array(12).fill(0), 1, 1, 1, 2, -1]);
   const combined = page.getByRole("button", { name: "2 sites, 15 dives", exact: true });
   const separate = page.getByRole("button", { name: "Kelp Garden, 1 dive", exact: true });
   await expect(page.locator(".field-pin")).toHaveCount(2);
   await expect(separate).toBeVisible();
   await expect(combined.locator("svg text")).toHaveText("15");
-  await combined.press("Enter");
-  const list = page.getByRole("dialog", { name: "Sites at this flag" });
-  await expect(list.getByRole("button", { name: "Low Arch 3 dives" })).toBeFocused();
-  await list.getByRole("button", { name: "Outer Shelf 12 dives" }).click();
-  await expect(page.locator("#field-picker-title")).toHaveText("Outer Shelf");
-  await expect(page.locator("#field-rows input")).toHaveCount(12);
-  await page.locator("#field-rows input").first().check();
+  await page.locator("#field-find").click();
+  await page.locator('[data-dive="fixture-0"]').check();
+  await page.locator('[data-dive="fixture-16"]').check(); // An unmapped dive outside all flags.
   await page.keyboard.press("Escape");
+  await expect(combined).toHaveAccessibleDescription(/1 of 15 selected/);
+  await combined.press("Enter");
   await expect(combined).toBeFocused();
-  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+  await expect(combined).toHaveAccessibleDescription(/15 of 15 selected/);
+  await expect(separate).toHaveAccessibleDescription(/0 of 1 selected/);
+  await expect(page.locator("#field-explore b")).toHaveText("16");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(combined.locator(".flag-sail")).toHaveCSS("fill", "rgb(191, 50, 135)");
   await expect(combined.locator(".flag-ring")).toBeVisible();
   await expect(combined.locator("svg text")).toHaveCSS("fill", "rgb(252, 251, 242)");
@@ -1673,32 +1766,34 @@ test("a summary reveals its sites, preserves a partial selection and splits only
   const shelf = page.getByRole("button", { name: "Outer Shelf, 12 dives" });
   await expect(combined).toHaveCount(0);
   await expect(page.locator(".field-pin")).toHaveCount(3);
-  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf).toHaveAccessibleDescription(/12 of 12 selected/);
+  await expect(page.getByRole("button", { name: "Low Arch, 3 dives" })).toHaveAccessibleDescription(/3 of 3 selected/);
   await expect(shelf.locator("svg text")).toHaveText("12");
   await page.evaluate(() => chartUnderTest.jumpTo({ zoom: 11 }));
-  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+  await expect(combined).toHaveAccessibleDescription(/15 of 15 selected/);
+  await page.locator("#field-find").click();
+  await expect(page.locator('[data-dive="fixture-16"]')).toBeChecked();
+  await page.locator('[data-dive="fixture-0"]').uncheck();
+  await expect(combined).toHaveAccessibleDescription(/14 of 15 selected/);
 });
 
 test.describe("touch summary", () => {
   test.use({ hasTouch: true, isMobile: true });
-  test("coincident sites remain reachable at maximum zoom without changing same-site selection", async ({ page }) => {
+  test("tapping coincident sites selects all represented dives without a chooser or toggle", async ({ page }) => {
     await open(page, 375, 740, [["Wall", -122, 36.6], ["Reef", -122, 36.6], ["Arch", -121.9996, 36.6]], [0, 0, 1, 2]);
     await expect(page.getByRole("button", { name: "3 sites, 4 dives", exact: true })).toBeVisible();
     await page.evaluate(() => chartUnderTest.jumpTo({ zoom: chartUnderTest.getMaxZoom() }));
     await expect(page.getByRole("button", { name: "Arch, 1 dive", exact: true })).toBeInViewport();
     const summary = page.getByRole("button", { name: "2 sites, 3 dives", exact: true });
     await summary.tap();
-    const list = page.getByRole("dialog", { name: "Sites at this flag" });
-    await list.getByRole("button", { name: "Reef 1 dive" }).tap();
-    await expect(list).toBeHidden();
-    await expect(page.locator("#field-explore b")).toHaveText("1");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Dives at this site" })).toHaveCount(0);
+    await expect(page.locator("#field-explore b")).toHaveText("3");
+    await expect(summary).toHaveAccessibleDescription(/3 of 3 selected/);
     await summary.tap();
-    await list.getByRole("button", { name: "Wall 2 dives" }).tap();
-    await expect(page.locator("#field-chooser header strong")).toHaveText("Wall");
-    await expect(page.locator("#field-chooser input")).toHaveCount(2);
-    await page.locator("#field-chooser input").first().check();
-    await expect(page.locator("#field-explore b")).toHaveText("2");
-    await expect(summary.locator("svg text")).toHaveText("3");
+    await page.locator("#field-find").tap();
+    await expect(page.locator("#field-rows input:checked")).toHaveCount(3);
+    await expect(page.locator('[data-dive="fixture-3"]')).not.toBeChecked();
   });
 });
 
@@ -1721,7 +1816,7 @@ test("selected flags use fuchsia ink while controls and depth plots keep the Fie
   const detail = page.locator("#field-detail");
   await expect(page.locator("#field-open-detail")).toHaveCSS("background-color", solid);
   await expect(rows.first()).toHaveCSS("background-color", solid);
-  await expect(page.locator('.field-pin[aria-pressed="true"] .flag-sail').first()).toHaveCSS("fill", "rgb(191, 50, 135)");
+  await expect(page.locator(".field-pin.picked .flag-sail").first()).toHaveCSS("fill", "rgb(191, 50, 135)");
   expect(await detail.locator(".field-cell-bar").first().evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(tint);
   await expect(detail.locator("svg polyline").first()).toHaveCSS("stroke", solid);
   expect(await detail.locator(".field-series").evaluateAll((keys) =>
@@ -1738,7 +1833,7 @@ test("selected flags use fuchsia ink while controls and depth plots keep the Fie
   await expect(sail).toHaveCSS("fill", original);
 });
 
-test("phone marker choices keep the map on screen; only explicit Find opens full-screen search", async ({
+test("phone site flags select directly; only explicit Find opens full-screen search", async ({
   page,
 }, info) => {
   await open(page, 390, 785);
@@ -1748,10 +1843,9 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
     exact: true,
   });
   await pin.click();
-  await expect(page.locator("#field-chooser")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Dives at this site" })).toHaveCount(0);
   await expect(page.locator("#field-picker")).toBeHidden();
-  await page.locator("#field-chooser input").first().check();
-  await expect(page.locator("#field-explore")).toBeVisible();
+  await expect(page.locator("#field-explore b")).toHaveText("2");
   await page.screenshot({ path: info.outputPath("phone-selection.png") });
   await page.locator("#field-explore").click();
   await expect(page.locator("#field-detail")).toContainText("Depth profile");
