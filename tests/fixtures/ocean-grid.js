@@ -7,7 +7,7 @@ export function numeric(value, mask = 255) {
   return bytes;
 }
 
-export function oceanTile() {
+export function oceanTile(east = 4096) {
   const v = new Pbf();
   v.writeMessage(3, (_, l) => {
     l.writeStringField(1, "ocean");
@@ -15,7 +15,7 @@ export function oceanTile() {
     l.writeVarintField(15, 2);
     l.writeMessage(2, (_, f) => {
       f.writeVarintField(3, 3);
-      f.writePackedVarint(4, [9, 0, 0, 26, 8192, 0, 0, 8192, 8191, 0, 15]);
+      f.writePackedVarint(4, [9, 0, 0, 26, east * 2, 0, 0, 8192, east * 2 - 1, 0, 15]);
     }, null);
   }, null);
   return v.finish();

@@ -127,6 +127,16 @@ async function jump(page, zoom) {
   }, zoom);
 }
 
+async function mockChartSources(page, mask = () => oceanTile()) {
+  await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
+    features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
+  } }));
+  await page.route("https://tiles.versatiles.org/**", route => route.fulfill({
+    contentType: "application/vnd.mapbox-vector-tile",
+    body: Buffer.from(mask(Number(route.request().url().split("/").at(-3)))),
+  }));
+}
+
 async function checkScaleStatus(page, reduced = false) {
   const indicator = page.locator(".field-tile-status");
   await expect(indicator).toHaveText("Loading map tiles");
@@ -222,13 +232,7 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     return route.fulfill({ contentType: "application/octet-stream",
       body: Buffer.from(url === withHole ? hole : numeric(url === dry ? 5 : url === shallow ? -0.37 : -28.7)) });
   });
-  await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
-    features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
-  } }));
-  await page.route("https://tiles.versatiles.org/**", route => route.fulfill({
-    contentType: "application/vnd.mapbox-vector-tile",
-    body: route.request().url().includes("/osm-vector/7/") ? Buffer.alloc(0) : Buffer.from(oceanTile()),
-  }));
+  await mockChartSources(page, z => z === 7 ? [] : oceanTile());
   const release = await holdTile(page, 11);
   await open(page, 320, 700, [], []);
   const grid = page.locator(".field-grid-spacing"), sounding = page.locator("#field-sounding");
@@ -303,6 +307,135 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
   await expect(grid).not.toHaveAttribute("title");
   await expect(sounding).toBeHidden();
   await expect(sounding).toBeEmpty();
+});
+
+test("a held pan updates the fixed sounding across depths and clears it on land before release", async ({ page }, info) => {
+  const sounding = page.locator("#field-sounding"), status = page.locator("#field-chart-status");
+  const start = [(104.25 / 256) * 360 - 180, -2];
+  const bytes = numeric(-23);
+  const cells = new Float32Array(bytes, 0, 256 * 256);
+  for (let y = 0; y < 256; y++) cells.fill(-81, y * 256 + 84, (y + 1) * 256);
+  const exports = [];
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    exports.push(route.request().url());
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(bytes) });
+  });
+  await mockChartSources(page, z => oceanTile(z === 7 ? 1024 : 2048));
+  await open(page, 860, 540, [], []);
+  await page.evaluate(center => chartUnderTest.jumpTo({ center, zoom: 8 }), start);
+  await expect(sounding).toHaveText("≈23 m");
+  const url = numericTileURL(1, tileAt(...start, 8));
+  const target = await sounding.boundingBox();
+  const x = target.x + target.width / 2, y = target.y + target.height / 2;
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y) === chartUnderTest.getCanvas(), [x, y])).toBe(true);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x - 70, y, { steps: 12 });
+    await expect(sounding).toHaveText("Last: ≈81 m");
+    await expect(status).toContainText("81 m below EGM2008");
+    await expect(page.locator(".field-grid-spacing")).toBeHidden();
+    expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
+    expect(await sounding.evaluate(el => {
+      const b = el.getBoundingClientRect();
+      return [b.x + b.width / 2, b.y];
+    })).toEqual([x, target.y]);
+    await page.screenshot({ path: info.outputPath("pan-depth.png") });
+    await page.mouse.move(x - 155, y, { steps: 12 });
+    await expect(status).toContainText("Centre outside ocean mask");
+    await expect(sounding).toHaveText("—");
+    await expect(page.locator("#field-reticle")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("pan-land.png") });
+    await page.mouse.move(x - 14, y, { steps: 12 });
+    await expect(sounding).toHaveText("Last: ≈23 m");
+    // Let the held drag come to rest without a fling on mouseup.
+    await page.waitForTimeout(200);
+  } finally { await page.mouse.up(); }
+  await expect(sounding).toHaveText("≈23 m");
+  await expect(status).toContainText("23 m below EGM2008 at centre");
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
+  expect(exports.filter(u => u === url)).toHaveLength(1);
+});
+
+test("a cold pan pause cannot put a late depth under the crosshair at a different centre", async ({ page }) => {
+  // Overzoom ETOPO: the renderer needs no numeric tiles here, so any export is a readout request.
+  const edge = (201 / 512) * 360 - 180, start = [edge - 44 * 360 / (512 * 2 ** 14), -2];
+  const cold = numericTileURL(1, tileAt(edge + 0.001, -2, 9));
+  const gate = Promise.withResolvers();
+  let coldRequests = 0;
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const delayed = route.request().url() === cold;
+    if (delayed) { coldRequests++; await gate.promise; }
+    return route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(numeric(delayed ? -910 : -27)) });
+  });
+  await mockChartSources(page);
+  await open(page, 700, 500, [], []);
+  await page.evaluate(center => chartUnderTest.jumpTo({ center, zoom: 14 }), start);
+  const sounding = page.locator("#field-sounding");
+  await expect(sounding).toHaveText("≈27 m · coarse");
+  await page.evaluate(edge => {
+    const label = document.querySelector("#field-sounding");
+    window.stalePanDepth = false;
+    new MutationObserver(() => {
+      if (chartUnderTest.getCenter().lng < edge && label.textContent.includes("910")) window.stalePanDepth = true;
+    }).observe(label, { childList: true });
+  }, edge);
+  await page.mouse.move(350, 266);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(255, 266, { steps: 10 });
+    await expect.poll(() => coldRequests).toBe(1);
+    await expect(sounding).toHaveText("Last: ≈27 m · coarse");
+    await page.mouse.move(365, 266, { steps: 10 });
+    await page.waitForFunction(edge => chartUnderTest.getCenter().lng < edge, edge);
+    gate.resolve();
+    await page.waitForTimeout(300);
+    await expect(sounding).toHaveText("Last: ≈27 m · coarse");
+    expect(await page.evaluate(() => window.stalePanDepth)).toBe(false);
+    await page.mouse.move(255, 266, { steps: 12 });
+    await expect(sounding).toHaveText("Last: ≈910 m · coarse");
+    expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
+    await page.waitForTimeout(200);
+  } finally { gate.resolve(); await page.mouse.up(); }
+  await expect(sounding).toHaveText("≈910 m · coarse");
+  expect(coldRequests).toBeLessThanOrEqual(2);
+});
+
+test("the phone crosshair stays visible during a one-finger swipe and its inertial glide", async ({ page }) => {
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", route => route.fulfill({
+    contentType: "application/octet-stream", body: Buffer.from(numeric(-42)),
+  }));
+  await open(page, 390, 720, [], []);
+  await jump(page, 8);
+  const sounding = page.locator("#field-sounding");
+  await expect(sounding).toHaveText("≈42 m");
+  await page.evaluate(() => {
+    const map = chartUnderTest;
+    let released = false;
+    window.glide = { frames: 0, hidden: 0 };
+    map.once("dragend", () => { released = true; });
+    map.on("move", () => {
+      if (!released) return;
+      glide.frames++;
+      if (document.querySelector("#field-reticle").hidden) glide.hidden++;
+    });
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: x === undefined ? [] : [{ x, y: 378 }],
+  });
+  await touch("touchStart", 195);
+  try {
+    await touch("touchMove", 170);
+    await expect(sounding).toHaveText("Last: ≈42 m");
+    for (const x of [140, 110, 75, 35]) await touch("touchMove", x);
+  } finally { await touch("touchEnd"); }
+  await expect.poll(() => page.evaluate(() => glide.frames)).toBeGreaterThan(0);
+  await expect(sounding).toHaveText("≈42 m");
+  expect(await page.evaluate(() => glide.hidden)).toBe(0);
 });
 
 test("wheel notches travel farther without amplifying fine trackpad input", async ({
@@ -707,8 +840,8 @@ test.describe("borderless focus", () => {
   });
 });
 
-test("overlapping survey flags resolve to their own sites and keep the total when partly selected", async ({ page }) => {
-  const places = [["Shelf", -121.9531, 36.5445], ["Arch", -121.9507, 36.5448]];
+test("overlapping touch targets of separate flags resolve to their own sites and retain counts", async ({ page }) => {
+  const places = [["Shelf", -121.9531, 36.5445], ["Arch", -121.9570, 36.5448]];
   await open(page, 980, 650, places, [...Array(12).fill(0), 1]);
   const shelf = page.getByRole("button", { name: "Shelf, 12 dives", exact: true });
   const arch = page.getByRole("button", { name: "Arch, 1 dive", exact: true });
@@ -743,6 +876,71 @@ test("overlapping survey flags resolve to their own sites and keep the total whe
   await expect(arch.locator(".pin-label")).toBeVisible();
   await expect(arch.locator(".flag-ring")).toBeHidden();
   await expect(arch).toHaveCSS("outline-style", "none");
+});
+
+test("a summary reveals its sites, preserves a partial selection and splits only after zoom settles", async ({ page }) => {
+  await open(page, 980, 650, [
+    ["Outer Shelf", -121.9555, 36.5485], ["Low Arch", -121.9521, 36.5487], ["Kelp Garden", -121.941, 36.551],
+  ], [...Array(12).fill(0), 1, 1, 1, 2]);
+  const combined = page.getByRole("button", { name: "2 sites, 15 dives", exact: true });
+  const separate = page.getByRole("button", { name: "Kelp Garden, 1 dive", exact: true });
+  await expect(page.locator(".field-pin")).toHaveCount(2);
+  await expect(separate).toBeVisible();
+  await expect(combined.locator("svg text")).toHaveText("15");
+  await combined.press("Enter");
+  const list = page.getByRole("dialog", { name: "Sites at this flag" });
+  await expect(list.getByRole("button", { name: "Low Arch 3 dives" })).toBeFocused();
+  await list.getByRole("button", { name: "Outer Shelf 12 dives" }).click();
+  await expect(page.locator("#field-picker-title")).toHaveText("Outer Shelf");
+  await expect(page.locator("#field-rows input")).toHaveCount(12);
+  await page.locator("#field-rows input").first().check();
+  await page.keyboard.press("Escape");
+  await expect(combined).toBeFocused();
+  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+  await expect(page.locator("#field-count")).toHaveText("16 dives in view");
+  const during = await page.evaluate(async () => {
+    const fixed = document.querySelector('[aria-label="Kelp Garden, 1 dive"]');
+    let intact = true;
+    const subscription = chartUnderTest.on("zoom", () => {
+      intact &&= document.querySelectorAll(".field-pin").length === 2;
+    });
+    const done = chartUnderTest.once("moveend");
+    chartUnderTest.easeTo({ zoom: 13.4, duration: 250, essential: true });
+    await done;
+    subscription.unsubscribe();
+    return intact && fixed.isConnected;
+  });
+  expect(during).toBe(true);
+  const shelf = page.getByRole("button", { name: "Outer Shelf, 12 dives" });
+  await expect(combined).toHaveCount(0);
+  await expect(page.locator(".field-pin")).toHaveCount(3);
+  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf.locator("svg text")).toHaveText("12");
+  await page.evaluate(() => chartUnderTest.jumpTo({ zoom: 11 }));
+  await expect(combined).toHaveAccessibleDescription(/Contains selected dives/);
+});
+
+test.describe("touch summary", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("coincident sites remain reachable at maximum zoom without changing same-site selection", async ({ page }) => {
+    await open(page, 375, 740, [["Wall", -122, 36.6], ["Reef", -122, 36.6], ["Arch", -121.9996, 36.6]], [0, 0, 1, 2]);
+    await expect(page.getByRole("button", { name: "3 sites, 4 dives", exact: true })).toBeVisible();
+    await page.evaluate(() => chartUnderTest.jumpTo({ zoom: chartUnderTest.getMaxZoom() }));
+    await expect(page.getByRole("button", { name: "Arch, 1 dive", exact: true })).toBeInViewport();
+    const summary = page.getByRole("button", { name: "2 sites, 3 dives", exact: true });
+    await summary.tap();
+    const list = page.getByRole("dialog", { name: "Sites at this flag" });
+    await list.getByRole("button", { name: "Reef 1 dive" }).tap();
+    await expect(list).toBeHidden();
+    await expect(page.locator("#field-explore b")).toHaveText("1");
+    await summary.tap();
+    await list.getByRole("button", { name: "Wall 2 dives" }).tap();
+    await expect(page.locator("#field-chooser header strong")).toHaveText("Wall");
+    await expect(page.locator("#field-chooser input")).toHaveCount(2);
+    await page.locator("#field-chooser input").first().check();
+    await expect(page.locator("#field-explore b")).toHaveText("2");
+    await expect(summary.locator("svg text")).toHaveText("3");
+  });
 });
 
 test("selection controls, pins and depth plots inherit the same Field Atlas accents", async ({ page }) => {
@@ -894,6 +1092,8 @@ test("fitting and selecting visible sites works across the date line; polar dive
         chartUnderTest.getBounds().getWest(),
     ),
   ).toBeLessThan(2);
+  await page.evaluate(() => chartUnderTest.jumpTo({ center: [180, 12], zoom: 7 }));
+  await expect(page.getByRole("button", { name: "2 sites, 2 dives", exact: true })).toBeVisible();
   await expect(page.locator("#field-notice")).toContainText("85.05");
   await page.locator("#field-area").click();
   await expect(page.locator("#field-picked")).toHaveText("2 selected");

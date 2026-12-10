@@ -28,7 +28,15 @@ export class CloudCache {
 
   async read() {
     const db = await this.connection;
-    return result(db.transaction("cache").objectStore("cache").get("library"));
+    const store = db.transaction("cache").objectStore("cache");
+    const [binding, library] = await Promise.all([result(store.get("binding")), result(store.get("library"))]);
+    return binding?.token && binding.userId && binding.userId === library?.user?.id ? library : undefined;
+  }
+
+  async stillBound(userId, token) {
+    const db = await this.connection;
+    const binding = await result(db.transaction("cache").objectStore("cache").get("binding"));
+    return binding?.userId === userId && binding.token === token;
   }
 
   async bind(userId) {

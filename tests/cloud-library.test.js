@@ -147,4 +147,55 @@ describe("cloud-authoritative libraries", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(await cache.read()).toBeUndefined();
   });
+
+  it("never hydrates a cached snapshot belonging to a different device binding", async () => {
+    const { cloud, cache, fetcher } = client(() => {});
+    await cache.bind("b");
+    const tx = (await cache.connection).transaction("cache", "readwrite");
+    tx.objectStore("cache").put({ user: account("a").user, backup: empty(), revision: "a1" }, "library");
+    await new Promise(resolve => { tx.oncomplete = resolve; });
+    const waiting = Promise.withResolvers();
+    fetcher.mockReturnValue(waiting.promise);
+    const refreshing = cloud.refresh({ fromDevice: true });
+    expect(await cache.read()).toBeUndefined();
+    expect(cloud.revision).toBeNull();
+    waiting.resolve(response(account("b", "uninvited")));
+    await refreshing;
+    expect(cloud.revision).toBeNull();
+  });
+
+  it.each(["denied", "unauthenticated", "new-account"])("removes cached rows immediately on verified %s", async status => {
+    const { cloud, cache, fetcher } = client(() => {});
+    await cache.write({ user: account().user, backup: empty(), revision: "private-a" }, await cache.bind("a"));
+    const verifying = Promise.withResolvers(), downloading = Promise.withResolvers();
+    fetcher.mockReturnValueOnce(verifying.promise).mockReturnValueOnce(downloading.promise);
+    const refresh = cloud.refresh({ fromDevice: true });
+    await vi.waitFor(() => expect(cloud.revision).toBe("private-a"));
+    expect(cloud.session.user).toBeNull();
+    expect(cloud.writable).toBe(false);
+    verifying.resolve(response(status === "new-account" ? account("b") : status === "denied" ? account("a", status)
+      : { status, user: null, csrfToken: null }));
+    await vi.waitFor(() => expect(cloud.revision).toBeNull());
+    expect(await cache.read()).toBeUndefined();
+    if (status === "new-account") {
+      expect(fetcher.mock.calls.at(-1)[1].headers["If-None-Match"]).toBeUndefined();
+      downloading.resolve(response({ backup: empty(), revision: "private-b" }));
+    } else expect(fetcher).toHaveBeenCalledTimes(1);
+    await refresh;
+  });
+
+  it("does not restore cached rows or authority when invalidated during a delayed library response", async () => {
+    const { cloud, cache, fetcher } = client(() => {});
+    await cache.write({ user: account().user, backup: empty(), revision: "r1" }, await cache.bind("a"));
+    const downloading = Promise.withResolvers();
+    fetcher.mockResolvedValueOnce(response(account())).mockReturnValueOnce(downloading.promise);
+    const refresh = cloud.refresh({ fromDevice: true });
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    await cloud.forget("Signed out");
+    downloading.resolve(response({ backup: empty(), revision: "r2" }));
+    await refresh;
+    expect(cloud.revision).toBeNull();
+    expect(cloud.writable).toBe(false);
+    expect(await cache.read()).toBeUndefined();
+  });
 });
