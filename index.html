@@ -188,11 +188,11 @@
               <div id="field-layer-options" role="group" aria-labelledby="field-layers" hidden>
                 <div class="field-band-heading"><strong>Depth colours</strong><span id="field-depth-window"></span></div>
                 <div id="field-depth-band">
-                  <input id="field-shallow" type="range" min="0" max="12000" step="any" value="0" disabled aria-label="Shallow colour limit" aria-describedby="field-depth-hint" autocomplete="off">
-                  <input id="field-deep" type="range" min="0" max="12000" step="any" value="12000" disabled aria-label="Deep colour limit" aria-describedby="field-depth-hint" autocomplete="off">
+                  <input id="field-shallow" type="range" min="0" max="12000" step="any" value="0" aria-label="Shallow colour limit" aria-describedby="field-depth-hint" autocomplete="off">
+                  <input id="field-deep" type="range" min="0" max="12000" step="any" value="12000" aria-label="Deep colour limit" aria-describedby="field-depth-hint" autocomplete="off">
                 </div>
-                <small class="visually-hidden" id="field-depth-hint">Fit depth range to view uses the shallowest and deepest visible water for the map colours. The handles stay locked at the ends. Turn it off to adjust the current limits.</small>
-                <label>Fit depth range to view<input id="field-fit-depths" type="checkbox" role="switch" checked aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
+                <small class="visually-hidden" id="field-depth-hint">Fit to view uses the shallowest and deepest visible water for the map colours. The handles stay locked at the rail ends while on. Turn it off to adjust the current limits.</small>
+                <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
                 <hr>
                 <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
                 <label>Undersea landmarks<input id="field-landmarks" type="checkbox" role="switch" autocomplete="off"></label>

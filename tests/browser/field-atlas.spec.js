@@ -135,7 +135,7 @@ test("Undersea landmarks loads only on demand and reveals actual Gazetteer label
   await expect.poll(names).toEqual(expect.arrayContaining(["Monterey Canyon", "Davidson Seamount"]));
   expect(requests).toEqual([new URL("/chart/undersea-landmarks.json", page.url()).href]);
   await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
-  await expect(page.getByRole("switch", { name: "Fit depth range to view" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Fit to view" })).not.toBeChecked();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Test flag, 1 dive" }).click();
   await expect(page.locator("#field-picker")).toBeVisible();
@@ -189,9 +189,9 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await menu(page);
     await expect(toggle(page, "Contour lines")).toBeChecked();
     await expect(toggle(page, "Undersea landmarks")).toBeChecked();
-    await expect(toggle(page, "Fit depth range to view")).toBeChecked();
-    await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeDisabled();
-    await expect(page.locator("#field-depth-window")).toHaveText("501 – 1,521 m");
+    await expect(toggle(page, "Fit to view")).not.toBeChecked();
+    await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeEnabled();
+    await expect(page.locator("#field-depth-window")).toHaveText("0 – 12,000 m");
     await expect.poll(() => page.evaluate(() => contourDrawn)).toBe(true);
     await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers:["landmarks"] })
       .map(f => f.properties.name))).toContain("Monterey Canyon");
@@ -201,10 +201,9 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     let page = context.pages()[0];
     await setup(page);
     await menu(page);
-    await expect(page.locator("#field-depth-window")).toHaveText("501 – 1,521 m");
+    await expect(page.locator("#field-depth-window")).toHaveText("0 – 12,000 m");
     const stored = () => page.evaluate(() => JSON.stringify({...localStorage}));
     const before = await stored();
-    await toggle(page, "Fit depth range to view").uncheck();
     for (const [name,val] of [["Shallow colour limit",505],["Deep colour limit",510]]) {
       await page.getByRole("slider", { name }).evaluate((el, value) => {
         el.value = value;
@@ -230,7 +229,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
 
     await setup(fresh);
     await menu(fresh);
-    await expect(toggle(fresh, "Fit depth range to view")).toBeChecked();
+    await expect(toggle(fresh, "Fit to view")).not.toBeChecked();
     await expect(toggle(fresh, "Contour lines")).not.toBeChecked();
     await expect(toggle(fresh, "Undersea landmarks")).not.toBeChecked();
     expect(await fresh.evaluate(() => !!chartUnderTest.getSource("landmarks"))).toBe(false);
@@ -257,9 +256,8 @@ for (const unavailable of [false, true]) {
     const landmarks = page.getByRole("switch", {name:"Undersea landmarks"});
     await expect(landmarks).not.toBeChecked();
     await expect(page.getByRole("switch", {name:"Contour lines"})).not.toBeChecked();
-    const fit = page.getByRole("switch", {name:"Fit depth range to view"});
-    await expect(fit).toBeChecked();
-    await fit.uncheck();
+    const fit = page.getByRole("switch", {name:"Fit to view"});
+    await expect(fit).not.toBeChecked();
     await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeEnabled();
     await landmarks.check();
     await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({layers:["landmarks"]}).length)).toBeGreaterThan(0);
@@ -333,7 +331,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await open(page, 640, 480, [], []);
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
   const layers = page.getByRole("button", { name: "Layers", exact: true });
-  const fit = page.getByRole("switch", { name: "Fit depth range to view", exact:true }),
+  const fit = page.getByRole("switch", { name: "Fit to view", exact:true }),
     toggle = page.getByRole("switch", { name: "Contour lines" }),
     lo = page.getByRole("slider", { name: "Shallow colour limit" }),
     hi = page.getByRole("slider", { name: "Deep colour limit" });
@@ -367,19 +365,37 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
   await page.keyboard.press("Tab");
-  await expect(fit).toBeFocused();
+  await expect(lo).toBeFocused();
   const set = (slider,value) => slider.evaluate((el,v) => {
     el.value = v; el.dispatchEvent(new Event("input",{bubbles:true}));
   }, value);
+  const rail = page.locator("#field-depth-band");
+  const band = () => rail.evaluate(el => ({
+    shallow: getComputedStyle(el).getPropertyValue("--shallow").trim(),
+    deep: getComputedStyle(el).getPropertyValue("--deep").trim(),
+  }));
+  async function checkFullSpanRail() {
+    const png = await rail.screenshot();
+    const appearance = await page.evaluate(async data => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], { type:"image/png" }));
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      const row = y => ctx.getImageData(0, y, bitmap.width, 1).data;
+      const track = row(22);
+      const luma = ([r,g,b]) => .2126*r + .7152*g + .0722*b;
+      const left = track.slice(2*4,2*4+3), right = track.slice((bitmap.width-3)*4,(bitmap.width-3)*4+3);
+      bitmap.close();
+      return { contrast: luma(left)-luma(right) };
+    }, png.toString("base64"));
+    expect(appearance.contrast).toBeGreaterThan(120);
+  }
   try {
-    await expect(fit).toBeChecked();
-    await expect(lo).toBeDisabled();
-    await expect(hi).toBeDisabled();
-    await expect(window).toHaveText("10 – 635 m");
-    await fit.press("Space");
+    await expect(fit).not.toBeChecked();
     await expect(lo).toBeEnabled();
     await expect(hi).toBeEnabled();
-    await expect(window).toHaveText("10 – 635 m");
+    await expect(window).toHaveText("0 – 12,000 m");
+    await expect.poll(band).toEqual({ shallow: "0%", deep: "100%" });
+    await checkFullSpanRail();
     await set(lo,19); await lo.press("ArrowRight");
     await set(hi,181); await hi.press("ArrowLeft");
     await expect(window).toHaveText("20 – 180 m");
@@ -463,7 +479,6 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await page.setViewportSize({ width: 640, height: 480 });
   await expect.poll(() => pixels(points)).toEqual(before);
   const menu = page.locator(".field-layers");
-  const rail = page.locator("#field-depth-band");
   async function checkFittedRail() {
     const png = await rail.screenshot();
     const appearance = await page.evaluate(async data => {
@@ -477,11 +492,11 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
         const [r,g,b] = thumbs.subarray(x*4,x*4+3);
         if (r === g && r === b && r < 245) ink.push(x);
       }
-      const track = row(22).slice(12*4, -12*4);
+      const track = row(22);
       const grey = track.every((v,i) => i%4 === 3 || Math.abs(v-track[i-i%4]) <= 1);
       bitmap.close();
       return { left:ink[0], right:thumbs.length/4-1-ink.at(-1), grey,
-        darkest: Math.min(...track), thumb: thumbs[12*4] };
+        darkest: Math.min(...track), thumb: thumbs[8*4] };
     }, png.toString("base64"));
     expect(appearance.left).toBeLessThan(8);
     expect(appearance.right).toBeLessThan(8);
@@ -491,6 +506,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   }
   await menu.screenshot({path:info.outputPath("fit-manual.png")});
   await fit.check();
+  await expect.poll(band).toEqual({ shallow: "0%", deep: "100%" });
   await checkFittedRail();
   await expect(window).toHaveText("10 – 635 m");
   await expect.poll(() => pixels([west,[244,120],middle])).toEqual([light,dark,[184,218,202]]);
@@ -688,7 +704,7 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
   }
 });
 
-test("Fit depth range to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
+test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
   const late = Promise.withResolvers(), longitude = .3515625; // Centre of z9/x256.
   await mockChartSources(page, z => z === 9 ? oceanTile() : new Uint8Array());
   const t = tileAt(longitude, 0, 9);
@@ -708,8 +724,9 @@ test("Fit depth range to view follows clipped wet cells during a held pan and as
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
   const go = x => page.evaluate(lng => { chartUnderTest.jumpTo({ center:[lng,0], zoom:9 }); }, x);
   const label = page.locator("#field-depth-window"), layers = page.getByRole("button",{ name:"Layers",exact:true });
-  const fit = page.getByRole("switch",{ name:"Fit depth range to view" }), lo = page.locator("#field-shallow"), hi = page.locator("#field-deep");
+  const fit = page.getByRole("switch",{ name:"Fit to view" }), lo = page.locator("#field-shallow"), hi = page.locator("#field-deep");
   await layers.click();
+  await fit.check();
   try {
     await go(longitude);
     await expect(label).toHaveText("68.25 – 227.25 m");
