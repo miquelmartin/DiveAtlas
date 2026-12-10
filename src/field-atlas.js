@@ -642,8 +642,8 @@ export function createFieldAtlas(navigate) {
   document.addEventListener("pointerdown", event => {
     if (!options.hidden && !layers.parentNode.contains(event.target)) showLayers(false);
   });
-  layers.parentNode.addEventListener("focusout", event => {
-    if (!layers.parentNode.contains(event.relatedTarget)) showLayers(false);
+  document.addEventListener("focusin", event => {
+    if (!options.hidden && !layers.parentNode.contains(event.target)) showLayers(false);
   });
   document.addEventListener("keydown", (event) => {
     if (
