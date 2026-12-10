@@ -107,7 +107,7 @@ async function gpuPixel(page) {
   );
 }
 
-test("Layers keeps a chosen metre band through partial tiles, camera changes and independent contours", async ({ page }) => {
+test("Layers keeps a chosen metre band through partial tiles, camera changes and independent contours", async ({ page }, info) => {
   const light = [225, 239, 218], dark = [13, 35, 58];
   const late = Promise.withResolvers();
   await mockChartSources(page, () => oceanTile(3840)); // last 16 columns are land
@@ -131,7 +131,8 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await open(page, 640, 480, [], []);
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
   const layers = page.getByRole("button", { name: "Layers", exact: true });
-  const toggle = page.getByRole("switch", { name: "Contour lines" }),
+  const fit = page.getByRole("switch", { name: "Fit to view" }),
+    toggle = page.getByRole("switch", { name: "Contour lines" }),
     lo = page.getByRole("slider", { name: "Shallow colour limit" }),
     hi = page.getByRole("slider", { name: "Deep colour limit" });
   const go = (center, zoom) => page.evaluate(([center, zoom]) =>
@@ -164,11 +165,19 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
   await page.keyboard.press("Tab");
-  await expect(lo).toBeFocused();
+  await expect(fit).toBeFocused();
   const set = (slider,value) => slider.evaluate((el,v) => {
     el.value = v; el.dispatchEvent(new Event("input",{bubbles:true}));
   }, value);
   try {
+    await expect(fit).toBeChecked();
+    await expect(lo).toBeDisabled();
+    await expect(hi).toBeDisabled();
+    await expect(window).toHaveText("10 – 635 m");
+    await fit.press("Space");
+    await expect(lo).toBeEnabled();
+    await expect(hi).toBeEnabled();
+    await expect(window).toHaveText("10 – 635 m");
     await set(lo,19); await lo.press("ArrowRight");
     await set(hi,181); await hi.press("ArrowLeft");
     await expect(window).toHaveText("20 – 180 m");
@@ -224,20 +233,35 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(toggle).not.toBeChecked();
   await page.setViewportSize({ width: 640, height: 480 });
   await expect.poll(() => pixels(points)).toEqual(before);
-  await page.getByRole("button",{name:"Fit to view"}).click();
-  await expect(window).toHaveText("0 – 650 m");
+  const menu = page.locator(".field-layers");
+  await menu.screenshot({path:info.outputPath("fit-manual.png")});
+  await fit.check();
+  await expect(window).toHaveText("10 – 635 m");
+  await expect.poll(() => pixels([west,[244,120],middle])).toEqual([light,dark,[184,218,202]]);
+  await menu.screenshot({path:info.outputPath("fit-automatic.png")});
   await page.setViewportSize({ width: 320, height: 568 });
+  await expect(window).toHaveText("100 – 635 m");
   const cdp = await page.context().newCDPSession(page);
   const camera = () => page.evaluate(() => [chartUnderTest.getCenter().toArray(),chartUnderTest.getZoom()]);
   const pose = await camera();
-  for (const [slider,dir] of [[lo,1],[hi,-1]]) {
-    const box = await slider.boundingBox(), x = box.x + (dir === 1 ? 12 : box.width-12), y = box.y + box.height/2;
+  const drag = async (slider, dir) => {
+    const [x,y] = await slider.evaluate(el => {
+      const box = el.getBoundingClientRect(), thumb = parseFloat(getComputedStyle(el).getPropertyValue("--thumb"));
+      return [box.x + thumb/2 + (box.width-thumb)*el.valueAsNumber/el.max, box.y + box.height/2];
+    });
     await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
     for (let d=5;d<=35;d+=5)
       await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x+dir*d,y}]});
     await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-    const value = Number(await slider.inputValue());
-    expect(dir === 1 ? value > 0 : value < 650).toBe(true);
+  };
+  await drag(lo,1); await drag(hi,-1);
+  await expect(fit).toBeChecked();
+  await expect(window).toHaveText("100 – 635 m");
+  await fit.uncheck();
+  for (const [slider,dir] of [[lo,1],[hi,-1]]) {
+    const before = Number(await slider.inputValue());
+    await drag(slider,dir);
+    expect(dir * (Number(await slider.inputValue()) - before)).toBeGreaterThan(0);
   }
   expect(await camera()).toEqual(pose);
   await page.context().setOffline(true);
@@ -250,6 +274,62 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   expect(options.y + options.height).toBeLessThan(button.y);
   expect(button.y + button.height).toBeLessThan(scale.y);
   expect(options.x + options.width).toBeLessThan(zoom.x);
+});
+
+test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
+  const late = Promise.withResolvers(), longitude = .3515625; // Centre of z9/x256.
+  await mockChartSources(page, z => z === 9 ? oceanTile() : new Uint8Array());
+  const t = tileAt(longitude, 0, 9);
+  const north = numericTileURL(1, { ...t, y: t.y-1 }), south = numericTileURL(1,t);
+  const uniform = new Set([0,-1].map(dy => numericTileURL(1,{ ...t, x:t.x+1, y:t.y+dy })));
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const url = route.request().url();
+    if (url === north) await late.promise;
+    const bytes = numeric(uniform.has(url) ? -900.5 : 2);
+    if (url === north || url === south) {
+      const cells = new Float32Array(bytes, 0, 256*256);
+      for (let i=0; i<cells.length; i++) cells[i] = -(20.25 + (i % 256) + (url === north ? 500 : 0));
+    }
+    return route.fulfill({ contentType:"application/octet-stream", body:Buffer.from(bytes) });
+  });
+  await open(page,320,480,[],[]);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const go = x => page.evaluate(lng => { chartUnderTest.jumpTo({ center:[lng,0], zoom:9 }); }, x);
+  const label = page.locator("#field-depth-window"), layers = page.getByRole("button",{ name:"Layers",exact:true });
+  const fit = page.getByRole("switch",{ name:"Fit to view" }), lo = page.locator("#field-shallow"), hi = page.locator("#field-deep");
+  await layers.click();
+  try {
+    await go(longitude);
+    await expect(label).toHaveText("68.25 – 227.25 m");
+    await expect(lo).toHaveValue("68.25");
+    await expect(hi).toHaveValue("227.25");
+  } finally { late.resolve(); }
+  await expect(label).toHaveText("68.25 – 727.25 m");
+  await expect(hi).toHaveValue("727.25");
+  await page.mouse.move(240,190);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(200,190,{ steps:8 });
+    await expect(label).toHaveText("88.25 – 747.25 m");
+    expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
+  } finally { await page.mouse.up(); }
+  await go(longitude);
+  await layers.click();
+  await expect(label).toHaveText("68.25 – 727.25 m");
+  await fit.uncheck();
+  await go(longitude + 360/512);
+  await expect(page.locator("#field-sounding")).toHaveText("≈901 m");
+  await expect(label).toHaveText("68.25 – 727.25 m");
+  await expect.poll(() => gpuPixel(page)).toEqual([13,35,58,255]);
+  await fit.check();
+  await expect(label).toHaveText("900.5 m");
+  await expect.poll(() => gpuPixel(page)).toEqual([225,239,218,255]);
+  await go(longitude + 2*360/512);
+  await expect(label).toHaveText("No visible depths");
+  await expect(lo).toBeDisabled();
+  await expect(hi).toBeDisabled();
+  await go(longitude);
+  await expect(label).toHaveText("68.25 – 727.25 m");
 });
 
 // At camera 8.6 the basemap requests z8 and the raster mask z9. Hold just

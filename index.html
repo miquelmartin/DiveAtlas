@@ -188,11 +188,11 @@
               <div id="field-layer-options" role="group" aria-labelledby="field-layers" hidden>
                 <div class="field-band-heading"><strong>Depth colours</strong><span id="field-depth-window"></span></div>
                 <div id="field-depth-band">
-                  <input id="field-shallow" type="range" min="0" max="12000" value="0" aria-label="Shallow colour limit" aria-describedby="field-depth-hint" autocomplete="off">
-                  <input id="field-deep" type="range" min="0" max="12000" value="12000" aria-label="Deep colour limit" aria-describedby="field-depth-hint" autocomplete="off">
+                  <input id="field-shallow" type="range" min="0" max="12000" step="any" value="0" disabled aria-label="Shallow colour limit" aria-describedby="field-depth-hint" autocomplete="off">
+                  <input id="field-deep" type="range" min="0" max="12000" step="any" value="12000" disabled aria-label="Deep colour limit" aria-describedby="field-depth-hint" autocomplete="off">
                 </div>
-                <small class="visually-hidden" id="field-depth-hint">Set the depths for the lightest and darkest colours. Depths outside the band keep the end colours. Fit to view follows the chart again.</small>
-                <button type="button" id="field-fit-depths">Fit to view</button>
+                <small class="visually-hidden" id="field-depth-hint">Fit to view follows the shallowest and deepest visible water. Turn it off to adjust the colour limits. Depths outside the band keep the end colours.</small>
+                <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" checked aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
                 <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
               </div>
             </div>

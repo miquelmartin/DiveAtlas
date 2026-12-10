@@ -13,12 +13,14 @@ The worldwide layer is an on-demand visualization of **numeric seabed grids**, n
 ## Registration, transport and limits
 
 **Layers → Depth colours** spreads the chart palette between the two displayed
-depths in metres. Drag either handle or use its arrow keys. Shallower water
-keeps the lightest colour; deeper water keeps the darkest. The initial band
-fits zero to the deepest visible wet cell (rounded up) once the view finishes
-loading. Adjusting either end fixes both limits, including on pans and zooms.
-**Fit to view** resumes automatic fitting. Neither control changes the centre
-depth, grid spacing, land mask, or source data.
+depths in metres. **Fit to view** starts on: the disabled handles follow the
+shallowest and deepest valid water cells currently displayed, even as the map
+moves or more tiles arrive. A uniform view has one depth and one colour; a
+view with no valid water has no measured range. Turn the switch off to unlock
+the current limits. Drag either handle or use its arrow keys; the metre limits
+then stay fixed across pans, zooms and tile loads. Shallower water keeps the
+lightest colour; deeper water keeps the darkest. Neither mode changes the
+centre depth, grid spacing, land mask, or source data.
 
 **Contour lines** is independent and off by default. Lines interpolate between
 fully ocean-covered, valid cells of the same named source and datum. The

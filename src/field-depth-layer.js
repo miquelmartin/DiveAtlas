@@ -4,23 +4,27 @@ import { contourImage } from "./field-contours.js";
 
 const size = 256, block = 16;
 
-// Keep exact maxima for whole blocks. Only the clipped border blocks need a
+// Keep exact extrema for whole blocks. Only the clipped border blocks need a
 // cell scan when the camera moves. Zero is transparent, never a depth.
-function scan(samples, x0, y0, x1, y1) {
-  let max = 0;
+function scan(samples, x0, y0, x1, y1, range) {
   for (let y = y0; y < y1; y++) {
     for (let i = (y * size + x0) * 2, end = (y * size + x1) * 2; i < end; i += 2) {
-      max = Math.max(max, samples[i]);
+      const depth = samples[i];
+      if (depth > 0 && samples[i+1] > 0) {
+        range[0] = Math.min(range[0], depth);
+        range[1] = Math.max(range[1], depth);
+      }
     }
   }
-  return max;
 }
 
 function indexTile({ samples, sources }) {
   const blocks = [];
   for (let y = 0; y < size; y += block) {
     for (let x = 0; x < size; x += block) {
-      blocks.push(scan(samples, x, y, x + block, y + block));
+      const range = [Infinity, -Infinity];
+      scan(samples, x, y, x + block, y + block, range);
+      blocks.push(range);
     }
   }
   const gridIds = new Set(sources);
@@ -28,19 +32,19 @@ function indexTile({ samples, sources }) {
   return { samples, sources, gridIds, blocks };
 }
 
-function visibleMax(tile, x0, y0, x1, y1) {
-  let max = 0;
+function includeVisible(tile, x0, y0, x1, y1, range) {
   for (let y = y0 - y0 % block; y < y1; y += block) {
     for (let x = x0 - x0 % block; x < x1; x += block) {
       if (x >= x0 && x + block <= x1 && y >= y0 && y + block <= y1) {
-        max = Math.max(max, tile.blocks[(y / block) * (size / block) + x / block]);
+        const [lo, hi] = tile.blocks[(y / block) * (size / block) + x / block];
+        range[0] = Math.min(range[0], lo);
+        range[1] = Math.max(range[1], hi);
       } else {
-        max = Math.max(max, scan(tile.samples, Math.max(x, x0), Math.max(y, y0),
-          Math.min(x + block, x1), Math.min(y + block, y1)));
+        scan(tile.samples, Math.max(x, x0), Math.max(y, y0),
+          Math.min(x + block, x1), Math.min(y + block, y1), range);
       }
     }
   }
-  return max;
 }
 
 function programFor(gl) {
@@ -63,7 +67,7 @@ function programFor(gl) {
       void main() {
         vec2 cell = texture(samples, uv).rg;
         if (cell.y == 0.) discard;
-        float t = depths.y > depths.x ? (cell.x - depths.x) / (depths.y - depths.x) : 0.;
+        float t = depths.y > depths.x ? (cell.x - depths.x) / (depths.y - depths.x) : float(cell.x > depths.y);
         float pos = clamp(t, 0., 1.) * float(${depthColours.length - 1});
         int i = int(pos);
         vec3 rgb = mix(colours[i], colours[min(i+1, ${depthColours.length - 1})], fract(pos));
@@ -106,7 +110,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let program, rect, depths, colours, ink, showInk, generation = 0;
-  let coverage = { keys: new Set(), loaded: false }, lastFit;
+  let coverage = { keys: new Set(), loaded: false }, lastFit, following, fitTimer, nextFit = 0;
   function release(gl, tile) {
     tile.request.abort();
     if (tile.texture) gl.deleteTexture(tile.texture);
@@ -156,10 +160,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       const north = Math.max(0, Math.floor((top + halfY / side) * size));
       const south = Math.min(n * size, Math.floor((top + (h - halfY) / side) * size) + 1);
       const visible = new Set(), draw = [];
-      let max = 0;
       const settled = !map.isMoving();
-      const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}`;
-      const fitView = settled && lastFit !== boundsKey;
       const keyFor = (x,y) => `${z}/${((x % n) + n) % n}/${y}`;
       let pending = false, failed = false;
       if (w && h && zoom < cap) {
@@ -172,9 +173,6 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
             pending ||= tile.pending;
             failed ||= !!tile.failed;
             if (!tile.data) continue;
-            if (fitView) max = Math.max(max, visibleMax(tile.data,
-              Math.max(0, west - x * size), Math.max(0, north - y * size),
-              Math.min(size, east - x * size), Math.min(size, south - y * size)));
             draw.push({ tile, x, y });
           }
         }
@@ -187,13 +185,25 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       }
       coverage = { keys: visible, loaded: !pending && !failed };
       statusChanged(pending, failed);
-      if (!settled || !coverage.loaded) {
-        lastFit = undefined;
-        band.settled(0);
-      } else if (fitView) {
-        lastFit = boundsKey;
-        band.settled(max);
+      const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}:${pending}`;
+      if (lastFit !== boundsKey) {
+        const now = performance.now();
+        if (now >= nextFit || (settled && !pending) || (band.following && !following)) {
+          clearTimeout(fitTimer);
+          fitTimer = undefined;
+          const range = [Infinity, -Infinity];
+          for (const { tile, x, y } of draw) includeVisible(tile.data,
+            Math.max(0, west - x * size), Math.max(0, north - y * size),
+            Math.min(size, east - x * size), Math.min(size, south - y * size), range);
+          band.observe(...range, pending);
+          lastFit = boundsKey;
+          nextFit = now + 100;
+        } else if (fitTimer === undefined) {
+          // A held drag or a slow last tile may not produce another frame.
+          fitTimer = setTimeout(() => { fitTimer = undefined; map.triggerRepaint(); }, nextFit - now);
+        }
       }
+      following = band.following;
       if (!draw.length) return;
 
       gl.useProgram(program);
@@ -246,7 +256,9 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       tiles.clear();
       lastFit = undefined;
       coverage = { keys: new Set(), loaded: false };
-      band.settled(0);
+      clearTimeout(fitTimer);
+      fitTimer = undefined;
+      band.observe(Infinity, -Infinity, false);
       gl.deleteProgram(program);
       statusChanged(false, false);
     },

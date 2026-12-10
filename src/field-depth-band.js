@@ -12,58 +12,88 @@ export function depthBand(repaint) {
   const low = document.getElementById("field-shallow"), high = document.getElementById("field-deep"),
     track = document.getElementById("field-depth-band"), output = document.getElementById("field-depth-window"),
     fit = document.getElementById("field-fit-depths"), contours = document.getElementById("field-contours");
-  const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-  let domain = 12000, range = [0, domain], visibleMax = 0, fixed = false;
-  fit.disabled = true;
+  const normal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+  const precise = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 });
+  let domain = 12000, range = [0, domain], visible = null, lastWet = null, pending = false;
   const colours = depthColours.map(rgb => `rgb(${rgb.join(" ")})`);
   track.style.setProperty("--palette", colours.join(","));
   function show() {
     const [lo, hi] = range;
+    const format = (lo > 0 && normal.format(lo) === normal.format(0)) ||
+      (lo !== hi && normal.format(lo) === normal.format(hi)) ? precise : normal;
+    const metres = lo === hi ? `${format.format(lo)} m` : `${format.format(lo)} – ${format.format(hi)} m`;
+    const unknown = fit.checked && !visible;
+    let label = metres;
+    if (unknown) label = pending ? (lastWet ? `Last: ${metres}` : "Loading depths…") : "No visible depths";
     for (const [slider, v] of [[low,lo],[high,hi]]) {
+      slider.disabled = fit.checked;
       slider.max = domain;
-      slider.step = domain <= 10 ? ".1" : "1";
       slider.value = v;
-      slider.setAttribute("aria-valuetext", `${format.format(v)} metres`);
+      slider.setAttribute("aria-valuetext", unknown ? label : `${format.format(v)} metres`);
     }
-    low.setAttribute("aria-valuemax", Number((hi - Number(low.step)).toFixed(1)));
-    high.setAttribute("aria-valuemin", Number((lo + Number(high.step)).toFixed(1)));
+    low.setAttribute("aria-valuemax", hi);
+    high.setAttribute("aria-valuemin", lo);
     // Two thumb widths are reserved, so even adjoining endpoints can be grabbed.
     const position = (v, offset) => `calc(${100*v/domain}% + ${offset-2*v/domain} * var(--thumb))`;
     track.style.setProperty("--shallow", position(lo,.5));
     track.style.setProperty("--deep", position(hi,1.5));
-    output.textContent = `${format.format(lo)} – ${format.format(hi)} m`;
+    track.classList.toggle("no-depths", unknown && !(pending && lastWet));
+    output.textContent = label;
   }
-  function autofit() {
-    if (!visibleMax) return;
-    domain = ceiling(visibleMax); range = [0,domain]; show();
+  function sync() {
+    if (fit.checked && lastWet) {
+      range = lastWet;
+      domain = ceiling(range[1]); // Rail headroom, never the measured deep endpoint.
+    }
+    show();
   }
-  function input(event) {
-    fixed = true;
-    const step = Number(low.step), round = n => Number(n.toFixed(1));
-    range = event.target === low
-      ? [Math.min(+low.value, round(range[1]-step)),range[1]]
-      : [range[0],Math.max(+high.value, round(range[0]+step))];
-    show(); repaint();
+  const increment = () => domain <= 10 ? .1 : 1;
+  function move(slider, value) {
+    if (fit.checked) return;
+    const step = increment();
+    value = Number((Math.round(value / step) * step).toFixed(1));
+    range = slider === low
+      ? [Math.max(0, Math.min(value, range[1])), range[1]]
+      : [range[0], Math.min(domain, Math.max(value, range[0]))];
+    show();
+    repaint();
   }
-  function reset() { fixed = false; autofit(); repaint(); }
-  function lock() { fixed = true; }
-  low.addEventListener("pointerdown",lock); high.addEventListener("pointerdown",lock);
-  low.addEventListener("input",input); high.addEventListener("input",input);
-  fit.addEventListener("click",reset); contours.addEventListener("change",repaint);
+  const input = e => move(e.currentTarget, e.currentTarget.valueAsNumber);
+  function arrow(e) {
+    // step="any" retains exact Float32 endpoints on unlock; arrow keys still
+    // take predictable metre steps instead of a browser-dependent % of the rail.
+    const dir = { ArrowRight:1, ArrowUp:1, ArrowLeft:-1, ArrowDown:-1 }[e.key];
+    if (!dir || fit.checked) return;
+    e.preventDefault();
+    move(e.currentTarget, e.currentTarget.valueAsNumber + dir * increment());
+  }
+  function modeChanged() { sync(); repaint(); }
+  for (const slider of [low, high]) {
+    slider.addEventListener("input", input);
+    slider.addEventListener("keydown", arrow);
+  }
+  fit.addEventListener("change", modeChanged);
+  contours.addEventListener("change", repaint);
   show();
   return {
     get range() { return range; },
+    get following() { return fit.checked; },
     get contours() { return contours.checked; },
-    settled(max) {
-      if (visibleMax === max) return;
-      visibleMax = max;
-      fit.disabled = !max;
-      if (!fixed && max > 0 && ceiling(max) !== domain) autofit();
+    observe(lo, hi, loading) {
+      const wet = Number.isFinite(lo);
+      if (wet ? visible?.[0] === lo && visible[1] === hi : !visible && pending === loading) return;
+      visible = wet ? [lo, hi] : null;
+      if (wet) lastWet = visible;
+      pending = loading;
+      if (fit.checked) sync();
     },
     destroy() {
-      low.removeEventListener("input",input); high.removeEventListener("input",input);
-      low.removeEventListener("pointerdown",lock); high.removeEventListener("pointerdown",lock);
-      fit.removeEventListener("click",reset); contours.removeEventListener("change",repaint);
+      for (const slider of [low, high]) {
+        slider.removeEventListener("input", input);
+        slider.removeEventListener("keydown", arrow);
+      }
+      fit.removeEventListener("change", modeChanged);
+      contours.removeEventListener("change", repaint);
     },
   };
 }
