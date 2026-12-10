@@ -127,6 +127,16 @@ async function jump(page, zoom) {
   }, zoom);
 }
 
+async function mockChartSources(page, mask = () => oceanTile()) {
+  await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
+    features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
+  } }));
+  await page.route("https://tiles.versatiles.org/**", route => route.fulfill({
+    contentType: "application/vnd.mapbox-vector-tile",
+    body: Buffer.from(mask(Number(route.request().url().split("/").at(-3)))),
+  }));
+}
+
 async function checkScaleStatus(page, reduced = false) {
   const indicator = page.locator(".field-tile-status");
   await expect(indicator).toHaveText("Loading map tiles");
@@ -222,13 +232,7 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     return route.fulfill({ contentType: "application/octet-stream",
       body: Buffer.from(url === withHole ? hole : numeric(url === dry ? 5 : url === shallow ? -0.37 : -28.7)) });
   });
-  await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
-    features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
-  } }));
-  await page.route("https://tiles.versatiles.org/**", route => route.fulfill({
-    contentType: "application/vnd.mapbox-vector-tile",
-    body: route.request().url().includes("/osm-vector/7/") ? Buffer.alloc(0) : Buffer.from(oceanTile()),
-  }));
+  await mockChartSources(page, z => z === 7 ? [] : oceanTile());
   const release = await holdTile(page, 11);
   await open(page, 320, 700, [], []);
   const grid = page.locator(".field-grid-spacing"), sounding = page.locator("#field-sounding");
@@ -303,6 +307,135 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
   await expect(grid).not.toHaveAttribute("title");
   await expect(sounding).toBeHidden();
   await expect(sounding).toBeEmpty();
+});
+
+test("a held pan updates the fixed sounding across depths and clears it on land before release", async ({ page }, info) => {
+  const sounding = page.locator("#field-sounding"), status = page.locator("#field-chart-status");
+  const start = [(104.25 / 256) * 360 - 180, -2];
+  const bytes = numeric(-23);
+  const cells = new Float32Array(bytes, 0, 256 * 256);
+  for (let y = 0; y < 256; y++) cells.fill(-81, y * 256 + 84, (y + 1) * 256);
+  const exports = [];
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    exports.push(route.request().url());
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(bytes) });
+  });
+  await mockChartSources(page, z => oceanTile(z === 7 ? 1024 : 2048));
+  await open(page, 860, 540, [], []);
+  await page.evaluate(center => chartUnderTest.jumpTo({ center, zoom: 8 }), start);
+  await expect(sounding).toHaveText("≈23 m");
+  const url = numericTileURL(1, tileAt(...start, 8));
+  const target = await sounding.boundingBox();
+  const x = target.x + target.width / 2, y = target.y + target.height / 2;
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y) === chartUnderTest.getCanvas(), [x, y])).toBe(true);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x - 70, y, { steps: 12 });
+    await expect(sounding).toHaveText("Last: ≈81 m");
+    await expect(status).toContainText("81 m below EGM2008");
+    await expect(page.locator(".field-grid-spacing")).toBeHidden();
+    expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
+    expect(await sounding.evaluate(el => {
+      const b = el.getBoundingClientRect();
+      return [b.x + b.width / 2, b.y];
+    })).toEqual([x, target.y]);
+    await page.screenshot({ path: info.outputPath("pan-depth.png") });
+    await page.mouse.move(x - 155, y, { steps: 12 });
+    await expect(status).toContainText("Centre outside ocean mask");
+    await expect(sounding).toHaveText("—");
+    await expect(page.locator("#field-reticle")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("pan-land.png") });
+    await page.mouse.move(x - 14, y, { steps: 12 });
+    await expect(sounding).toHaveText("Last: ≈23 m");
+    // Let the held drag come to rest without a fling on mouseup.
+    await page.waitForTimeout(200);
+  } finally { await page.mouse.up(); }
+  await expect(sounding).toHaveText("≈23 m");
+  await expect(status).toContainText("23 m below EGM2008 at centre");
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
+  expect(exports.filter(u => u === url)).toHaveLength(1);
+});
+
+test("a cold pan pause cannot put a late depth under the crosshair at a different centre", async ({ page }) => {
+  // Overzoom ETOPO: the renderer needs no numeric tiles here, so any export is a readout request.
+  const edge = (201 / 512) * 360 - 180, start = [edge - 44 * 360 / (512 * 2 ** 14), -2];
+  const cold = numericTileURL(1, tileAt(edge + 0.001, -2, 9));
+  const gate = Promise.withResolvers();
+  let coldRequests = 0;
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const delayed = route.request().url() === cold;
+    if (delayed) { coldRequests++; await gate.promise; }
+    return route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(numeric(delayed ? -910 : -27)) });
+  });
+  await mockChartSources(page);
+  await open(page, 700, 500, [], []);
+  await page.evaluate(center => chartUnderTest.jumpTo({ center, zoom: 14 }), start);
+  const sounding = page.locator("#field-sounding");
+  await expect(sounding).toHaveText("≈27 m · coarse");
+  await page.evaluate(edge => {
+    const label = document.querySelector("#field-sounding");
+    window.stalePanDepth = false;
+    new MutationObserver(() => {
+      if (chartUnderTest.getCenter().lng < edge && label.textContent.includes("910")) window.stalePanDepth = true;
+    }).observe(label, { childList: true });
+  }, edge);
+  await page.mouse.move(350, 266);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(255, 266, { steps: 10 });
+    await expect.poll(() => coldRequests).toBe(1);
+    await expect(sounding).toHaveText("Last: ≈27 m · coarse");
+    await page.mouse.move(365, 266, { steps: 10 });
+    await page.waitForFunction(edge => chartUnderTest.getCenter().lng < edge, edge);
+    gate.resolve();
+    await page.waitForTimeout(300);
+    await expect(sounding).toHaveText("Last: ≈27 m · coarse");
+    expect(await page.evaluate(() => window.stalePanDepth)).toBe(false);
+    await page.mouse.move(255, 266, { steps: 12 });
+    await expect(sounding).toHaveText("Last: ≈910 m · coarse");
+    expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
+    await page.waitForTimeout(200);
+  } finally { gate.resolve(); await page.mouse.up(); }
+  await expect(sounding).toHaveText("≈910 m · coarse");
+  expect(coldRequests).toBeLessThanOrEqual(2);
+});
+
+test("the phone crosshair stays visible during a one-finger swipe and its inertial glide", async ({ page }) => {
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", route => route.fulfill({
+    contentType: "application/octet-stream", body: Buffer.from(numeric(-42)),
+  }));
+  await open(page, 390, 720, [], []);
+  await jump(page, 8);
+  const sounding = page.locator("#field-sounding");
+  await expect(sounding).toHaveText("≈42 m");
+  await page.evaluate(() => {
+    const map = chartUnderTest;
+    let released = false;
+    window.glide = { frames: 0, hidden: 0 };
+    map.once("dragend", () => { released = true; });
+    map.on("move", () => {
+      if (!released) return;
+      glide.frames++;
+      if (document.querySelector("#field-reticle").hidden) glide.hidden++;
+    });
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: x === undefined ? [] : [{ x, y: 378 }],
+  });
+  await touch("touchStart", 195);
+  try {
+    await touch("touchMove", 170);
+    await expect(sounding).toHaveText("Last: ≈42 m");
+    for (const x of [140, 110, 75, 35]) await touch("touchMove", x);
+  } finally { await touch("touchEnd"); }
+  await expect.poll(() => page.evaluate(() => glide.frames)).toBeGreaterThan(0);
+  await expect(sounding).toHaveText("≈42 m");
+  expect(await page.evaluate(() => glide.hidden)).toBe(0);
 });
 
 test("wheel notches travel farther without amplifying fine trackpad input", async ({

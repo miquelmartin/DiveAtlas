@@ -91,6 +91,24 @@ it("reads F32 little-endian and MSB-first validity (neither zero nor a sentinel 
   expect(() => decodeBip(bytes.slice(0, -1))).toThrow();
 });
 
+it("pan probes use validated memory only and never fetch for a missing mask, grid or overzoom cell", async () => {
+  const fetcher = mockServer(), disk = new PublicChartCache({ indexedDB: new IDBFactory() });
+  const reads = vi.spyOn(disk, "read"), provider = createProvider(api(), disk);
+  const p = { lng: 70, lat: -12 }, probe = (point, z) => provider.sample(point, z, { memoryOnly: true });
+  try {
+    expect(await probe(p, 8)).toEqual({ state: "pending" });
+    expect(reads).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    const warm = await provider.sample(p, 8);
+    reads.mockClear(); fetcher.mockClear();
+    expect(await probe(p, 8)).toEqual(warm);
+    expect(await probe(p, 17)).toEqual({ state: "pending" });
+    expect(await probe({ lng: 88, lat: -8 }, 8)).toEqual({ state: "pending" });
+    expect(reads).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally { provider.destroy(); }
+});
+
 it("does not persist HTTP errors, malformed payloads, private or no-store public-source responses", async () => {
   const disk = new PublicChartCache({ indexedDB: new IDBFactory() }), key = "8/100/125";
   const responses = [

@@ -256,13 +256,14 @@ function paintUnresolved(gridTile, sub, rgba, resolved) {
 }
 
 const abort = () => new DOMException("Aborted", "AbortError");
+const cold = Symbol("chart tile not in memory");
 // Share mask/data requests across the renderer and readout without letting a
 // cancelled caller kill a tile another caller still needs.
 function sharedCache(limit) {
   const cache = new Map(),
     pending = new Map();
   return {
-    async get(key, signal, load) {
+    async get(key, signal, load, memoryOnly = false) {
       if (signal?.aborted) throw abort();
       if (cache.get(key)?.until > Date.now()) {
         const value = cache.get(key);
@@ -270,6 +271,7 @@ function sharedCache(limit) {
         cache.set(key, value);
         return value;
       }
+      if (memoryOnly) throw cold;
       let job = pending.get(key);
       if (!job) {
         const ctl = new AbortController();
@@ -433,17 +435,17 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     masks.set(bytes, decodeOcean(bytes));
     return bytes;
   }
-  function vectorTile(key, signal) {
+  function vectorTile(key, signal, memoryOnly) {
     if (!/^\d+\/\d+\/\d+$/.test(key)) throw Error("Invalid chart tile");
     const url = `${OSM}/${key}`, id = `shortbread-v1:${url}`;
     return vectors.get(key, signal, async (s) => {
       const saved = await disk.read(id, vectorBytes);
       return saved.value ? saved : fetchTile(id, url, s, vectorBytes, saved.epoch,
         ["application/vnd.mapbox-vector-tile", "application/x-protobuf", "application/octet-stream"]);
-    }).then(entry => entry.value);
+    }, memoryOnly).then(entry => entry.value);
   }
-  async function maskFor(t, signal) {
-    const bytes = await vectorTile(tileKey(parentTile(t, MASK_MAX_Z)), signal);
+  async function maskFor(t, signal, memoryOnly) {
+    const bytes = await vectorTile(tileKey(parentTile(t, MASK_MAX_Z)), signal, memoryOnly);
     return masks.get(bytes);
   }
   // A saved catalog can identify saved bytes. Never use a year-old object ID for a new export.
@@ -459,19 +461,19 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     });
     return result.value;
   }
-  function registration(signal) {
+  function registration(signal, memoryOnly) {
     if (latestCatalog?.until > Date.now()) return Promise.resolve(latestCatalog.value);
     return registry.get("ids", signal, async (s) => {
       const saved = await disk.read(catalogKey, decodeCatalog);
       if (saved.value?.size === bathymetryGrids.length) return saved;
       await liveRegistration(s, saved.epoch);
       return latestCatalog;
-    }).then(entry => entry.value);
+    }, memoryOnly).then(entry => entry.value);
   }
-  async function dataFor(g, t, signal, ids) {
+  async function dataFor(g, t, signal, ids, memoryOnly) {
     const sub = parentTile(t, g.nativeZoom);
     const key = oid => `noaa-bip256-nearest-3857-v1:${NOAA}:${g.name}:${g.arcsec}:${g.datum}:${oid}/${tileKey(sub)}`;
-    const hint = (ids ?? await registration(signal)).get(g.name);
+    const hint = (ids ?? await registration(signal, memoryOnly)).get(g.name);
     const result = await cache.get(key(hint), signal, async (s) => {
       const saved = await disk.read(key(hint), decodeBip);
       if (hint && saved.value) return saved;
@@ -483,7 +485,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
         return { value: rebound.data, until: 0 };
       }
       return fetchTile(key(oid), numericTileURL(oid, sub), s, decodeBip, saved.epoch, ["application/octet-stream"]);
-    });
+    }, memoryOnly);
     return { data: result.value, sub };
   }
   maplibregl.addProtocol(schema, async ({ url }, { signal }) => {
@@ -547,7 +549,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
         paint: { "raster-resampling": "nearest", "raster-fade-duration": 0 },
       },
     ],
-    async sample({ lng, lat }, zoom, { ocean, signal } = {}) {
+    async sample({ lng, lat }, zoom, { ocean, signal, memoryOnly = false } = {}) {
       if (ocean === false) return { state: "not-ocean" };
       if (
         destroyed ||
@@ -562,7 +564,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
       const lon = ((((lng + 180) % 360) + 360) % 360) - 180,
         point = [lon, lat, lon, lat];
       try {
-        const mask = await maskFor(t, signal),
+        const mask = await maskFor(t, signal, memoryOnly),
           m = parentTile(t, MASK_MAX_Z);
         if (!isOcean(mask, (m.dx + t.u) / m.scale, (m.dy + t.v) / m.scale))
           return { state: "not-ocean" };
@@ -570,7 +572,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
           .filter((g) => z >= g.minZoom && overlaps(point, g.bounds))
           .reverse();
         for (const g of grids) {
-          const { data, sub } = await dataFor(g, t, signal);
+          const { data, sub } = await dataFor(g, t, signal, undefined, memoryOnly);
           const col = Math.min(
             SIZE - 1,
             Math.floor(((sub.dx + t.u) * SIZE) / sub.scale),
@@ -598,8 +600,8 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
           };
         }
         return { state: "no-data" };
-      } catch {
-        return { state: "unavailable" };
+      } catch (error) {
+        return { state: error === cold ? "pending" : "unavailable" };
       }
     },
     destroy() {

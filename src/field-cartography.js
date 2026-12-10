@@ -364,6 +364,12 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   let detailVisible,
     oceanVisible,
     reading,
+    panTimer,
+    pauseTimer,
+    nextPanSample = 0,
+    panning = false,
+    lastSample = false,
+    depthLabel = "",
     readout = "",
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
@@ -408,25 +414,87 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     const message = warnings.join(" · ");
     if (warning.textContent !== message) warning.textContent = message;
     warning.hidden = !message;
-    status.textContent = readout || message || "No centre reading yet.";
-    reticle.hidden = lost || !oceanVisible || readoutAt !== "depth";
+    const details = (lastSample && readoutAt ? `Last pan sample: ${readout}` : readout) ||
+      message || "No centre reading yet.";
+    if (status.textContent !== details) status.textContent = details;
+    const label = depthLabel ? `${lastSample ? "Last: " : ""}${depthLabel}` : panning ? "—" : "";
+    if (sounding.textContent !== label) sounding.textContent = label;
+    reticle.hidden = lost || !oceanVisible || (!panning && readoutAt !== "depth");
   }
   const osmLayers = () =>
     map.getStyle().layers.filter((l) => l.source === "osm");
-  function clearReading() {
-    reading?.abort();
-    readout = readoutAt = "";
-    reticle.hidden = true;
-    sounding.textContent = "";
+  function clearGrid() {
     grid.textContent = "";
     grid.removeAttribute("title");
     grid.removeAttribute("aria-description");
   }
-  function update() {
+  function cancelReading() {
+    reading?.abort();
+    clearTimeout(panTimer);
+    clearTimeout(pauseTimer);
+    panTimer = undefined;
+  }
+  function clearReading() {
+    depthLabel = readout = readoutAt = "";
+    lastSample = false;
+    clearGrid();
+  }
+  async function sampleCentre(memoryOnly = false) {
+    reading?.abort();
+    const request = (reading = new AbortController());
+    const center = map.getCenter(), z = map.getZoom();
+    const result = await ocean.sample(center, z, { signal: request.signal, memoryOnly });
+    if (request.signal.aborted) return;
+    const now = map.getCenter();
+    if (center.lng !== now.lng || center.lat !== now.lat ||
+        z !== map.getZoom() || (!panning && map.isMoving())) return;
+    if (result.state === "pending") {
+      // Only a pause over a cold centre may start I/O while the pointer is down.
+      pauseTimer = setTimeout(() => sampleCentre(), 250);
+      return;
+    }
+    readoutAt = result.state;
+    lastSample = panning;
+    depthLabel = "";
+    switch (result.state) {
+      case "depth": {
+        const subMetre = result.depth < 1;
+        const depth = `${subMetre ? "<1" : Math.round(result.depth).toLocaleString()} m`;
+        depthLabel = `${subMetre ? "" : "≈"}${depth}${result.beyondDisplay ? " · coarse" : ""}`;
+        readout = `${depth} below ${result.datum}${panning ? "" : " at centre"} · ${result.source} · ${result.resolution}`;
+        let description = `${result.source} · ${result.resolution}. Approximate north–south source-cell spacing at map centre only; not water depth, survey accuracy or screen pixel size.`;
+        if (result.sampleSpacingM > result.nativeSpacingM)
+          description += ` This overview is sampled more coarsely, about ${gridMetres.format(result.sampleSpacingM)} apart here.`;
+        if (z < result.nativeZoom - 1) {
+          const metres = Number(result.sampleSpacingM.toPrecision(2));
+          readout += ` · sampled every ≈${metres >= 1000 ? `${metres / 1000} km` : `${metres} m`} here`;
+        }
+        if (result.beyondDisplay) {
+          readout += " · beyond mapped detail";
+          description += " Beyond mapped detail; the native centre cell is still available.";
+        }
+        if (!panning) {
+          grid.textContent = `Grid ≈${gridMetres.format(result.nativeSpacingM)}`;
+          grid.title = description;
+          grid.setAttribute("aria-description", description);
+        }
+        break;
+      }
+      case "no-data":
+        readout = "No submerged grid value at centre";
+        break;
+      case "not-ocean":
+        readout = "Centre outside ocean mask";
+        break;
+      default:
+        readout = "Ocean bathymetry unavailable";
+    }
+    updateStatus();
+  }
+  function update(keepPanReading = false) {
     if (!ready || lost) return;
-    const z = map.getZoom(),
-      showOcean = !deferDetail && navigator.onLine;
-    const visible = showOcean && z >= 4;
+    const showOcean = !deferDetail && navigator.onLine;
+    const visible = showOcean && map.getZoom() >= 4;
     if (visible !== detailVisible) {
       detailVisible = visible;
       for (const { id } of osmLayers())
@@ -437,47 +505,11 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
       for (const { id } of ocean.layers)
         map.setLayoutProperty(id, "visibility", showOcean ? "visible" : "none");
     }
-    clearReading();
-    const center = map.getCenter();
+    cancelReading();
+    if (!showOcean || keepPanReading !== true) clearReading();
     if (showOcean) {
-      const request = (reading = new AbortController());
-      readout = "Loading ocean grid…";
-      ocean.sample(center, z, { signal: request.signal }).then((result) => {
-        if (request.signal.aborted || map.isMoving()) return;
-        readoutAt = result.state;
-        switch (result.state) {
-          case "depth": {
-            const subMetre = result.depth < 1;
-            const depth = `${subMetre ? "<1" : Math.round(result.depth).toLocaleString()} m`;
-            sounding.textContent = `${subMetre ? "" : "≈"}${depth}${result.beyondDisplay ? " · coarse" : ""}`;
-            readout = `${depth} below ${result.datum} at centre · ${result.source} · ${result.resolution}`;
-            let description = `${result.source} · ${result.resolution}. Approximate north–south source-cell spacing at map centre only; not water depth, survey accuracy or screen pixel size.`;
-            if (result.sampleSpacingM > result.nativeSpacingM)
-              description += ` This overview is sampled more coarsely, about ${gridMetres.format(result.sampleSpacingM)} apart here.`;
-            if (z < result.nativeZoom - 1) {
-              const metres = Number(result.sampleSpacingM.toPrecision(2));
-              readout += ` · sampled every ≈${metres >= 1000 ? `${metres / 1000} km` : `${metres} m`} here`;
-            }
-            if (result.beyondDisplay) {
-              readout += " · beyond mapped detail";
-              description += " Beyond mapped detail; the native centre cell is still available.";
-            }
-            grid.textContent = `Grid ≈${gridMetres.format(result.nativeSpacingM)}`;
-            grid.title = description;
-            grid.setAttribute("aria-description", description);
-            break;
-          }
-          case "no-data":
-            readout = "No submerged grid value at centre";
-            break;
-          case "not-ocean":
-            readout = "Centre outside ocean mask";
-            break;
-          default:
-            readout = "Ocean bathymetry unavailable";
-        }
-        updateStatus();
-      });
+      if (!readout) readout = "Loading ocean grid…";
+      sampleCentre();
     }
     updateStatus();
   }
@@ -511,14 +543,38 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     ready = true;
     update();
   });
-  map.on("moveend", () => { if (!resizingBuffer.has(map)) update(); });
+  map.on("moveend", () => {
+    if (resizingBuffer.has(map)) return;
+    const wasPanning = panning;
+    panning = false;
+    update(wasPanning);
+  });
   map.on("movestart", () => {
     if (resizingBuffer.has(map)) return;
-    clearReading();
+    cancelReading();
+    panning = ready && !lost && oceanVisible && map.dragPan.isActive();
+    if (panning) {
+      nextPanSample = 0;
+      lastSample = true;
+      clearGrid();
+      if (!readoutAt) readout = "Sampling map centre…";
+    } else clearReading();
     updateStatus();
+  });
+  map.on("move", () => {
+    if (!panning || !oceanVisible || lost || resizingBuffer.has(map)) return;
+    clearTimeout(pauseTimer);
+    if (panTimer !== undefined) return;
+    panTimer = setTimeout(() => {
+      panTimer = undefined;
+      nextPanSample = performance.now() + 100;
+      sampleCentre(true);
+    }, Math.max(0, nextPanSample - performance.now()));
   });
   map.on("webglcontextlost", () => {
     lost = true;
+    panning = false;
+    cancelReading();
     clearReading();
     updateStatus();
   });
@@ -533,7 +589,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   window.addEventListener("offline", update);
   window.addEventListener("online", update);
   map.once("remove", () => {
-    reading?.abort();
+    cancelReading();
     window.removeEventListener("offline", update);
     window.removeEventListener("online", update);
     removeProtocol(osmScheme);
