@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent / "chart" / "wreck-dives" / "v2-20261210"
+ROOT = HERE.parent / "chart" / "wreck-dives" / "v3-20261210"
 SUB = "42ae18be44c4fd64e4dbcb675eaaf399b733a5ddea1fecd235783b4a667f19d7"
 SG = "5399813a7b88f4503eea2954c54324d476c3db9c6c42fdac6ca91a996dca4021"
 MAX_SEPARATION_M = 300
@@ -213,7 +213,7 @@ def catalogue(sub, scuba):
                 ref.update(decision=r["status"], osmVersion=int(r["osm_version"]))
             qid = tags.get("wikidata") or (r.get("id","").removeprefix("wikidata_") if r.get("source") == "wikidata" else "")
             out.append({"name": r["name"], "coords": position(r), "cc": cc, "oid": oid, "qid": qid,
-                        "names": aliases, "ref": ref})
+                        "names": aliases, "ref": ref, "types": r["types"] if is_sub else [r["kind"]]})
             tally["eligible"] += 1
     return reconcile(out, stats), stats
 
@@ -248,9 +248,11 @@ def reconcile(rows, stats):
         # position. Never average; every resulting pair is verbatim from an input row.
         primary = min(g, key=lambda r: (r["ref"]["catalog"] != "scubaGuide",
                                         r["ref"].get("decision") == "duplicate", not r["oid"], r["ref"]["id"]))
+        classification = next((r for r in g if r["ref"]["catalog"] == "submersion"), primary)
         result.append({"id": "osm:" + primary["oid"] if primary["oid"] else primary["ref"]["id"],
                        "name": primary["name"], "position": primary["coords"], "country": primary["cc"],
-                       "positionSource": primary["ref"]["id"], "sources": [r["ref"] for r in g]})
+                       "positionSource": primary["ref"]["id"], "types": classification["types"],
+                       "typeSource": classification["ref"]["id"], "sources": [r["ref"] for r in g]})
     return sorted(result, key=lambda r: r["id"])
 
 

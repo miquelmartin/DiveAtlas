@@ -16,7 +16,11 @@ Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line)
 
 ### Optional wreck dives
 
-The [wreck dive database](wreck-dives/v2-20261210/credits.html) contains named wreck dive sites with approximate published coordinates, not chart obstructions, area counts or private logbook sites. The index lists populated tiles only. Below zoom 5, overview tiles contain a sparse selection of actual sites; detail tiles contain every accepted site in their 5° region. The complete downloadable database is never fetched by the map. To rebuild with Python 3.10+, run `python scripts/build-wreck-dives.py <submersion-open.json> <scuba-guide.csv>` using the two credited input snapshots. The builder checks their SHA-256 fingerprints before applying the reviewed identities, exclusions and duplicate rules.
+The [wreck dive database](wreck-dives/v3-20261210/credits.html) contains named wreck dive sites with approximate published coordinates, not chart obstructions, area counts or private logbook sites. The index lists populated tiles only. Below zoom 5, overview tiles contain a sparse selection of actual sites; detail tiles contain every accepted site in their 5° region. The complete downloadable database is never fetched by the map. To rebuild with Python 3.10+, run `python scripts/build-wreck-dives.py <submersion-open.json> <scuba-guide.csv>` using the two credited input snapshots. The builder checks their SHA-256 fingerprints before applying the reviewed identities, exclusions and duplicate rules.
+
+`types` preserves the full ordered array from Submersion whenever a site has a Submersion record. Only Scuba Guide-only records use `[kind]`. `typeSource` identifies the classification record; `positionSource` independently identifies the plotted coordinate record. Neither field adds candidates or changes duplicate matching.
+
+Run `python tests/test_wreck_dives.py` to check the builder's classification precedence, including multi-type inputs not present in the screened release.
 
 ### Bathymetry
 

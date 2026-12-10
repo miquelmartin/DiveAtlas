@@ -2,7 +2,7 @@ import { Popup } from "../vendor/maplibre-gl.mjs";
 import { sharedCache } from "./field-bathymetry.js";
 import { chartLifetime, publicChartCache } from "./public-chart-cache.js";
 
-const root = new URL("../chart/wreck-dives/v2-20261210/", import.meta.url);
+const root = new URL("../chart/wreck-dives/v3-20261210/", import.meta.url);
 const id = "wreck-dives";
 const layers = ["wreck-dive-pin", "wreck-dive-name"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });
@@ -49,7 +49,9 @@ function inspect(map, popup, sites, event) {
   note.textContent = "Approximate wreck dive site. Not a surveyed hull or entry point; check local access.";
   if (p.sources.some(s => s.lineage === "osm" && p.sources.some(r => r.catalog === "scubaGuide" && r.url === s.url)))
     note.append(" Both catalogues reference the same OpenStreetMap object.");
-  node.append(note);
+  const classification = document.createElement("div");
+  classification.textContent = `Type: ${p.types.map(t => t.replaceAll("_", " ")).join(", ")}`;
+  node.append(note, classification);
   for (const ref of p.sources) {
     const line = document.createElement("div"), publisher = ref.catalog === "scubaGuide" ? "Scuba Guide" : "Submersion";
     line.textContent = `${publisher} · ${ref.id}${ref.id === p.positionSource ? " (plotted position)" : ""} `;
@@ -145,8 +147,8 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
       else { active.delete(keys[i]); missing = true; console.warn("Wreck dive tile:", v.reason.message); }
     });
     if (missing) signature = undefined;
-    map.getSource(id).setData(collection(Array.from(sites.values(), ({ position, id, name }) => ({
-      type: "Feature", geometry: { type: "Point", coordinates: position }, properties: { id, name },
+    map.getSource(id).setData(collection(Array.from(sites.values(), ({ position, id, name, types }) => ({
+      type: "Feature", geometry: { type: "Point", coordinates: position }, properties: { id, name, types },
     }))));
     failure(missing);
   }

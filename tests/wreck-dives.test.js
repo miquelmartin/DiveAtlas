@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
 
-const root = "chart/wreck-dives/v2-20261210";
+const root = "chart/wreck-dives/v3-20261210";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
 const { sites } = await json("wreck-dives");
 
@@ -14,7 +14,8 @@ it.each([
 ])("%s uses one published OSM position and retains both references", (name, oid, position, slug) => {
   const hits = sites.filter(s => s.name === name || s.sources.some(r => r.url.endsWith(`/${oid}`)));
   expect(hits).toHaveLength(1);
-  expect(hits[0]).toMatchObject({ name, position, positionSource: oid });
+  expect(hits[0]).toMatchObject({ name, position, positionSource: oid, types: ["wreck"],
+    typeSource: `osm_${oid.replace("/", "_")}` });
   expect(hits[0].sources).toEqual(expect.arrayContaining([
     expect.objectContaining({ catalog: "submersion", lineage: "osm", url: `https://www.openstreetmap.org/${oid}` }),
     expect.objectContaining({ catalog: "scubaGuide", id: oid, decision: "duplicate", guide: `https://scuba.guide/site/${slug}` }),
@@ -35,6 +36,7 @@ it("reconciles an explicit cross-ID listing without folding nearby different wre
     expect(new Set(matches.map(s => s.id)).size).toBe(names.length);
     expect(new Set(matches.map(s => s.position.join(","))).size).toBe(names.length);
   }
+  expect(sites.find(s => s.name === "St. Michael")).toMatchObject({ types: ["wreck"], typeSource: "node/13614878294" });
   // The competing published positions are kilometres apart, not alternative spellings to average.
   expect(sites.filter(s => /cedar pride|chester a\. congdon/i.test(s.name))).toEqual([]);
 });

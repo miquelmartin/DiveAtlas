@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import { serveStatic } from "../../server/static.js";
 import { mockCloud } from "./cloud-api.js";
 
-const release = "/chart/wreck-dives/v2-20261210/";
+const release = "/chart/wreck-dives/v3-20261210/";
 const retired = "/chart/obstructions/v1-20261210/";
 const oldWorker = `
   self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v61")
@@ -124,6 +124,7 @@ for (const upgrade of [false, true]) {
       const details = page.locator(".field-wreck-details");
       await expect(details).toContainText("Approximate wreck dive site");
       await expect(details).toContainText("same OpenStreetMap object");
+      await expect(details).toContainText("Type: wreck");
       await expect(details).toContainText("Submersion");
       await expect(details.getByRole("link", { name: "Researched guide" })).toHaveAttribute("href", "https://scuba.guide/site/bonaire-hilma-hooker");
       await page.getByRole("button", { name: "Close popup" }).click();
