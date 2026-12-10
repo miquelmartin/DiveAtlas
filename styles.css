@@ -101,10 +101,8 @@ input:focus::file-selector-button {
   }
   & button:focus-visible .field-sort-arrow,
   & input:focus-visible::placeholder { color: inherit; }
-  & .field-pin:focus-visible .dot,
   & .maplibregl-ctrl-group button:focus-visible .maplibregl-ctrl-icon { scale: 1.18; }
   & .leaflet-marker-icon:focus-visible::after,
-  & .field-pin:focus-visible::after,
   & #field-map:has(canvas:focus-visible)::after,
   & #map:focus-visible::after {
     position: absolute;
@@ -114,8 +112,7 @@ input:focus::file-selector-button {
     color: var(--key-ink);
     pointer-events: none;
   }
-  & .leaflet-marker-icon:focus-visible::after,
-  & .field-pin:focus-visible::after {
+  & .leaflet-marker-icon:focus-visible::after {
     content: "▲" / "";
     top: 100%;
     padding: 1px 3px;

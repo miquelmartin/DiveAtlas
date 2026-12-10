@@ -615,11 +615,12 @@ test.describe("borderless focus", () => {
     expect(on.fill).not.toBe(off.fill);
 
     await page.keyboard.press("Tab");
-    const marker = page.locator(".field-pin.picked").first();
+    const marker = page.locator('.field-pin[aria-pressed="true"]').first();
     await marker.focus();
     await expect(marker).toHaveCSS("outline-style", "none");
-    await expect(marker.locator(".dot")).toHaveCSS("outline-style", "solid"); // selection, not focus
-    expect(await marker.evaluate(el => getComputedStyle(el,"::after").content)).toContain("▲");
+    await expect(marker.locator(".flag-ring")).toBeVisible(); // selection, not focus
+    await expect(marker.locator(".pin-label")).toBeVisible();
+    await expect(marker.locator(".pin-label")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await page.locator("#field-map canvas").focus();
     expect(await page.locator("#field-map").evaluate(el => getComputedStyle(el,"::after").content)).toContain("Map keyboard focus");
     await page.evaluate(async () => {
@@ -702,6 +703,44 @@ test.describe("borderless focus", () => {
     await expect(point).toHaveCSS("stroke","none");
     await expect(point).not.toHaveCSS("fill","rgba(0, 0, 0, 0)");
   });
+});
+
+test("overlapping survey flags resolve to their own sites and keep the total when partly selected", async ({ page }) => {
+  const places = [["Shelf", -121.9531, 36.5445], ["Arch", -121.9507, 36.5448]];
+  await open(page, 980, 650, places, [...Array(12).fill(0), 1]);
+  const shelf = page.getByRole("button", { name: "Shelf, 12 dives", exact: true });
+  const arch = page.getByRole("button", { name: "Arch, 1 dive", exact: true });
+  const [foot, other] = await Promise.all([shelf, arch].map(pin => pin.locator(".flag-foot").boundingBox()));
+  const x = foot.x + foot.width / 2, y = foot.y + foot.height / 2;
+  expect(Math.abs(other.x - foot.x)).toBeLessThan(20);
+  const anchor = await page.evaluate(coords => {
+    const { x, y } = chartUnderTest.project(coords), box = chartUnderTest.getContainer().getBoundingClientRect();
+    return [box.left + x, box.top + y];
+  }, places[0].slice(1));
+  expect(x).toBeCloseTo(anchor[0], 1);
+  expect(y).toBeCloseTo(anchor[1], 1);
+
+  // Both transparent targets contain this point, but it is nearer Shelf's foot.
+  await page.mouse.click(x + 1, y + 8);
+  await expect(page.locator("#field-picker-title")).toHaveText("Shelf");
+  await expect(page.locator("#field-rows input")).toHaveCount(12);
+  await page.locator("#field-rows input").first().check();
+  await page.locator(".field-dismiss").click();
+  await expect(shelf).toBeFocused();
+  await expect(shelf).toHaveAttribute("aria-pressed", "true");
+  await expect(shelf.locator("svg text")).toHaveText("12");
+  await expect(shelf.locator(".flag-ring")).toBeVisible();
+  await expect(shelf.locator(".pin-label")).toHaveText("Shelf");
+  await expect(arch.locator("svg text")).toBeEmpty();
+
+  await arch.press("Space");
+  await expect(page.locator("#field-picker-title")).toHaveText("Arch");
+  await expect(page.locator("#field-rows input")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(arch).toBeFocused();
+  await expect(arch.locator(".pin-label")).toBeVisible();
+  await expect(arch.locator(".flag-ring")).toBeHidden();
+  await expect(arch).toHaveCSS("outline-style", "none");
 });
 
 test("phone marker choices keep the map on screen; only explicit Find opens full-screen search", async ({
