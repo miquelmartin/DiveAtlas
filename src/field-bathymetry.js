@@ -220,6 +220,7 @@ const stops = [
   [8000, 24, 58, 86],
   [12000, 13, 35, 58],
 ];
+export const depthColours = stops.map(([, r, g, b]) => [r, g, b]);
 const palette = new Uint8Array(12001 * 3);
 for (let d = 0, j = 1; d <= 12000; d++) {
   while (d > stops[j][0]) j++;
@@ -229,7 +230,7 @@ for (let d = 0, j = 1; d <= 12000; d++) {
   for (let c = 0; c < 3; c++)
     palette[d * 3 + c] = Math.round(a[c + 1] + t * (b[c + 1] - a[c + 1]));
 }
-function paintUnresolved(gridTile, sub, rgba, resolved) {
+function paintUnresolved(gridTile, sub, rgba, resolved, samples) {
   let filled = 0;
   for (let y = 0; y < SIZE; y++) {
     const row = Math.floor((sub.dy * SIZE + y + 0.5) / sub.scale) * SIZE;
@@ -245,11 +246,15 @@ function paintUnresolved(gridTile, sub, rgba, resolved) {
       filled++;
       if (value >= 0) continue; // A valid dry cell is transparent, not a hole to backfill.
       const i = pixel * 4;
+      rgba[i + 3] = 255;
+      if (samples) {
+        samples[pixel * 2] = -value;
+        continue;
+      }
       const c = Math.round(-value) * 3;
       rgba[i] = palette[c];
       rgba[i + 1] = palette[c + 1];
       rgba[i + 2] = palette[c + 2];
-      rgba[i + 3] = 255;
     }
   }
   return filled;
@@ -488,23 +493,17 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     }, memoryOnly);
     return { data: result.value, sub };
   }
-  maplibregl.addProtocol(schema, async ({ url }, { signal }) => {
-    const match = /^(\d+)\/(\d+)\/(\d+)$/.exec(url.slice(schema.length + 3));
-    if (destroyed || !match) throw new Error("Unknown bathymetry tile");
-    const [z, x, y] = match.slice(1).map(Number);
-    if (z > maxZoom || x >= 2 ** z || y >= 2 ** z)
-      throw new Error("Invalid bathymetry tile");
-    const t = { z, x, y },
-      area = bounds(t);
+  async function renderTile(t, signal, relative) {
+    const { z } = t, area = bounds(t);
     const grids = bathymetryGrids.filter(
       (g) => z >= g.minZoom && z < g.endZoom && overlaps(area, g.bounds),
     );
-    if (!grids.length) return { data: null };
+    if (!grids.length) return null;
     // The catalog query is identical everywhere; overlap it with the first masks.
     // A dry tile needs no NOAA export and does not depend on catalog availability.
     const registering = Promise.allSettled([registration(signal)]);
     const mask = await maskFor(t, signal);
-    if (!mask.features.length) return { data: null };
+    if (!mask.features.length) return null;
     const [catalogResult] = await registering;
     if (catalogResult.status === "rejected") throw catalogResult.reason;
     const nextGrid = () => dataFor(grids.pop(), t, signal, catalogResult.value);
@@ -514,22 +513,39 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
         ? new OffscreenCanvas(SIZE, SIZE)
         : document.createElement("canvas");
     canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext("2d"),
+    const ctx = canvas.getContext("2d", { willReadFrequently: relative }),
       image = ctx.createImageData(SIZE, SIZE);
+    const samples = relative ? new Float32Array(COUNT * 2) : null;
     const resolved = grids.length ? new Uint8Array(COUNT) : null;
     let remaining = COUNT;
     while (true) {
       if (signal.aborted) throw abort();
-      remaining -= paintUnresolved(part.data, part.sub, image.data, resolved);
+      remaining -= paintUnresolved(part.data, part.sub, image.data, resolved, samples);
       if (!remaining || !grids.length) break;
       part = await nextGrid();
     }
     ctx.putImageData(image, 0, 0);
     clipOcean(ctx, mask, t);
-    return { data: await createImageBitmap(canvas) };
+    if (!relative) return createImageBitmap(canvas);
+    // Use the very same clipped coverage as the standard raster (including island holes).
+    const { data } = ctx.getImageData(0, 0, SIZE, SIZE);
+    for (let i = 0; i < COUNT; i++) {
+      samples[2 * i + 1] = data[4 * i + 3] / 255;
+      if (!data[4 * i + 3]) samples[2 * i] = 0;
+    }
+    return samples;
+  }
+  maplibregl.addProtocol(schema, async ({ url }, { signal }) => {
+    const match = /^(\d+)\/(\d+)\/(\d+)$/.exec(url.slice(schema.length + 3));
+    if (destroyed || !match) throw new Error("Unknown bathymetry tile");
+    const [z, x, y] = match.slice(1).map(Number);
+    if (z > maxZoom || x >= 2 ** z || y >= 2 ** z)
+      throw new Error("Invalid bathymetry tile");
+    return { data: await renderTile({ z, x, y }, signal, false) };
   });
   return {
     vectorTile,
+    depthTile: (tile, signal) => renderTile(tile, signal, true),
     sources: {
       [id]: {
         type: "raster",

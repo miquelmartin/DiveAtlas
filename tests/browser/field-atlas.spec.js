@@ -107,6 +107,102 @@ async function gpuPixel(page) {
   );
 }
 
+test("Layers stretches only visible wet cells across tiles and restores the standard chart", async ({ page }) => {
+  const light = [225, 239, 218], dark = [13, 35, 58];
+  const late = Promise.withResolvers();
+  await mockChartSources(page, () => oceanTile(3840)); // last 16 columns are land
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const url = new URL(route.request().url()), bbox = url.searchParams.get("bbox").split(",").map(Number);
+    const world = 2 * Math.PI * 6378137, z = Math.round(Math.log2(world / (bbox[2] - bbox[0])));
+    const tx = Math.round((bbox[0] / world + 0.5) * 2 ** z);
+    const ty = Math.round((0.5 - bbox[3] / world) * 2 ** z);
+    if (z === 9 && tx === 256 && ty === 255) await late.promise;
+    const bytes = numeric(-3), cells = new Float32Array(bytes, 0, 256 * 256);
+    const mask = new Uint8Array(bytes, cells.byteLength);
+    if (z === 9) for (let i = 0; i < cells.length; i++) {
+      const x = i % 256;
+      cells[i] = x >= 240 ? -11000 : tx === 255 ? (x < 96 ? -50 : x < 150 ? -1.125 : -1.25)
+        : tx === 256 ? (x >= 160 ? -9 : x >= 96 && ty === 255 ? -1.875 : -1.5) : -4;
+      if (x === 110) { cells[i] = -11900; mask[i >> 3] &= ~(128 >> (i & 7)); }
+      if (x === 111) cells[i] = 4;
+    }
+    return route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(bytes) });
+  });
+  await open(page, 640, 480, [], []);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const layers = page.getByRole("button", { name: "Layers", exact: true });
+  const toggle = page.getByRole("switch", { name: "Exagerated depths" });
+  const go = (center, zoom) => page.evaluate(([center, zoom]) =>
+    { chartUnderTest.jumpTo({ center, zoom }); }, [center, zoom]);
+  // Sample the actual WebGL framebuffer, not the provider's intended colours.
+  const pixels = (points) => page.evaluate(points => new Promise(resolve => {
+    chartUnderTest.once("render", () => {
+      const gl = chartUnderTest.getCanvas().getContext("webgl2");
+      resolve(points.map(([x, y]) => {
+        const rgba = new Uint8Array(4);
+        gl.readPixels(x, gl.drawingBufferHeight - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        return [...rgba.slice(0, 3)];
+      }));
+    });
+    chartUnderTest.triggerRepaint();
+  }), points);
+  const west = [24, 120], east = [560, 120], middle = [380, 360], land = [308, 120];
+  const points = [west, middle, land];
+  await go([0, 0], 9);
+  const standardLight = [222, 237, 217];
+  await expect.poll(() => pixels([west])).toEqual([standardLight]);
+  const before = await pixels(points);
+  await layers.focus();
+  await page.keyboard.press("Enter");
+  await expect(layers).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).not.toBeChecked();
+  const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
+  expect(await thumb()).toBe("none");
+  await page.keyboard.press("Tab");
+  await expect(toggle).toBeFocused();
+  try {
+    await page.keyboard.press("Space");
+    await expect(toggle).toBeChecked();
+    expect(await thumb()).not.toBe("none");
+    await expect.poll(() => pixels(points)).toEqual([light, dark, before[2]]);
+    await expect(page.locator("#field-sounding")).toHaveText("≈2 m");
+    await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
+  } finally { late.resolve(); }
+  await expect.poll(() => pixels([west, east, middle])).toEqual([light, dark, [100, 161, 164]]);
+  await page.keyboard.press("Escape");
+  await expect(layers).toBeFocused();
+  await expect(toggle).not.toBeVisible();
+  // Zoom past the ETOPO display cap: real centre reading, no shadings.
+  await go([0, 0], 12);
+  await expect(page.locator("#field-sounding")).toContainText("coarse");
+  await expect.poll(() => pixels([middle])).toEqual([[176, 209, 201]]);
+  // Pan to a uniform tile, then restore the camera. The distant extremes must disappear.
+  await go([18.5, 0], 9);
+  await expect.poll(() => pixels([west, middle, east])).toEqual([light, light, light]);
+  await go([0, 0], 9);
+  await expect.poll(() => pixels([west, east])).toEqual([light, dark]);
+  // A phone-sized viewport clips both outer bands; the inner two now span the ramp.
+  await page.setViewportSize({ width: 320, height: 480 });
+  await expect.poll(() => pixels([[20, 120], [240, 120]])).toEqual([light, dark]);
+  await layers.click();
+  await expect(toggle).toBeChecked();
+  await page.getByText("Exagerated depths", { exact: true }).click();
+  await expect(toggle).not.toBeChecked();
+  await page.setViewportSize({ width: 640, height: 480 });
+  await expect.poll(() => pixels(points)).toEqual(before);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.context().setOffline(true);
+  const warning = page.locator("#field-chart-warning");
+  await expect(warning).toContainText("Offline");
+  const [message, options, button, scale, zoom] = await Promise.all([
+    warning, page.locator("#field-layer-options"), layers, page.locator(".field-scale-row"), page.locator(".field-maptools"),
+  ].map(el => el.boundingBox()));
+  expect(message.y + message.height).toBeLessThan(options.y);
+  expect(options.y + options.height).toBeLessThan(button.y);
+  expect(button.y + button.height).toBeLessThan(scale.y);
+  expect(options.x + options.width).toBeLessThan(zoom.x);
+});
+
 // At camera 8.6 the basemap requests z8 and the raster mask z9. Hold just
 // one tile so the other source (and the rest of the viewport) can settle.
 async function holdTile(page, z) {
@@ -154,13 +250,58 @@ async function checkScaleStatus(page, reduced = false) {
   const previous = grid ?? scale;
   expect(ring.x - previous.x - previous.width).toBeCloseTo(7, 0);
   expect(Math.abs(ring.y + ring.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
-  expect(ring.x + ring.width).toBeLessThan(credits.x);
+  if (credits) expect(ring.x + ring.width).toBeLessThan(credits.x);
   expect(await indicator.evaluate(el => {
     const r = el.getBoundingClientRect();
     return [getComputedStyle(el, "::before").animationName,
       document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName];
   })).toEqual([reduced ? "none" : "field-tiles-spin", "CANVAS"]);
 }
+
+test("the browser title and startup map credit leave permanent licence and chart details in Settings", async ({ page }) => {
+  await page.addInitScript(() => {
+    document.addEventListener("animationend", e => {
+      if (e.target.id === "field-credits") window.creditDuration = e.elapsedTime;
+    });
+  });
+  await open(page, 320, 700);
+  await expect(page).toHaveTitle("Dive Atlas");
+  const credit = page.getByRole("link", { name: /OpenStreetMap contributors · Chart details/ });
+  await expect(credit).toBeVisible();
+  await expect(credit).toHaveText("© OpenStreetMap contributors");
+  await expect(credit).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
+  // An obscured map doesn't use up the credit's five visible seconds.
+  await page.locator("#field-settings").click();
+  await expect(page.locator("#field-settings-dialog")).toBeVisible();
+  await page.waitForTimeout(5150);
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(credit).toBeVisible();
+  await expect(page.locator("#field-credits")).toBeHidden({ timeout: 8000 });
+  expect(await page.evaluate(() => window.creditDuration)).toBeGreaterThanOrEqual(5);
+  await page.locator("#field-settings").click();
+  await page.getByRole("button", { name: "About & credits" }).click();
+  const about = page.locator("#field-about-page");
+  await expect(about.getByRole("link", { name: "OpenStreetMap contributors" })).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
+  await expect(about.getByRole("link", { name: "Open Database License" })).toHaveAttribute("href", "https://opendatacommons.org/licenses/odbl/1-0/");
+  await expect(about.getByRole("link", { name: "VersaTiles" })).toHaveAttribute("href", "https://versatiles.org/");
+  await expect(about.getByRole("heading", { name: "At map centre" })).toBeVisible();
+});
+
+test("startup map credit stays usable while focused and returns focus after keyboard activation", async ({ page }) => {
+  await open(page, 960, 640);
+  const credit = page.locator("#field-credits");
+  await page.locator("#field-fit").focus();
+  await page.keyboard.press("Tab");
+  await expect(credit).toBeFocused();
+  await page.waitForTimeout(5150);
+  await expect(credit).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#field-settings-heading")).toHaveText("About & credits");
+  await page.keyboard.press("Escape");
+  await expect(credit).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(credit).toBeHidden({ timeout: 8000 });
+});
 
 test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
   const release = await holdTile(page, 9);
@@ -278,7 +419,8 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     const details = page.locator("#field-chart-status");
     await expect(details).toBeHidden();
     await expect(page.locator("#field-chart-warning")).toBeHidden();
-    await page.getByRole("link", { name: /Chart details and credits/ }).click();
+    await page.locator("#field-settings").click();
+    await page.getByRole("button", { name: "About & credits" }).click();
     await expect(details).toBeVisible();
     await expect(details).toContainText("29 m below MSL at centre · NOAA CRM · Southern California v2 · 1″ grid");
     await page.getByRole("button", { name: "Close settings" }).click();
@@ -1011,7 +1153,8 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
   await page.getByRole("button", { name: "Back to atlas", exact: true }).click();
   await expect(page.locator("#field-find")).toBeFocused();
   await expect(page.locator("#field-explore")).toBeVisible();
-  await page.locator("#field-credits").click();
+  await page.locator("#field-settings").click();
+  await page.getByRole("button", { name: "About & credits" }).click();
   await expect(page.locator("#field-settings-heading")).toHaveText(
     "About & credits",
   );
