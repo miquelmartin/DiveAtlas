@@ -7,6 +7,31 @@ const id = "wreck-dives";
 const layers = ["wreck-dive-pin", "wreck-dive-name"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });
 const decoder = new TextDecoder();
+const symbols = [
+  { id: "dive-hull", types: ["wreck"], path: "M5 3.2 Q7 4.3 9 3.2 T13 3.2 M2 7.7 L7.8 9 L7 12 L4.2 11 Z M10 9.3 L16.4 8.5 L13.7 12.7 L9.1 12.4 Z M11.1 9.2 L11.8 6.2" },
+  { id: "dive-pier", types: ["pier", "artificial_reef", "quarry", "pool"], path: "M2 5 H16 V7 H2 Z M5.2 7 V13 M12.8 7 V13" },
+  { id: "dive-ridge", types: ["reef", "wall", "cave", "cavern", "cenote", "blue_hole", "lake", "river", "spring", "muck", "kelp_forest"], path: "M1.5 12.5 L5.3 8.4 L7.2 9.4 L11.5 3.4 L12.4 9.2 L16.5 12.5 Z" },
+];
+
+export function diveSiteIcon(types) {
+  return symbols.find(symbol => symbol.types.some(type => types.includes(type)))?.id;
+}
+
+function addSymbols(map) {
+  for (const { id, path } of symbols) {
+    if (map.hasImage(id)) continue;
+    const canvas = document.createElement("canvas");
+    canvas.width = 54; canvas.height = 48;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(3, 3);
+    ctx.lineJoin = ctx.lineCap = "round";
+    const shape = new Path2D(path);
+    ctx.strokeStyle = "#e9f1e7"; ctx.lineWidth = 3.1; ctx.stroke(shape);
+    ctx.fillStyle = ctx.strokeStyle = "#6b453a"; ctx.lineWidth = 1.15;
+    ctx.fill(shape); ctx.stroke(shape);
+    map.addImage(id, ctx.getImageData(0, 0, canvas.width, canvas.height), { pixelRatio: 3 });
+  }
+}
 
 function visibleTiles(bounds, span, group, keys) {
   const width = 360 / span;
@@ -26,13 +51,13 @@ function visibleTiles(bounds, span, group, keys) {
 }
 
 function addLayers(map, font) {
+  addSymbols(map);
   map.addSource(id, { type: "geojson", data: collection(), maxzoom: 17 });
-  map.addLayer({ id: layers[0], source: id, type: "circle",
-    paint: { "circle-color": "#6b453a", "circle-radius": 3.2,
-      "circle-stroke-width": 1.2, "circle-stroke-color": "#e9f1e7" } }, "osm-places");
+  map.addLayer({ id: layers[0], source: id, type: "symbol",
+    layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-ignore-placement": true } }, "osm-places");
   map.addLayer({ id: layers[1], source: id, type: "symbol",
     layout: { "text-field": ["get", "name"], "text-size": 10, "text-font": font, "text-padding": 5,
-      "text-max-width": 17, "text-anchor": "left", "text-offset": [0.7, 0] },
+      "text-max-width": 17, "text-anchor": "left", "text-offset": [1.1, 0] },
     paint: { "text-color": "#6b453a", "text-halo-color": "#e9f1e7", "text-halo-width": 1.2 } }, "osm-places");
 }
 
@@ -148,7 +173,7 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
     });
     if (missing) signature = undefined;
     map.getSource(id).setData(collection(Array.from(sites.values(), ({ position, id, name, types }) => ({
-      type: "Feature", geometry: { type: "Point", coordinates: position }, properties: { id, name, types },
+      type: "Feature", geometry: { type: "Point", coordinates: position }, properties: { id, name, types, icon: diveSiteIcon(types) },
     }))));
     failure(missing);
   }
