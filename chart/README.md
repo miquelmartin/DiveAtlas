@@ -14,9 +14,9 @@ IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.g
 
 Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line) or z2 (400 km). Other ridges and broad features enter at z4, seamounts and canyons at z6, smaller features at z7. MapLibre suppresses colliding names, including conflicts with basemap place labels. Only the switch requests the worldwide file, from DiveAtlas; it is not precached with the shell and does not require the Gazetteer service at runtime.
 
-### Optional wrecks and obstructions
+### Optional wreck dives
 
-For the optional wreck and obstruction report overlay, see [coverage, precision, source licences and tile format](obstructions/README.md). These public reports are not private logbook sites or bathymetry measurements.
+The [wreck dive database](wreck-dives/v2-20261210/credits.html) contains named wreck dive sites with approximate published coordinates, not chart obstructions, area counts or private logbook sites. The index lists populated tiles only. Below zoom 5, overview tiles contain a sparse selection of actual sites; detail tiles contain every accepted site in their 5° region. The complete downloadable database is never fetched by the map. To rebuild with Python 3.10+, run `python scripts/build-wreck-dives.py <submersion-open.json> <scuba-guide.csv>` using the two credited input snapshots. The builder checks their SHA-256 fingerprints before applying the reviewed identities, exclusions and duplicate rules.
 
 ### Bathymetry
 

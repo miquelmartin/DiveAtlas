@@ -10,7 +10,7 @@ import { Pbf } from "../vendor/field-vector.js";
 import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
-import { obstructionLayer } from "./field-obstructions.js";
+import { wreckDiveLayer } from "./field-wreck-dives.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
@@ -409,9 +409,9 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     reticle = document.getElementById("field-reticle"),
     sounding = document.getElementById("field-sounding");
   const landmarks = document.getElementById("field-landmarks");
-  let obstructionsFailed = false;
-  const updateObstructions = obstructionLayer(map, labelFont, () => ready && !lost && !deferDetail, value => {
-    obstructionsFailed = value;
+  let wreckDivesFailed = false;
+  const updateWreckDives = wreckDiveLayer(map, labelFont, () => ready && !lost && !deferDetail, value => {
+    wreckDivesFailed = value;
     updateStatus();
   });
   let landmarksFailed = false;
@@ -451,9 +451,9 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
         "WebGL chart interrupted · Find and Settings still available",
       );
     if (failedWorld) warnings.push("World overview unavailable");
-    if (!navigator.onLine) warnings.push(landmarks?.checked || document.getElementById("field-obstructions").checked
+    if (!navigator.onLine) warnings.push(landmarks?.checked || document.getElementById("field-wreck-dives").checked
       ? "Offline · detailed basemap unavailable" : "Offline · world overview only");
-    if (obstructionsFailed) warnings.push("Some wreck and obstruction reports unavailable · switch off and on to retry");
+    if (wreckDivesFailed) warnings.push("Some wreck dives unavailable · switch off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (
@@ -550,7 +550,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   }
   function update(keepPanReading = false) {
     if (!ready || lost) return;
-    updateObstructions();
+    updateWreckDives();
     const showOcean = !deferDetail && navigator.onLine;
     const visible = showOcean && map.getZoom() >= 4;
     if (visible !== detailVisible) {
@@ -622,7 +622,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.on("webglcontextlost", () => {
     if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
-    updateObstructions();
+    updateWreckDives();
     panning = false;
     cancelReading();
     clearReading();

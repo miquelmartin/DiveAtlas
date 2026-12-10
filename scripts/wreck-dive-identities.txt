@@ -1,0 +1,49 @@
+# Reviewed civilian wreck-site identities in the two pinned derivatives. A name here
+# is NOT a coordinate source: inclusion still requires an eligible record, a usable
+# published position and the build's access, identity and duplicate checks.
+# Country | locally published name/alias (vessel prefixes and wreck labels optional)
+AE | Inchcape 10
+AR | Folias | Neuquén | Buque Austral
+AU | Merimbula | Duckenfield | Eliza Ramsden | Coogee | Gareenup | Casino | Oakland | Macedon | Denton Holme | City of York | Mira Flores | Uribes | MV Malabar
+BB | Eillon | Bajan Queen | Stavronikita
+BM | Constellation | Montana
+BQ | Hilma Hooker | La Machaca
+BR | Victory B8 | Navio de Imbituba | Naufrágio do Cargueiro à vapor "Mantiqueira"
+BS | Willaurie
+CA | Barnard Castle | S. F. Tolmie | G.B. Church | Little Wissahickon | Frank E. Vigor | Willis | M. I. Wilcox | Specular | George Worthington | Tasmania | Lycoming | Monarch | William H. Wolf | Wexford | Raleigh | Wilma | C. B. Benson | Carlingford | Brown Brothers | Atlantic | Trade Wind | Nimrod | Merida | Pascal P. Pratt | Cecil J. | Sligo | Michigan | Mapledawn | Marquette | Lottie Wolf | Wawinet | Wolfe Islander II | Munson | Comet | George A. Marsh | Frontenac | City of Sheboygan | Katie Eccles | Annie Falconer | Olive Branch | Robert Gaskin | Rothesay | Eastcliffe Hall | Lillie Parsons | Henry C. Daryaw | Keystorm | Sweepstakes (schooner) | Caroline Rose (Schooner) | Niagara II (sandsucker) | James C. King | W. L. Wetmore | City of Grand Rapids (steamer) | Forest City | Arabia | Charles P. Minch | Philo Scoville | Waome | North Wind | The Conestoga | Wreck Wee Hawk
+CH | Lac Léman - Hirondelle | Il vaporetto (Relitto di Milano) | Die Jura
+CW | Superior Producer
+CY | Zenobia | Achaios | MAV Achaios | Elpida | Ελπίδα | LEF1 | Laboe | Lady Thetis | Constandis | Vera K | White Stars | Liberty | Nemesis III
+DE | Sten Trans | Svendborgsund | Inger Klit | Anne Mildred Brøvig | Amalie C. Ertel | Cimbria | Flipper II | Johann Wessels
+EG | Louilla | Adantia K. | Hamada | Numidia | نوميديا | Aida | عايدة | Carnatic | Chrisoula K | Kimon M | Giannis D | Ulysses | Dunraven | Million Hope
+ES | Pecio La Dragonera | Vapor del Miracle | Mina Mari
+FR | Le Liban | Michel C | Ville de Grasse | Le France | Le Chaouen | Le Dalton | Saint Dominique | Prophète | Ramon Membru
+GB | Mohegan | MV Cita | Countesse of Erne | Countess of Erne | Gascogny | Indiana
+GP | Le Gustavia | Le Franjack | L’Augustin Fresnel II
+GR | Kaptan Ismail Hakki | Nordland
+HN | El Aguila | Mr. Bud Wreck | Odyssey Wreck
+HR | Lina | Peltastis | El Hawi Star | Plavi Jadran | Tihany
+ID | Boga Wreck
+IE | Kowloon Bridge | Bardini Reefer | Stephen Whitney | Hourtien | Nestorian | Illyrian | Mystique
+IT | Mohawk Deer | Genova | Relitto cargo "Anna Bianca" | Relitto cargo "Nasim II" | Relitto dell'Elviscot | Amoco Milford Haven
+JO | Cedar Pride
+KY | Oro Verde
+MQ | Le Roraima
+MT | Um El Faroud | Karwela | Xlendi | Cominoland | Rozi | Tug Boat 10 | St. Michael | Tug 2 | Scotscraig | Nawfraġju ta' Scotscraig | MT Hephaestus
+MV | Victory Wreck | Rannamaari Wreck | Halaveli | Fesdhoo | Keyodhoo Shipwreck
+NL | De Grote Hegge
+NO | Gudrun | Blaafjeld | Trysfjord | Helene Jensen
+NZ | Waikare | MS Mikhail Lermontov | Taioma | Sea Fresh 1
+PL | Christa
+PT | River Gurara
+SD | Blue Belt | Levanzo
+TH | King Cruiser
+US | Barge No. 10 | Coney Island | Lillian | Mohawk | Pinta | Stolt Dagali | Vega | Lofthus | Copenhagen | Glenlyon | P. C. Barge | S.S. Inchulva / Delray Wreck | A. R. Colborn and Crane | Eastcliffe Hall | Lillie Parsons | Keystorm | Water Witch | Phoenix | Burlington Bay Horse Ferry | Champlain II | O.J. Walker | General Butler | Sloop Island Canal Boat | Algoma | S.S. America | Chester A. Congdon | Chisholm (Engine) | Chisholm (Hull) | Silver Spray | The Conestoga | Wreck Wee Hawk | H.D. Moore | Walter L Frost | The Lugano | The Mandalay | S. K. Martin | Diamond Island Stone Boat | Providence Island Canal Sloop | SS Appomattox | Robert Gaskin | William H. Wolf
+VG | Rhone
+ZA | MV Rockeater | MFV Harvest Capella | Harvest Capella Shipwreck | Nolloth | Clan Stewart
+CA | Schooner Gertrude de Costa (1950) | Schooner Reaper (1899) | Norwegian barque Tordenskjold (1879) | Laurel Whalen
+IT | Relitto cargo "Potho"
+NZ | Northern Chief | Clara Hargrave
+SA | Saudi Golden Arrow
+TR | Borazan 1
+US | Dean Richmond

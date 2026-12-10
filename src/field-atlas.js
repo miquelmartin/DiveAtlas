@@ -638,8 +638,9 @@ export function createFieldAtlas(navigate) {
   by("fit").onclick = () => fit();
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
-  for (const id of ["contours", "landmarks", "obstructions"]) {
-    const control = by(id), key = `diveatlas-layer-${id}`;
+  for (const id of ["contours", "landmarks", "wreck-dives"]) {
+    // The Wreck dives switch replaces the old overlay without resetting its local preference.
+    const control = by(id), key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
     try {
       const saved = localStorage.getItem(key);
       control.checked = saved === "on";
@@ -656,9 +657,9 @@ export function createFieldAtlas(navigate) {
       }
     });
   }
-  const reportCredit = () => { by("report-credit").hidden = !by("obstructions").checked; };
-  by("obstructions").addEventListener("change", reportCredit);
-  reportCredit();
+  const wreckCredit = () => { by("wreck-credit").hidden = !by("wreck-dives").checked; };
+  by("wreck-dives").addEventListener("change", wreckCredit);
+  wreckCredit();
   function showLayers(open) {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));
