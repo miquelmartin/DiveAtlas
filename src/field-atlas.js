@@ -656,6 +656,9 @@ export function createFieldAtlas(navigate) {
       }
     });
   }
+  const reportCredit = () => { by("report-credit").hidden = !by("obstructions").checked; };
+  by("obstructions").addEventListener("change", reportCredit);
+  reportCredit();
   function showLayers(open) {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));

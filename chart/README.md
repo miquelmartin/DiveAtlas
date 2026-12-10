@@ -14,6 +14,10 @@ IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.g
 
 Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line) or z2 (400 km). Other ridges and broad features enter at z4, seamounts and canyons at z6, smaller features at z7. MapLibre suppresses colliding names, including conflicts with basemap place labels. Only the switch requests the worldwide file, from DiveAtlas; it is not precached with the shell and does not require the Gazetteer service at runtime.
 
+### Optional wrecks and obstructions
+
+For the optional wreck and obstruction report overlay, see [coverage, precision, source licences and tile format](obstructions/README.md). These public reports are not private logbook sites or bathymetry measurements.
+
 ### Bathymetry
 
 Worldwide depths are fetched on demand from NOAA NCEI in numeric tiles (nearest-neighbour float32 with validity mask), using named primary DEMs rather than blending an unknown vertical datum. ETOPO 2022 is a modelled 15-arc-second grid; selected coastal and local DEMs provide 1- or ⅓-arc-second cells. Both colour and the centre readout require a valid submerged sample and the OSM ocean mask. Source spacing is not positional or depth accuracy. A tile request can reveal the viewed area, but contains no logbook, marker or point query. The centre identifies the source and datum; regional and worldwide figures are not interchangeable. The display caps enlargement of each grid and labels out-of-scale readings instead of implying new detail.

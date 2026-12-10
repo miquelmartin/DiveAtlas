@@ -11,8 +11,15 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ARCHIVE_SHA256 = "995a6d12cdfe589c93a38b4c4639a91abb922aaa413ec413bcc4b590f76871e3"
+REVIEWED_SHA256 = "c814248cbbeda9c72828e1d5c35d8b2a4c6ca68a0205a5ae8c2242c43c7b8aba"
 ROOT = Path(__file__).resolve().parents[1] / "chart" / "obstructions" / "v1-20261210"
 CLASSES = {"wreck": 0, "other_artificial": 1, "unresolved": 2}
+REVIEWED = {
+    "south-australia": "Government of South Australia, Department for Environment and Water",
+    "cyprus": "Republic of Cyprus, Department of Lands and Surveys",
+    "florida-keys": "NOAA Florida Keys National Marine Sanctuary",
+    "wikivoyage": "Wikivoyage contributors",
+}
 
 
 def dump(path, obj):
@@ -29,7 +36,12 @@ def csv_rows(archive, path):
     return csv.DictReader(io.TextIOWrapper(archive.open(path), encoding="utf-8-sig", newline=""))
 
 
-def build(archive):
+def count_report(counts, source, w, s, kind):
+    for step in (1, 5, 15):
+        counts[step, w // step * step, s // step * step][source][kind] += 1
+
+
+def build(archive, reviewed):
     counts = defaultdict(lambda: defaultdict(Counter))
     points = defaultdict(lambda: defaultdict(list))
     sources = {}
@@ -58,11 +70,48 @@ def build(archive):
                     r["name"], r["source_id"], r["position_quality"], r["source_status"], r["source_date"],
                     r["dive_evidence_url"],
                 ])
-            for step in (1, 5, 15):
-                west, south = w // step * step, s // step * step
-                counts[step, west, south][source][3 + kind if positioned else kind] += 1
+            count_report(counts, source, w, s, 3 + kind if positioned else kind)
+    add_reviewed(reviewed, points, counts, credits)
+    sources.update(REVIEWED)
     write_tiles(counts, points, sources)
     write_credits(credits)
+
+
+def add_reviewed(archive, points, counts, credits):
+    (ROOT / "partitions").mkdir(parents=True, exist_ok=True)
+    original_notice = "notices/sa-original-licence.txt"
+    (ROOT / original_notice).write_bytes(archive.read(original_notice))
+    ids = set()
+    for src, publisher in REVIEWED.items():
+        file = f"data/{src}.csv"
+        (ROOT / "partitions" / f"{src}.csv").write_bytes(archive.read(file))
+        rows = list(csv_rows(archive, file))
+        for r in rows:
+            if r["id"] in ids or r["point_role"] not in ("wreck_structure", "wreck_site_representative"):
+                raise ValueError("Duplicate or unspecified reviewed position")
+            ids.add(r["id"])
+            x, y = float(r["longitude"]), float(r["latitude"])
+            details = {k: r[k] for k in ("id", "point_role", "aliases", "source_url", "external_id", "attribution",
+                       "license", "license_url", "feature_evidence", "access_note", "horizontal_datum")}
+            points[tile(x, y, 0.5)][src].append([x, y, "wreck", r["name"], r["source_id"],
+                "Horizontal survey error unknown", "", "", r["site_evidence_url"], details])
+            count_report(counts, src, math.floor(x), math.floor(y), 3)
+        license_link = f'<a href="{html.escape(rows[0]["license_url"])}">{html.escape(rows[0]["license"])}</a>'
+        references = "".join(f'<li><a href="{html.escape(r["source_url"])}">{html.escape(r["name"])}</a>'
+                             f' — {html.escape(r["attribution"])}</li>' for r in rows)
+        extra = ""
+        if src == "south-australia":
+            extra = (' Requested credit: '
+                     'Department of Environment, Water and Natural Resources, the Government of South Australia, '
+                     'Shipwrecks, sourced 10 December 2026, https://data.sa.gov.au/data/dataset/shipwrecks. '
+                     f'<a href="{original_notice}">Original licence notice</a>.')
+        elif src == "wikivoyage":
+            extra = (' Contributor markers from the linked permanent revisions were selected, normalized, annotated '
+                     'and tiled. This adaptation is distributed under CC BY-SA 4.0. '
+                     '<a href="partitions/wikivoyage.json" download>Download the complete tiled adaptation</a>.')
+        credits.append(f'<section><h2>{html.escape(publisher)}</h2><p>{license_link}.{extra}</p><ul>{references}</ul>'
+                       f'<p><a href="partitions/{src}.csv" download>Download this reviewed source partition</a>'
+                       ' (identifiers, evidence, position roles, access notes and rights).</p></section>')
 
 
 def credit_section(source, info):
@@ -103,10 +152,10 @@ def write_tiles(counts, points, sources):
     for key, partitions in points.items():
         tiles[f"points/{key}"] = partitions
     # Each tile is a collection of separately identified databases, not a joined inventory.
-    # Also offer complete machine-readable adaptations for both share-alike licences.
-    for src in ("shom", "osm_scuba"):
+    # Also offer complete machine-readable adaptations for every share-alike partition.
+    for src in ("shom", "osm_scuba", "wikivoyage"):
         dump(ROOT / "partitions" / f"{src}.json",
-             {"source": src, "notice": f"../notices/{src}.txt",
+             {"source": src, "notice": "../credits.html" if src == "wikivoyage" else f"../notices/{src}.txt",
               "tiles": {k: v[src] for k, v in sorted(tiles.items()) if src in v}})
     for key, partitions in sorted(tiles.items()):
         dump(ROOT / f"{key}.json", partitions)
@@ -118,8 +167,11 @@ def write_tiles(counts, points, sources):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("reviewed", type=Path)
     args = parser.parse_args()
     if hashlib.sha256(args.archive.read_bytes()).hexdigest() != ARCHIVE_SHA256:
         parser.error("Input is not the reviewed nine-source release")
-    with zipfile.ZipFile(args.archive) as z:
-        build(z)
+    if hashlib.sha256(args.reviewed.read_bytes()).hexdigest() != REVIEWED_SHA256:
+        parser.error("Input is not the reviewed ten-wreck release")
+    with zipfile.ZipFile(args.archive) as z, zipfile.ZipFile(args.reviewed) as reviewed:
+        build(z, reviewed)

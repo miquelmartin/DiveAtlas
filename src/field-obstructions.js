@@ -32,10 +32,12 @@ function makeFeatures(chunks, step, showPoints, sources) {
   for (const [key, partitions] of chunks) {
     for (const [src, rows] of Object.entries(partitions)) {
       if (key.startsWith("points/")) {
-        for (const [x, y, kind, name, ref, quality, status, date, evidence] of rows) {
-          const label = name ? `${name} · ${kind}` : kind[0].toUpperCase() + kind.slice(1);
+        for (const [x, y, kind, name, ref, quality, status, date, evidence, details] of rows) {
+          const type = details?.point_role === "wreck_structure" ? "wreck structure" :
+            details?.point_role === "wreck_site_representative" ? "wreck site" : kind;
+          const label = name ? `${name} · ${type}` : type[0].toUpperCase() + type.slice(1);
           features.push(feature("Point", [x, y], {
-            role: "position", kind, label, name, source: sources[src], ref, quality, status, date, evidence,
+            ...details, role: "position", kind, label, name, source: sources[src], ref, quality, status, date, evidence,
           }));
         }
       } else {
@@ -95,11 +97,15 @@ function inspect(map, popup, event) {
   const p = (hit.find(f => f.properties.role === "position") ?? hit[0])?.properties;
   if (!p) return;
   const node = document.createElement("div"), heading = document.createElement("strong");
+  node.className = "field-report-details";
   heading.textContent = p.label;
   node.append(heading);
   const lines = p.role === "position"
-    ? ["Published position; not clearance or access advice.", `${p.source} · ${p.ref}`,
-      p.quality, p.status && `Source status: ${p.status}`, p.date && `Source date: ${p.date}`]
+    ? [p.point_role === "wreck_site_representative" ? "Representative site position, not a hull or entry point." :
+      p.point_role === "wreck_structure" ? "Position identifies part of the wreck, not an entry point." :
+      "Published position; not clearance or access advice.", p.feature_evidence,
+      `${p.attribution || p.source} · ${p.ref}`, p.aliases && `Also known as: ${p.aliases}`,
+      p.quality, p.horizontal_datum, p.access_note, p.status && `Source status: ${p.status}`, p.date && `Source date: ${p.date}`]
     : [`${p.step}° area, not a site position. Reports may overlap or be historical.`,
       `${number.format(p.wreck)} wreck · ${number.format(p.other)} artificial · ${number.format(p.unknown)} unclassified`,
       p.credits];
@@ -108,10 +114,12 @@ function inspect(map, popup, event) {
     line.textContent = text;
     node.append(line);
   }
-  if (p.evidence && p.evidence.startsWith("https://")) {
-    const link = document.createElement("a");
-    link.href = p.evidence; link.textContent = "Public source reference"; link.rel = "noreferrer";
-    node.append(link);
+  for (const [href, label] of [[p.source_url, "Source record"], [p.evidence, "Public reference"], [p.license_url, p.license]]) {
+    if (href?.startsWith("https://")) {
+      const link = document.createElement("a");
+      link.href = href; link.textContent = label; link.rel = "noreferrer"; link.target = "_blank";
+      node.append(link, " ");
+    }
   }
   popup.setLngLat(event.lngLat).setDOMContent(node).addTo(map);
 }

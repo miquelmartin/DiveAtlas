@@ -33,7 +33,7 @@ it("preserves report totals at every scale without moving coarse records into po
     expect(regions).toEqual(cells);
     expect(cells.slice(3)).toEqual((points ?? [0, 0, 0, 0, 0, 0]).slice(3));
   }
-  for (const src of ["shom", "osm_scuba"]) {
+  for (const src of ["shom", "osm_scuba", "wikivoyage"]) {
     const partition = await read(`partitions/${src}`);
     for (const [key, rows] of Object.entries(partition.tiles)) expect(rows).toEqual((await read(key))[src]);
   }

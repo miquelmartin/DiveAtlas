@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { serveStatic } from "../../server/static.js";
@@ -13,6 +14,7 @@ const rendered = (page, layer) => page.evaluate(id => chartUnderTest.getLayer(id
 
 test("wreck reports load by viewport, retain area precision and survive a real offline reload", async ({ page, context }) => {
   const transfers = [], errors = [];
+  const florida = Promise.withResolvers();
   let deny = true;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -21,6 +23,7 @@ test("wreck reports load by viewport, retain area precision and survive a real o
       const key = url.pathname.slice(release.length);
       transfers.push({ key, bytes: body?.length, cookie: req.headers.cookie, referer: req.headers.referer });
       if (deny && key === "points/388_252.json") return res.writeHead(503).end();
+      if (key === "points/199_232.json") await florida.promise;
     }
     res.writeHead(status, headers).end(url.pathname === "/src/field-cartography.js"
       ? body.toString().replace("return map;", "return window.chartUnderTest = map;") : body);
@@ -72,8 +75,13 @@ test("wreck reports load by viewport, retain area precision and survive a real o
     expect(transfers).toHaveLength(off);
     deny = false;
     await toggle.check();
+    await expect.poll(() => transfers.some(t => t.key === "points/199_232.json")).toBe(true);
+    await go(page, [-80.05, 26.23], 10.1);
+    await go(page, [-80.06, 26.23], 10);
+    florida.resolve();
     const lady = () => rendered(page, "reported-name").then(v => v.find(p => p.name === "Lady Luck"));
     await expect.poll(lady).toMatchObject({ kind: "vessel reef", quality: "FWC LocAccuracy 3" });
+    expect(transfers.filter(t => t.key === "points/199_232.json")).toHaveLength(1);
     await page.keyboard.press("Escape");
     await go(page, [14.4, 36.22], 8);
     const karwela = () => rendered(page, "reported-name").then(v => v.find(p => p.name === "MV Karwela"));
@@ -91,9 +99,24 @@ test("wreck reports load by viewport, retain area precision and survive a real o
     await go(page, [14.4, 36.22], 8);
     await expect.poll(karwela).toBeTruthy();
     expect(transfers).toHaveLength(warm);
+    const adaptation = JSON.parse(await readFile(`.${release}partitions/wikivoyage.json`, "utf8"));
+    const aster = Object.entries(adaptation.tiles).filter(([k]) => k.startsWith("points/"))
+      .flatMap(([, v]) => v).find(row => row[3] === "Aster");
+    await go(page, aster.slice(0, 2), 14);
+    await expect.poll(async () => (await rendered(page, "reported-position")).map(p => p.name))
+      .toEqual(expect.arrayContaining(["Aster", "Katsu Maru No. 25"]));
+    const canvas = page.locator("#field-map .maplibregl-canvas"), box = await canvas.boundingBox();
+    await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } });
+    const details = page.locator(".field-report-details");
+    await expect(details).toContainText("Aster · wreck structure");
+    await expect(details).toContainText("Mast on the wreck");
+    await expect(details).toContainText("Horizontal survey error unknown");
+    await expect(details.getByRole("link", { name: "Source record" })).toHaveAttribute("href", /oldid=5428883$/);
+    await expect(details.getByRole("link", { name: "CC BY-SA 4.0" })).toHaveAttribute("href", /by-sa\/4.0/);
     for (const t of transfers) {
       expect(t.cookie).toBeUndefined(); expect(t.referer).toBeUndefined();
     }
+    const beforeReload = transfers.length;
     const cdp = await context.newCDPSession(page);
     await cdp.send("Network.clearBrowserCache");
     await context.setOffline(true);
@@ -103,9 +126,10 @@ test("wreck reports load by viewport, retain area precision and survive a real o
     await expect.poll(karwela).toBeTruthy();
     await expect.poll(cell).toBeTruthy();
     await expect(page.locator("#field-chart-warning")).not.toContainText("wreck and obstruction reports unavailable");
-    expect(transfers).toHaveLength(warm);
+    expect(transfers).toHaveLength(beforeReload);
     expect(errors).toEqual([]);
   } finally {
+    florida.resolve();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
