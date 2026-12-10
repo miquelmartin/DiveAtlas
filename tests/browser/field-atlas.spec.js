@@ -743,6 +743,37 @@ test("overlapping survey flags resolve to their own sites and keep the total whe
   await expect(arch).toHaveCSS("outline-style", "none");
 });
 
+test("selection controls, pins and depth plots inherit the same Field Atlas accents", async ({ page }) => {
+  await open(page, 1440, 850);
+  await page.locator("#field-find").click();
+  const rows = page.locator("#field-rows input");
+  await rows.nth(0).check();
+  await rows.nth(1).check();
+  await page.locator("#field-open-detail").click();
+
+  // Change the inherited tokens after rendering: existing SVG and DOM should update together.
+  const solid = "rgb(65, 53, 95)", tint = "rgb(240, 233, 246)";
+  await page.locator("#atlas-workspace").evaluate((root, { solid, tint }) => {
+    root.style.setProperty("--field-accent", solid);
+    root.style.setProperty("--field-accent-tint", tint);
+  }, { solid, tint });
+  const detail = page.locator("#field-detail");
+  await expect(page.locator("#field-open-detail")).toHaveCSS("background-color", solid);
+  await expect(rows.first()).toHaveCSS("background-color", solid);
+  await expect(page.locator('.field-pin[aria-pressed="true"] .flag-sail').first()).toHaveCSS("fill", solid);
+  expect(await detail.locator(".field-cell-bar").first().evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(tint);
+  await expect(detail.locator("svg polyline").first()).toHaveCSS("stroke", solid);
+  expect(await detail.locator(".field-series").evaluateAll((keys) =>
+    keys.map((key) => getComputedStyle(key, "::before").borderTopStyle),
+  )).toEqual(["solid", "dashed"]);
+
+  await rows.nth(2).check();
+  await rows.nth(3).check();
+  await expect(page.locator(".field-row:has(:checked)").first()).toHaveCSS("background-color", tint);
+  await expect(detail.locator("svg polygon")).toHaveCSS("fill", tint);
+  await expect(detail.locator("svg polyline")).not.toHaveCSS("stroke", solid);
+});
+
 test("phone marker choices keep the map on screen; only explicit Find opens full-screen search", async ({
   page,
 }, info) => {
