@@ -186,24 +186,32 @@ export function isOcean(mask, u, v) {
     return inside;
   });
 }
-function clipOcean(ctx, mask, tile) {
+// In 256-cell tile coordinates: false for land, true for open water, otherwise
+// the original ocean rings (including holes), reusable at any drawing scale.
+function oceanFootprint(mask, tile) {
+  if (!mask.features.length) return false;
   const { scale, dx, dy } = parentTile(tile, MASK_MAX_Z);
-  const unit = (SIZE * scale) / mask.extent;
-  ctx.globalCompositeOperation = "destination-in";
-  ctx.beginPath();
+  const span = mask.extent / scale, unit = SIZE / span;
+  const west = dx * span, north = dy * span, east = west + span, south = north + span;
+  const path = new Path2D();
+  let hasEdge = false;
   for (const rings of mask.features)
     for (const ring of rings) {
+      let prev = ring.at(-1);
       for (let i = 0; i < ring.length; i++) {
-        const { x, y } = ring[i],
+        const point = ring[i], { x, y } = point,
           px = x * unit - SIZE * dx,
           py = y * unit - SIZE * dy;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+        if (i === 0) path.moveTo(px, py);
+        else path.lineTo(px, py);
+        // A conservative intersection test: even a sub-cell island must keep
+        // its path. Only skip the screen mask when no edge can enter the tile.
+        hasEdge ||= Math.max(x, prev.x) > west && Math.min(x, prev.x) < east &&
+          Math.max(y, prev.y) > north && Math.min(y, prev.y) < south;
+        prev = point;
       }
     }
-  // fill() implicitly closes every subpath. Explicit closePath() on a growing
-  // coastline path is expensive; keep the original rings and nonzero winding.
-  ctx.fill();
+  return hasEdge ? path : isOcean(mask, (dx + 0.5) / scale, (dy + 0.5) / scale);
 }
 
 // Depth in metres; use more of the colour scale offshore than the local 0–200 m chart.
@@ -557,10 +565,10 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     const interest = new AbortController(), leaveCatalog = () => interest.abort();
     signal.addEventListener("abort", leaveCatalog, { once: true });
     const registering = Promise.allSettled([registration(interest.signal)]);
-    let mask, catalogResult;
+    let shore, catalogResult;
     try {
-      mask = await maskFor(t, signal);
-      if (!mask.features.length) return null;
+      shore = oceanFootprint(await maskFor(t, signal), t);
+      if (!shore) return null;
       [catalogResult] = await registering;
     } finally {
       signal.removeEventListener("abort", leaveCatalog);
@@ -586,15 +594,18 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
       g = grids.pop();
       part = await dataFor(g, t, signal, catalogResult.value);
     }
-    ctx.putImageData(image, 0, 0);
-    clipOcean(ctx, mask, t);
-    if (!relative) return createImageBitmap(canvas);
-    // Use the very same clipped coverage as the standard raster (including island holes).
-    const { data } = ctx.getImageData(0, 0, SIZE, SIZE);
-    for (let i = 0; i < COUNT; i++) {
-      chart.samples[2 * i + 1] = data[4 * i + 3] / 255;
-      if (!data[4 * i + 3]) chart.samples[2 * i] = 0;
+    if (!relative || shore !== true) ctx.putImageData(image, 0, 0);
+    if (shore !== true) {
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.fill(shore);
     }
+    if (!relative) return createImageBitmap(canvas);
+    // Keep coarse coverage for range and contour analysis, not for rendering.
+    // The raw depth (zero for dry/no-data) is independent of coastal coverage.
+    const data = shore === true ? image.data : ctx.getImageData(0, 0, SIZE, SIZE).data;
+    for (let i = 0; i < COUNT; i++)
+      chart.samples[2 * i + 1] = data[4 * i + 3] / 255;
+    chart.shore = shore;
     return chart;
   }
   maplibregl.addProtocol(schema, async ({ url }, { signal }) => {

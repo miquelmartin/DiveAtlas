@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
 import { readFile } from "node:fs/promises";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
-import { numeric, oceanTile } from "../fixtures/ocean-grid.js";
+import { numeric, oceanPolygon, oceanTile } from "../fixtures/ocean-grid.js";
 
 const sites = [
   ["El Cotillo", -14.022, 28.684],
@@ -288,6 +288,66 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   expect(options.y + options.height).toBeLessThan(button.y);
   expect(button.y + button.height).toBeLessThan(scale.y);
   expect(options.x + options.width).toBeLessThan(zoom.x);
+});
+
+test.describe("device-resolution shoreline", () => {
+  test.use({deviceScaleFactor:2});
+  test("clips a diagonal shore across a tile seam without filling an island or a missing cell", async ({page}) => {
+    const data=numeric(-37);
+    for (let y=0; y<256; y++) {
+      const gap=y*256+90;
+      new Uint8Array(data,256*256*4)[gap>>3] &= ~(128>>(gap&7));
+    }
+    await mockChartSources(page);
+    await page.route("**/ImageServer/exportImage?*",r=>r.fulfill({contentType:"application/octet-stream",body:Buffer.from(data)}));
+    await page.route("https://tiles.versatiles.org/**",r=>{
+      const north=Number(r.request().url().split("/").at(-1))%2===1, edge=north?1024:2048;
+      const rings=[[[0,0],[edge,0],[edge+1024,4096],[0,4096]]];
+      if (!north) rings.push([[1770,45],[1770,94],[1823,94],[1823,45]]);
+      return r.fulfill({contentType:"application/vnd.mapbox-vector-tile",body:Buffer.from(oceanPolygon(rings))});
+    });
+    await open(page,370,310,[],[]);
+    await page.waitForFunction(()=>window.chartUnderTest?.loaded());
+    await page.evaluate(()=>{
+      for (const layer of ["osm-paper","osm-ocean","world-land"])
+        chartUnderTest.setPaintProperty(layer,"fill-color","#000000");
+      chartUnderTest.setPaintProperty("sea","background-color","#000000");
+    });
+    async function check() {
+      await expect.poll(()=>page.evaluate(()=>new Promise(resolve=>{
+        chartUnderTest.once("render",()=>{
+          const map=chartUnderTest, gl=map.getCanvas().getContext("webgl2");
+          const w=gl.drawingBufferWidth, h=gl.drawingBufferHeight, dpr=w/map.getCanvas().clientWidth;
+          const pixels=new Uint8Array(w*h*4);
+          gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+          // Coordinates relative to the shore crossing at the common z9 tile edge.
+          const origin=map.project([.3515625,0]), unit=512*2**(map.getZoom()-9)*dpr/4096;
+          let wet=0, invalid=0, hole=0, wrong=0, aa=0;
+          for(let j=0;j<h;j++) for(let i=0;i<w;i++){
+            const x=2048+(i+.5-origin.x*dpr)/unit, y=(j+.5-origin.y*dpr)/unit;
+            if(x<1400 || x>2190 || Math.abs(y)>165) continue;
+            const red=pixels[((h-1-j)*w+i)*4], distance=(x-2048-y/4)*unit/Math.hypot(1,.25);
+            if (Math.abs(distance)<1.5) { if(red>1 && red<224) aa++; continue; }
+            const island=Math.min(x-1770,1823-x,y-45,94-y)*unit;
+            if(Math.abs(island)<1.5) continue;
+            if (Math.min(Math.abs(x-1440),Math.abs(x-1456))*unit < 1) continue;
+            const missing=x>=1440&&x<1456, water=distance<0 && !missing && island<0;
+            wet+=water; invalid+=missing; hole+=island>0;
+            wrong+=Math.abs(red-(water?225:0))>1;
+          }
+          resolve(wet>100 && invalid>20 && hole>10 && aa>8 ? wrong : -1);
+        });
+        chartUnderTest.triggerRepaint();
+      }))).toBe(0);
+    }
+    await page.evaluate(()=>chartUnderTest.jumpTo({center:[.3515625,0],zoom:9.4}));
+    await check();
+    await page.evaluate(()=>chartUnderTest.panBy([12.25,-8.5],{duration:0}));
+    await check();
+    await page.setViewportSize({width:413,height:286});
+    await page.evaluate(()=>chartUnderTest.jumpTo({zoom:9.15}));
+    await check();
+  });
 });
 
 test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
