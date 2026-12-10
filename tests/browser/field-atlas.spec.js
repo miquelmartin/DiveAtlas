@@ -263,6 +263,8 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
   await expect(sounding).toHaveText("≈29 m");
   for (const width of [320, 960]) {
     await page.setViewportSize({ width, height: 700 });
+    // The reticle follows CSS layout; MapLibre sizes its canvas in a ResizeObserver.
+    await expect.poll(() => page.evaluate(() => chartUnderTest.getCanvas().clientWidth)).toBe(width);
     await expect(sounding).toBeVisible();
     const box = await sounding.boundingBox();
     expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
