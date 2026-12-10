@@ -202,7 +202,8 @@ test("phone tile status tracks basemap cancellation, leaving the atlas and a fai
     await page.locator(".return-atlas").click();
     await expect(status).toHaveText("Loading map tiles");
   } finally { release("fail"); }
-  await expect(page.locator("#field-chart-status")).toContainText("basemap tiles unavailable");
+  await expect(page.locator("#field-chart-warning")).toContainText("basemap tiles unavailable");
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
   await expect(status).toBeEmpty();
 });
 
@@ -268,6 +269,13 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     expect(box.y).toBeCloseTo(350 + 12, 0);
     expect(await page.evaluate(({ x, y, width, height }) =>
       document.elementFromPoint(x + width / 2, y + height / 2)?.tagName, box)).toBe("CANVAS");
+    const details = page.locator("#field-chart-status");
+    await expect(details).toBeHidden();
+    await expect(page.locator("#field-chart-warning")).toBeHidden();
+    await page.getByRole("link", { name: /Chart details and credits/ }).click();
+    await expect(details).toBeVisible();
+    await expect(details).toContainText("29 m below MSL at centre · NOAA CRM · Southern California v2 · 1″ grid");
+    await page.getByRole("button", { name: "Close settings" }).click();
   }
   // An old, readout-only export must not restore its depth after a camera change.
   try {
@@ -539,9 +547,10 @@ test("world chart restores after context loss; changing account clears the detai
     window.lossUnderTest = gl.getExtension("WEBGL_lose_context");
     lossUnderTest.loseContext();
   });
-  await expect(page.locator("#field-chart-status")).toContainText(
+  await expect(page.locator("#field-chart-warning")).toContainText(
     "WebGL chart interrupted",
   );
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
   await page.evaluate(() => lossUnderTest.restoreContext());
   await expect(page.locator("#field-chart-status")).toContainText(
     "Ocean bathymetry unavailable",
@@ -603,9 +612,10 @@ test("without WebGL2 the logbook, comparison and Settings remain available", asy
     };
   });
   await open(page, 390, 785);
-  await expect(page.locator("#field-chart-status")).toContainText(
+  await expect(page.locator("#field-chart-warning")).toContainText(
     "WebGL 2 chart unavailable",
   );
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
   await expect(page.locator("#field-area")).toBeDisabled();
   await page.locator("#field-find").click();
   await page.locator("#field-rows input").first().check();
@@ -624,14 +634,15 @@ test("a failed tile is not invented land or depth", async ({
     route.abort("internetdisconnected"),
   );
   await open(page, 800, 600, [["Pacific site", -151.5, -16.5]], [0]);
-  await expect(page.locator("#field-chart-status")).toContainText(
+  await expect(page.locator("#field-chart-warning")).toContainText(
     "basemap tiles unavailable",
   );
   await expect(page.locator("#field-chart-status")).toContainText(
     "Ocean bathymetry unavailable",
   );
   await page.context().setOffline(true);
-  await expect(page.locator("#field-chart-status")).toContainText("Offline");
+  await expect(page.locator("#field-chart-warning")).toContainText("Offline");
+  await expect(page.locator("#field-chart-warning")).toBeVisible();
   await expect(page.locator("#field-reticle")).toBeHidden();
 });
 

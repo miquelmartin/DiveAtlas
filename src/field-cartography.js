@@ -378,7 +378,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   });
   const detailFailures = new Map(),
     oceanFailures = new Map();
-  const key = status.parentElement,
+  const warning = document.getElementById("field-chart-warning"),
     reticle = document.getElementById("field-reticle"),
     sounding = document.getElementById("field-sounding");
   function updateStatus() {
@@ -403,11 +403,12 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
       )
     )
       warnings.push("Some bathymetry tiles unavailable");
-    if (!lost && oceanVisible) warnings.push(readout);
+    if (!lost && oceanVisible && readoutAt === "unavailable") warnings.push(readout);
     if (Math.abs(lat) > 84) warnings.push("Mercator chart ends at 85.05° N/S");
-    status.textContent = warnings.filter(Boolean).join(" · ");
-    status.hidden = !status.textContent;
-    key.hidden = status.hidden;
+    const message = warnings.join(" · ");
+    if (warning.textContent !== message) warning.textContent = message;
+    warning.hidden = !message;
+    status.textContent = readout || message || "No centre reading yet.";
     reticle.hidden = lost || !oceanVisible || readoutAt !== "depth";
   }
   const osmLayers = () =>
@@ -514,7 +515,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   map.on("movestart", () => {
     if (resizingBuffer.has(map)) return;
     clearReading();
-    status.hidden = true;
+    updateStatus();
   });
   map.on("webglcontextlost", () => {
     lost = true;

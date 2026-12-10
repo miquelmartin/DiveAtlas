@@ -508,11 +508,11 @@ export function createFieldAtlas(navigate) {
         } catch (error) {
           unavailable = true;
           console.warn("Field Atlas WebGL initialization failed", error);
-          const status = by("chart-status");
-          status.parentElement.hidden = false;
-          status.textContent =
+          const warning = by("chart-warning");
+          warning.textContent =
             "WebGL 2 chart unavailable on this device. Use Find to explore your logbook.";
-          by("depth-title").textContent = "Chart unavailable";
+          warning.hidden = false;
+          by("chart-status").textContent = warning.textContent;
           for (const control of ["plus", "minus", "fit"])
             by(control).disabled = true;
           sync();

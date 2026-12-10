@@ -157,16 +157,16 @@
           <header class="field-brand"><img src="icons/logo-192.png" alt="" width="46" height="46"><div><h1>DiveAtlas</h1><p><strong id="field-count">Loading library…</strong><span id="field-sites"></span></p></div></header>
           <nav class="field-utilities" aria-label="Account and settings">
             <button type="button" id="field-account" aria-label="Account" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1Z"/></svg></button>
-            <button type="button" id="field-settings" aria-label="Settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3 1-1h4l1 2 2 1 2-1 2 3-1 2 1 2 2 1v3l-2 1-1 2 1 2-3 2-2-1-2 1-1 1h-3l-1-2-2-1-2 1-2-3 1-2-1-2-2-1v-3l2-1 1-2-1-2 3-2 2 1z" transform="translate(1 0) scale(.91)"/><circle cx="12" cy="12" r="3.1"/></svg></button>
+            <button type="button" id="field-settings" aria-label="Settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon stroke-linejoin="round" points="10.4,5 10.7,2.8 13.3,2.8 13.6,5 15.8,5.9 17.6,4.6 19.4,6.4 18.1,8.2 19,10.4 21.2,10.7 21.2,13.3 19,13.6 18.1,15.8 19.4,17.6 17.6,19.4 15.8,18.1 13.6,19 13.3,21.2 10.7,21.2 10.4,19 8.2,18.1 6.4,19.4 4.6,17.6 5.9,15.8 5,13.6 2.8,13.3 2.8,10.7 5,10.4 5.9,8.2 4.6,6.4 6.4,4.6 8.2,5.9"/><circle cx="12" cy="12" r="3.2"/></svg></button>
           </nav>
           <div class="field-actions"><button type="button" id="field-find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg>Find dives</button><button type="button" id="field-area"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg><span>Select visible</span> <b>0</b></button></div>
           <button type="button" id="field-notice" hidden></button>
           <section id="field-chooser" class="field-paper" aria-label="Dives at this site" hidden><header><strong></strong><button type="button" aria-label="Close site dives">×</button></header><div></div></section>
           <button type="button" id="field-explore" hidden>Explore <b>0</b> →</button>
           <div class="field-maptools"><button type="button" id="field-plus" aria-label="Zoom in">+</button><button type="button" id="field-minus" aria-label="Zoom out">−</button><button type="button" id="field-fit" aria-label="Fit mapped dives">⌖</button></div>
-          <div class="field-chartkey" hidden><strong id="field-depth-title">World bathymetry</strong><small id="field-chart-status"></small></div>
+          <p id="field-chart-warning" role="status" hidden></p>
           <span id="field-reticle" aria-hidden="true" hidden>+<span id="field-sounding"></span></span>
-          <a id="field-credits" href="https://www.openstreetmap.org/copyright" aria-haspopup="dialog" aria-label="© OpenStreetMap · About and credits">© OpenStreetMap</a>
+          <a id="field-credits" href="https://www.openstreetmap.org/copyright" aria-haspopup="dialog" aria-label="© OpenStreetMap · Chart details and credits" title="Chart details and credits">© OpenStreetMap</a>
         </div>
         <section id="field-picker" class="field-paper" role="dialog" aria-labelledby="field-picker-title" hidden>
           <header><div><button type="button" id="field-picker-back">‹ Atlas</button><small>Dive selection</small><h2 id="field-picker-title">Find dives</h2></div><button type="button" class="field-dismiss" aria-label="Back to atlas">×</button></header>
@@ -313,6 +313,7 @@
         <section class="field-settings-links"><button type="button" id="field-go-maintenance">Library data &amp; backups →</button><button type="button" id="field-go-account">Account &amp; access →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About &amp; credits →</button></section>
       </div>
       <div id="field-about-page" hidden>
+        <section><h3>At map centre</h3><p id="field-chart-status">No centre reading yet.</p></section>
         <section><h3>Map data</h3><p>Coastline, land cover, settlements and roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a>, supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p></section>
         <section><h3>Worldwide ocean grid</h3><p>MapLibre GL displays viewport tiles from <a href="https://doi.org/10.25921/fd45-gt74">NOAA NCEI ETOPO 2022</a> (CC0; 15 arc-seconds, about 460 m north–south; EGM2008). Selected <a href="https://www.ncei.noaa.gov/products/coastal-relief-model">NOAA coastal DEMs</a> refine coverage to 1 or ⅓ arc-second where available. DiveAtlas reprojects and colours the grids and masks land and inland water using OpenStreetMap ocean polygons. This is not a NOAA-endorsed product.</p><p>Zooming closer does not create soundings: the centre shows the source grid and its vertical datum, not a tide-corrected or survey-accuracy depth. Local datums differ. Unshaded water is not zero depth. The Mercator chart stops at 85.05° N/S.</p></section>
         <p><strong>Not for navigation or safety at sea.</strong></p>

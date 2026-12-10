@@ -235,7 +235,7 @@
   color: #213d37;
   border: 0;
 }
-.field-screen .field-chartkey,
+.field-screen #field-chart-warning,
 .field-screen #field-notice {
   position: absolute;
   left: 16px;
@@ -246,13 +246,6 @@
   border: 1px solid var(--rule);
   font-size: 12px;
   box-shadow: 0 6px 24px #0f352c20;
-}
-.field-chartkey strong,
-.field-chartkey small {
-  display: block;
-}
-.field-chartkey small {
-  color: var(--muted);
 }
 #field-reticle {
   position: absolute;
@@ -279,8 +272,7 @@
   text-align: left;
   max-width: min(310px, 80vw);
 }
-.field-screen:has(#field-picker:not([hidden]))
-  :is(#field-notice, .field-chartkey) {
+.field-screen:has(#field-picker:not([hidden])) #field-notice {
   display: none;
 }
 .field-screen .field-pin {
@@ -734,13 +726,10 @@
     max-height: 45%;
     overflow: auto;
   }
-  .field-screen .field-chartkey {
+  .field-screen #field-chart-warning {
     left: 12px;
     max-width: min(162px, 45%);
     padding: 6px 8px;
-  }
-  .field-screen:has(#field-chooser:not([hidden])) .field-chartkey {
-    display: none;
   }
   #field-picker,
   #field-detail {
