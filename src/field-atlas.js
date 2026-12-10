@@ -566,7 +566,15 @@ export function createFieldAtlas(navigate) {
     event.currentTarget.focus();
     openSettings();
   };
-  by("credits").onclick = (event) => {
+  const credits = by("credits");
+  const creditVisibility = () => credits.toggleAttribute("data-page-visible", !document.hidden);
+  creditVisibility();
+  document.addEventListener("visibilitychange", creditVisibility);
+  credits.addEventListener("animationend", () => {
+    credits.hidden = true;
+    document.removeEventListener("visibilitychange", creditVisibility);
+  }, { once: true });
+  credits.onclick = (event) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
       return;
     event.preventDefault();

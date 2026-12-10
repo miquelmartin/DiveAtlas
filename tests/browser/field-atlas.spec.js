@@ -154,13 +154,58 @@ async function checkScaleStatus(page, reduced = false) {
   const previous = grid ?? scale;
   expect(ring.x - previous.x - previous.width).toBeCloseTo(7, 0);
   expect(Math.abs(ring.y + ring.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
-  expect(ring.x + ring.width).toBeLessThan(credits.x);
+  if (credits) expect(ring.x + ring.width).toBeLessThan(credits.x);
   expect(await indicator.evaluate(el => {
     const r = el.getBoundingClientRect();
     return [getComputedStyle(el, "::before").animationName,
       document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName];
   })).toEqual([reduced ? "none" : "field-tiles-spin", "CANVAS"]);
 }
+
+test("the browser title and startup map credit leave permanent licence and chart details in Settings", async ({ page }) => {
+  await page.addInitScript(() => {
+    document.addEventListener("animationend", e => {
+      if (e.target.id === "field-credits") window.creditDuration = e.elapsedTime;
+    });
+  });
+  await open(page, 320, 700);
+  await expect(page).toHaveTitle("Dive Atlas");
+  const credit = page.getByRole("link", { name: /OpenStreetMap contributors · Chart details/ });
+  await expect(credit).toBeVisible();
+  await expect(credit).toHaveText("© OpenStreetMap contributors");
+  await expect(credit).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
+  // An obscured map doesn't use up the credit's five visible seconds.
+  await page.locator("#field-settings").click();
+  await expect(page.locator("#field-settings-dialog")).toBeVisible();
+  await page.waitForTimeout(5150);
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(credit).toBeVisible();
+  await expect(page.locator("#field-credits")).toBeHidden({ timeout: 8000 });
+  expect(await page.evaluate(() => window.creditDuration)).toBeGreaterThanOrEqual(5);
+  await page.locator("#field-settings").click();
+  await page.getByRole("button", { name: "About & credits" }).click();
+  const about = page.locator("#field-about-page");
+  await expect(about.getByRole("link", { name: "OpenStreetMap contributors" })).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
+  await expect(about.getByRole("link", { name: "Open Database License" })).toHaveAttribute("href", "https://opendatacommons.org/licenses/odbl/1-0/");
+  await expect(about.getByRole("link", { name: "VersaTiles" })).toHaveAttribute("href", "https://versatiles.org/");
+  await expect(about.getByRole("heading", { name: "At map centre" })).toBeVisible();
+});
+
+test("startup map credit stays usable while focused and returns focus after keyboard activation", async ({ page }) => {
+  await open(page, 960, 640);
+  const credit = page.locator("#field-credits");
+  await page.locator("#field-fit").focus();
+  await page.keyboard.press("Tab");
+  await expect(credit).toBeFocused();
+  await page.waitForTimeout(5150);
+  await expect(credit).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#field-settings-heading")).toHaveText("About & credits");
+  await page.keyboard.press("Escape");
+  await expect(credit).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(credit).toBeHidden({ timeout: 8000 });
+});
 
 test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
   const release = await holdTile(page, 9);
@@ -278,7 +323,8 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     const details = page.locator("#field-chart-status");
     await expect(details).toBeHidden();
     await expect(page.locator("#field-chart-warning")).toBeHidden();
-    await page.getByRole("link", { name: /Chart details and credits/ }).click();
+    await page.locator("#field-settings").click();
+    await page.getByRole("button", { name: "About & credits" }).click();
     await expect(details).toBeVisible();
     await expect(details).toContainText("29 m below MSL at centre · NOAA CRM · Southern California v2 · 1″ grid");
     await page.getByRole("button", { name: "Close settings" }).click();
@@ -1011,7 +1057,8 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
   await page.getByRole("button", { name: "Back to atlas", exact: true }).click();
   await expect(page.locator("#field-find")).toBeFocused();
   await expect(page.locator("#field-explore")).toBeVisible();
-  await page.locator("#field-credits").click();
+  await page.locator("#field-settings").click();
+  await page.getByRole("button", { name: "About & credits" }).click();
   await expect(page.locator("#field-settings-heading")).toHaveText(
     "About & credits",
   );

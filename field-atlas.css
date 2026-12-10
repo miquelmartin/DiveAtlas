@@ -225,13 +225,22 @@
   right: 16px;
   min-height: 0;
   font:
-    11px/1.3 "Segoe UI",
+    12px/1.3 "Segoe UI",
     sans-serif;
   text-decoration: underline;
   padding: 3px 4px;
   background: #fafbf1eb;
   color: #213d37;
   border: 0;
+  animation: field-credit-display 5s step-end paused;
+}
+@keyframes field-credit-display {
+  from { visibility: visible; }
+  to { visibility: hidden; }
+}
+/* Count only exposed map time. A modal or full-screen picker covers the map. */
+body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-visible]:not(:is(:focus, :hover, :active)) {
+  animation-play-state: running;
 }
 .field-screen #field-chart-warning,
 .field-screen #field-notice {
@@ -757,6 +766,12 @@
   display: none !important;
 }
 @media (max-width: 760px) {
+  .field-screen #field-credits {
+    max-width: 100px;
+    bottom: 4px;
+    line-height: 1.15;
+    text-align: right;
+  }
   .field-brand {
     left: 12px;
     top: 12px;
