@@ -47,12 +47,40 @@
   background: #b0d1c9;
   z-index: 0;
 }
+#field-map .maplibregl-ctrl-bottom-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
 #field-map .maplibregl-ctrl-scale {
   margin: 0 0 14px 16px;
   background: transparent;
   border-color: #264c43;
   color: #193f3b;
   text-shadow: 0 1px 2px white;
+}
+.field-tile-status {
+  margin-bottom: 14px;
+  pointer-events: none;
+}
+.field-tile-status:not(:empty)::before {
+  content: "";
+  display: block;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border: 2px solid #fcfbf2;
+  border-right-color: #264c43;
+  border-bottom-color: #264c43;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-tile-status:not(:empty)::before {
+    animation: field-tiles-spin 0.9s linear infinite;
+  }
+}
+@keyframes field-tiles-spin {
+  to { transform: rotate(1turn); }
 }
 .field-screen button,
 .field-dialog button {

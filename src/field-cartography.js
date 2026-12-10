@@ -151,6 +151,62 @@ function adaptZoomDensity(map) {
   });
 }
 
+function addTileStatus(map) {
+  const status = document.createElement("div");
+  status.className = "field-tile-status";
+  status.setAttribute("role", "status");
+  const message = document.createElement("span");
+  message.className = "visually-hidden";
+  message.textContent = "Loading map tiles";
+  let visible = false, lost = false, frame = 0, timer = 0;
+  const loading = () => visible && !document.hidden && !lost && !map.areTilesLoaded();
+  function update() {
+    if (!loading()) {
+      clearTimeout(timer);
+      timer = 0;
+      message.remove();
+    } else if (!timer && !message.parentNode) {
+      timer = setTimeout(() => {
+        timer = 0;
+        if (loading()) status.append(message);
+      }, 250);
+    }
+  }
+  // Source events arrive in batches as MapLibre adds and drops viewport tiles.
+  // Check its final in-view set once, not every tile, request or animation frame.
+  function tileChanged({ tile }) {
+    if (!tile || frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; update(); });
+  }
+  const events = ["sourcedataloading", "sourcedata", "sourcedataabort", "error"];
+  for (const event of events) map.on(event, tileChanged);
+  const interrupted = () => { lost = true; update(); };
+  const restored = () => { lost = false; update(); };
+  map.on("webglcontextlost", interrupted);
+  map.on("webglcontextrestored", restored);
+  map.on("idle", update);
+  const observer = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    update();
+  });
+  observer.observe(map.getContainer());
+  document.addEventListener("visibilitychange", update);
+  map.addControl({
+    onAdd: () => status,
+    onRemove() {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", update);
+      for (const event of events) map.off(event, tileChanged);
+      map.off("webglcontextlost", interrupted);
+      map.off("webglcontextrestored", restored);
+      map.off("idle", update);
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      status.remove();
+    },
+  }, "bottom-left");
+}
+
 export function chartMap(container) {
   const map = new GLMap({
     container,
@@ -176,6 +232,7 @@ export function chartMap(container) {
   map.scrollZoom.setZoomRate(1 / 65);
   map.scrollZoom.setWheelZoomRate(1 / 210);
   adaptZoomDensity(map);
+  addTileStatus(map);
   map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
   return map;
 }

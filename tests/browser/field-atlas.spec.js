@@ -105,6 +105,99 @@ async function gpuPixel(page) {
   );
 }
 
+// At camera 8.6 the basemap requests z8 and the raster mask z9. Hold just
+// one tile so the other source (and the rest of the viewport) can settle.
+async function holdTile(page, z) {
+  const gate = Promise.withResolvers();
+  let url;
+  await page.route(`https://tiles.versatiles.org/tiles/osm-vector/${z}/**`, async route => {
+    url ??= route.request().url();
+    if (route.request().url() === url && await gate.promise === "fail")
+      return route.fulfill({ status: 503, body: "Tile unavailable" });
+    await route.fallback();
+  });
+  return gate.resolve;
+}
+
+async function jump(page, zoom) {
+  await page.evaluate(z => {
+    chartUnderTest.jumpTo({ center: z === 1 ? [0, 18] : [-35, -2], zoom: z });
+  }, zoom);
+}
+
+async function checkScaleStatus(page, reduced = false) {
+  const indicator = page.locator(".field-tile-status");
+  await expect(indicator).toHaveText("Loading map tiles");
+  await expect(indicator).toHaveRole("status");
+  const [scale, ring, credits] = await Promise.all([
+    page.locator(".maplibregl-ctrl-scale").boundingBox(),
+    indicator.boundingBox(),
+    page.locator("#field-credits").boundingBox(),
+  ]);
+  expect(ring.x - scale.x - scale.width).toBeCloseTo(7, 0);
+  expect(Math.abs(ring.y + ring.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
+  expect(ring.x + ring.width).toBeLessThan(credits.x);
+  expect(await indicator.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return [getComputedStyle(el, "::before").animationName,
+      document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName];
+  })).toEqual([reduced ? "none" : "field-tiles-spin", "CANVAS"]);
+}
+
+test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
+  const release = await holdTile(page, 9);
+  await open(page, 960, 640, [], []);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const status = page.locator(".field-tile-status");
+  await expect(status).toBeEmpty();
+  await status.evaluate(el => {
+    window.tileMessages = [];
+    new MutationObserver(records => {
+      for (const r of records) for (const node of r.addedNodes) tileMessages.push(node.textContent);
+    }).observe(el, { childList: true });
+  });
+  try {
+    await jump(page, 8.6);
+    await checkScaleStatus(page);
+    await page.waitForFunction(() => chartUnderTest.isSourceLoaded("osm"));
+    expect(await page.evaluate(() => chartUnderTest.isSourceLoaded("field-bathymetry"))).toBe(false);
+  } finally { release(); }
+  await page.waitForFunction(() => chartUnderTest.loaded());
+  await expect(status).toBeEmpty();
+  for (const z of [1, 8.6]) {
+    await jump(page, z);
+    await page.waitForFunction(() => chartUnderTest.loaded());
+  }
+  await expect(status).toBeEmpty();
+  expect(await page.evaluate(() => tileMessages)).toEqual(["Loading map tiles"]);
+});
+
+test("phone tile status tracks basemap cancellation, leaving the atlas and a failed tile without motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const release = await holdTile(page, 8);
+  await open(page, 390, 785, [], []);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  const status = page.locator(".field-tile-status");
+  try {
+    await jump(page, 8.6);
+    await checkScaleStatus(page, true);
+    await page.waitForFunction(() => chartUnderTest.isSourceLoaded("field-bathymetry"));
+    expect(await page.evaluate(() => chartUnderTest.isSourceLoaded("osm"))).toBe(false);
+    // The old response is still held; the new (warm) view no longer needs it.
+    await jump(page, 1);
+    await expect(status).toBeEmpty();
+    await jump(page, 8.6);
+    await expect(status).toHaveText("Loading map tiles");
+    await page.locator("#field-settings").click();
+    await page.locator("#field-go-view").click();
+    await expect(status).toBeEmpty();
+    await page.locator(".return-atlas").click();
+    await expect(status).toHaveText("Loading map tiles");
+  } finally { release("fail"); }
+  await expect(page.locator("#field-chart-status")).toContainText("basemap tiles unavailable");
+  await expect(status).toBeEmpty();
+});
+
 test("wheel notches travel farther without amplifying fine trackpad input", async ({
   page,
 }) => {
