@@ -447,10 +447,8 @@
   font-size: 12px;
   padding: 0 6px;
 }
-#field-picker #field-done {
-  margin-left: auto;
-}
 #field-picker #field-open-detail {
+  margin-left: auto;
   background: #f4d396;
 }
 #field-detail {
@@ -770,7 +768,6 @@
     font-weight: 700;
     margin-top: 8px;
   }
-  #field-picker header .field-dismiss,
   #field-detail header button:last-child {
     display: none;
   }

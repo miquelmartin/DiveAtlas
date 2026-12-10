@@ -440,6 +440,11 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
   await expect(page.locator("#field-results-count")).toContainText("12 dives");
   await page.locator("#field-rows input").nth(0).check();
   await page.locator("#field-rows input").nth(1).check();
+  await expect(page.locator("#field-picker footer button")).toHaveText(["Clear", "Explore →"]);
+  await page.getByRole("button", { name: "Back to atlas", exact: true }).press("Enter");
+  await expect(page.locator("#field-find")).toBeFocused();
+  await page.locator("#field-find").press("Enter");
+  await expect(page.locator("#field-picked")).toHaveText("2 selected");
   await page.locator("#field-open-detail").click();
   const panel = page.locator("#field-detail");
   await expect(panel).toContainText("Dive comparison");
@@ -513,7 +518,9 @@ test("phone marker choices keep the map on screen; only explicit Find opens full
     height: 785,
   });
   await page.screenshot({ path: info.outputPath("phone-find.png") });
-  await page.locator("#field-done").click();
+  await page.getByRole("button", { name: "Back to atlas", exact: true }).click();
+  await expect(page.locator("#field-find")).toBeFocused();
+  await expect(page.locator("#field-explore")).toBeVisible();
   await page.locator("#field-credits").click();
   await expect(page.locator("#field-settings-heading")).toHaveText(
     "About & credits",
@@ -622,7 +629,8 @@ test("without WebGL2 the logbook, comparison and Settings remain available", asy
   await page.locator("#field-open-detail").click();
   await expect(page.locator("#field-detail")).toContainText("Depth profile");
   await page.locator("#field-detail-back").click();
-  await page.locator("#field-done").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#field-find")).toBeFocused();
   await page.locator("#field-settings").click();
   await expect(page.locator("#field-go-upload")).toBeVisible();
 });

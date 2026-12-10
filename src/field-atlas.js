@@ -436,7 +436,6 @@ export function createFieldAtlas(navigate) {
   by("query").oninput = sync;
   picker.querySelector(".field-dismiss").onclick = by("picker-back").onclick =
     closePicker;
-  by("done").onclick = closePicker;
   by("area").onclick = () => {
     const ds = visibleGroups().flatMap((g) => g.dives);
     const remove = mobile.matches && ds.every((d) => picks.has(d.id));
