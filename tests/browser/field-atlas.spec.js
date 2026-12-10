@@ -206,6 +206,20 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(sounding).toHaveText("≈100 m");
   await expect(window).toHaveText("20 – 180 m");
   await expect.poll(() => pixels([land])).toEqual([before[2]]);
+  // The 250 m line at x=487.67 brackets 249/252 m. Its lighter sample
+  // saturates in manual mode but sits inside the fitted band. Read the
+  // same antialiased pixel and allow for the subpixel edge coverage.
+  const inkError = async expected => {
+    const [rgb]=await pixels([[487,120]]);
+    return Math.max(...rgb.map((v,i)=>Math.abs(v-expected[i])));
+  };
+  await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
+  await fit.check();
+  await expect(window).toHaveText("10 – 635 m");
+  await expect.poll(()=>inkError([151,197,191])).toBeLessThanOrEqual(4);
+  await fit.uncheck();
+  await set(lo,20); await set(hi,180);
+  await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
   await page.keyboard.press("Escape");
   await expect(layers).toBeFocused();
   await expect(toggle).not.toBeVisible();

@@ -5,11 +5,11 @@ import { serveStatic } from "../../server/static.js";
 import { mockCloud } from "./cloud-api.js";
 
 const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js"];
-const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-cartography.js"];
+const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-contours.js", "/src/field-cartography.js"];
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v52")
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v51")
     .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
-      url === "/index.html" ? '<button id="field-fit-depths">Fit to view</button>' : "/* v52 */")))))));
+      url === "/index.html" ? '<button id="field-fit-depths">Fit to view</button>' : "/* previous fixed contour ink */")))))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 
@@ -45,11 +45,11 @@ for (const upgrade of [false, true]) {
           await caches.open("unrelated-cache");
         });
         await page.waitForFunction(() => navigator.serviceWorker.controller);
-        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v52")).keys())
+        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v51")).keys())
           .map(r => new URL(r.url).pathname).sort())).toEqual([...priorShell].sort());
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v52"))).toBe(false);
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v51"))).toBe(false);
         expect(await page.evaluate(async () => {
           const { CloudCache } = await import("/src/cloud-cache.js");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
@@ -66,7 +66,7 @@ for (const upgrade of [false, true]) {
       });
       expect(assets.filter(p => p.startsWith("/chart/"))).toEqual(["/chart/world-land.json"]);
       expect(assets).toContain("/src/public-chart-cache.js");
-      expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js"]));
+      expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js", "/src/field-contour-worker.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       if (upgrade) {

@@ -26,8 +26,13 @@ centre depth, grid spacing, land mask, or source data.
 fully ocean-covered, valid cells of the same named source and datum. The
 interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m at
 8–9, 100 m at 10–11, 50 m at 12–13, and 20 m from 14. A coarser native grid
-keeps its own interval and cell spacing when enlarged. Every fifth line is
-heavier; sparse labels give metres. Contours stop at holes and source boundaries
+keeps its own interval and cell spacing when enlarged. Bends are rounded within
+valid water; turns that could meet another contour or cross a mask boundary
+retain their original geometry. A single unoutlined stroke is coloured 20%
+towards white from the lighter adjacent water fill. It follows the current
+colour band without retracing the geometry. Ordinary strokes are 1.25 CSS px
+wide; every fifth is 3 CSS px wide, not darker. Sparse labels give metres.
+Contours stop at holes and source boundaries
 and disappear with the source shading beyond mapped detail. They are model
 isolines, not surveyed or navigational soundings.
 

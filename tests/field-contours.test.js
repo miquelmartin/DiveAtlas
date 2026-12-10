@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { bathymetryGrids } from "../src/field-bathymetry.js";
-import { traceContours } from "../src/field-contours.js";
+import { contourGeometry, traceContours } from "../src/field-contours.js";
 
 const monterey = bathymetryGrids.findIndex(g => g.name === "monterey_ca_mhw") + 1;
 function patch() {
@@ -15,7 +15,7 @@ function patch() {
 function segments(tile,z,east) {
   const neighbours = Array(9), lines = [];
   neighbours[4] = tile; neighbours[5] = east;
-  traceContours(neighbours,z,(...line) => lines.push(line));
+  traceContours(neighbours,z,(...line) => lines.push(line.slice(0,6)));
   return lines;
 }
 
@@ -33,10 +33,82 @@ it("interpolates metre crossings at cell centres, including across a loaded tile
   }
 });
 
+it("reconstructs the same rounded crossings on either side of a tile seam and stops at holes", () => {
+  const west=patch(),east=patch(),left=Array(9),right=Array(9);
+  left[4]=right[3]=west; left[5]=right[4]=east;
+  for (let y=80;y<116;y++) for (let x=233;x<278;x++)
+    (x<256?west:east).set(x%256,y,96+1.6*(y-98)+4.8*Math.sin((x-254)*.49));
+  function crossings(tiles, x) {
+    const {segments}=contourGeometry(tiles,14), result=[];
+    for (let i=0;i<segments.length;i+=7) {
+      const [a,b,c,d,shallow,width,source]=segments.subarray(i,i+7);
+      if ((a<x)===(c<x)) continue;
+      result.push({y:b+(d-b)*(x-a)/(c-a),shallow,width,source});
+    }
+    return result.sort((a,b)=>a.y-b.y);
+  }
+  function seam() {
+    const w=crossings(left,256),e=crossings(right,0);
+    expect(w.length).toBe(e.length);
+    w.forEach((v,i)=>{
+      expect(v.y).toBeCloseTo(e[i].y,4);
+      expect([v.shallow,v.width,v.source]).toEqual([e[i].shallow,e[i].width,monterey]);
+    });
+    return w;
+  }
+  const full=seam(), index=full.find(v=>v.width===3);
+  expect(index.shallow).toBeLessThan(100);
+  expect(full.some(v=>v.width===1.25)).toBe(true);
+  const y=Math.floor(index.y);
+  for (let j=y-2;j<=y+2;j++) {
+    west.set(255,j,99,monterey,0);
+    east.set(0,j,99,1);
+  }
+  const clipped=seam();
+  expect(clipped.length).toBe(full.length-1);
+  expect(clipped.some(v=>Math.abs(v.y-y)<3)).toBe(false);
+});
+
 it("uses native centres and rejects even a one-pixel ocean-mask hole between overzoomed samples", () => {
   const tile = patch();
   for (let y=0;y<8;y++) for (let x=0;x<8;x++) tile.set(x,y,x<4 ? 10 : 50);
   expect(segments(tile,16)).toEqual([[3,2,3,6,20,20],[5,2,5,6,40,20]]);
   tile.set(4,4,50,monterey,0);
   expect(segments(tile,16)).toEqual([]);
+});
+
+it("keeps closely spaced, closed 100 m contours separate around two shallow peaks", () => {
+  const tile=patch(), tiles=Array(9);
+  tiles[4]=tile;
+  for (let y=80;y<100;y++) for (let x=80;x<100;x++) {
+    const r=Math.min(Math.hypot(x-86,y-89),Math.hypot(x-93,y-90));
+    tile.set(x,y,Math.min(109,94.25+2*r));
+  }
+  const {segments:mesh}=contourGeometry(tiles,14),nodes=new Map(),edges=[];
+  for (let i=0;i<mesh.length;i+=7) {
+    const a=mesh.slice(i,i+2),b=mesh.slice(i+2,i+4);
+    expect(mesh[i+5]).toBe(3);
+    for (const [p,q] of [[a,b],[b,a]]) {
+      const key=p.toString();
+      if (!nodes.has(key)) nodes.set(key,[]);
+      nodes.get(key).push(q.toString());
+    }
+    edges.push([a,b]);
+  }
+  const det=(a,b,p)=>(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);
+  for (const [a,b] of edges) for (const [c,d] of edges)
+    if (det(a,b,c)*det(a,b,d)<0 && det(c,d,a)*det(c,d,b)<0) throw Error("Rounded contours cross");
+  let rings=0;
+  while (nodes.size) {
+    const first=nodes.keys().next().value;
+    let prev,here=first;
+    do {
+      const next=nodes.get(here);
+      expect(next).toHaveLength(2);
+      nodes.delete(here);
+      [prev,here]=[here,next.find(k=>k!==prev)];
+    } while (here!==first);
+    rings++;
+  }
+  expect(rings).toBe(2);
 });
