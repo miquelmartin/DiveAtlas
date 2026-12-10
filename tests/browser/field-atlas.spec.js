@@ -1263,7 +1263,13 @@ test("the phone crosshair stays visible during a one-finger swipe and its inerti
   try {
     await touch("touchMove", 170);
     await expect(sounding).toHaveText("Last: ≈42 m");
-    for (const x of [140, 110, 75, 35]) await touch("touchMove", x);
+    // Inertia needs separate camera samples, not a burst of touch events
+    // that a slower renderer can coalesce into one drag frame.
+    for (const x of [140, 110, 75, 35]) {
+      await page.evaluate(() => { window.nextDrag = chartUnderTest.once("drag"); });
+      await touch("touchMove", x);
+      await page.evaluate(async () => { await window.nextDrag; });
+    }
   } finally { await touch("touchEnd"); }
   await expect.poll(() => page.evaluate(() => glide.frames)).toBeGreaterThan(0);
   await expect(sounding).toHaveText("≈42 m");
