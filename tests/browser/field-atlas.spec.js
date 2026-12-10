@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
 import { numeric, oceanPolygon, oceanTile } from "../fixtures/ocean-grid.js";
 
@@ -464,27 +464,31 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
       const thumbs = row(15), ink = [];
       for (let x=0; x<bitmap.width; x++) {
         const [r,g,b] = thumbs.subarray(x*4,x*4+3);
-        if (r === g && r === b && r < 215) ink.push(x);
+        if (r === g && r === b && r < 245) ink.push(x);
       }
       const track = row(22).slice(12*4, -12*4);
       const grey = track.every((v,i) => i%4 === 3 || Math.abs(v-track[i-i%4]) <= 1);
       bitmap.close();
-      return { left:ink[0], right:thumbs.length/4-1-ink.at(-1), grey };
+      return { left:ink[0], right:thumbs.length/4-1-ink.at(-1), grey,
+        darkest: Math.min(...track), thumb: thumbs[12*4] };
     }, png.toString("base64"));
     expect(appearance.left).toBeLessThan(8);
     expect(appearance.right).toBeLessThan(8);
     expect(appearance.grey).toBe(true);
+    expect(appearance.darkest).toBeGreaterThan(190);
+    expect(appearance.thumb).toBeGreaterThan(220);
   }
   await menu.screenshot({path:info.outputPath("fit-manual.png")});
   await fit.check();
   await checkFittedRail();
   await expect(window).toHaveText("10 – 635 m");
   await expect.poll(() => pixels([west,[244,120],middle])).toEqual([light,dark,[184,218,202]]);
-  await menu.screenshot({path:info.outputPath("fit-automatic.png")});
+  const cdp = await page.context().newCDPSession(page);
+  const {data:preview} = await cdp.send("Page.captureScreenshot", {clip:{...await menu.boundingBox(), scale:2}});
+  await writeFile(info.outputPath("fit-automatic.png"), Buffer.from(preview,"base64"));
   await page.setViewportSize({ width: 320, height: 568 });
   await expect(window).toHaveText("100 – 635 m");
   await checkFittedRail();
-  const cdp = await page.context().newCDPSession(page);
   const camera = () => page.evaluate(() => [chartUnderTest.getCenter().toArray(),chartUnderTest.getZoom()]);
   const pose = await camera();
   const drag = async (slider, dir) => {

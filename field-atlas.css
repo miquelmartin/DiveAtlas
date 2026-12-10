@@ -317,7 +317,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 .field-band-heading { display: flex; justify-content: space-between; gap: 5px; font-size: 13px; }
 #field-depth-window { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #field-depth-band { position: relative; height: 44px; --thumb: 24px; touch-action: none; }
-#field-depth-band:has(input:disabled) { filter: grayscale(1); }
+#field-depth-band:has(input:disabled) { filter: grayscale(1) contrast(.12) brightness(1.74); }
 #field-depth-band::before, #field-depth-band::after {
   content: ""; position: absolute; top: 17px; height: 10px; border-radius: 6px;
 }
@@ -344,6 +344,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 #field-depth-band input:focus-visible::-moz-range-thumb { background-color: var(--field-accent); }
 #field-depth-band input:disabled::-webkit-slider-thumb { background-color: #9caaa4; pointer-events: none; }
 #field-depth-band input:disabled::-moz-range-thumb { background-color: #9caaa4; pointer-events: none; }
+#field-layer-options hr { margin: 4px 0; border: 0; border-top: 1px solid #aebfb4; }
 #field-layer-options label {
   display: flex;
   align-items: center;
