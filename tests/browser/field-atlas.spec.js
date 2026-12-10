@@ -207,10 +207,11 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(window).toHaveText("20 – 180 m");
   await expect.poll(() => pixels([land])).toEqual([before[2]]);
   // The 250 m line at x=487.67 brackets 249/252 m. Its lighter sample
-  // saturates in manual mode but sits inside the fitted band. Read the
-  // same antialiased pixel and allow for the subpixel edge coverage.
+  // saturates in manual mode but sits inside the fitted band. Sample a
+  // physical pixel inside the sub-CSS-pixel stroke, not a blended edge.
+  await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
   const inkError = async expected => {
-    const [rgb]=await pixels([[487,120]]);
+    const [rgb]=await pixels([[1950,480]]);
     return Math.max(...rgb.map((v,i)=>Math.abs(v-expected[i])));
   };
   await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
@@ -220,6 +221,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await fit.uncheck();
   await set(lo,20); await set(hi,180);
   await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
+  await page.evaluate(() => { chartUnderTest.setPixelRatio(null); });
   await page.keyboard.press("Escape");
   await expect(layers).toBeFocused();
   await expect(toggle).not.toBeVisible();
@@ -352,14 +354,14 @@ test.describe("device-resolution shoreline", () => {
 
 test("zoom restores the same closed contour and its label without changing the sampled tile", async ({ page }) => {
   await mockChartSources(page);
-  const bytes=numeric(-5011), depths=new Float32Array(bytes,0,256*256);
-  for (let y=72;y<=73;y++) for (let x=70;x<=72;x++) depths[y*256+x]=-4992;
+  const bytes=numeric(-5013), depths=new Float32Array(bytes,0,256*256);
+  for (let y=72;y<=73;y++) for (let x=70;x<=71;x++) depths[y*256+x]=-4993;
   await page.route("**/ImageServer/exportImage?*",route=>route.fulfill({
     contentType:"application/octet-stream",body:Buffer.from(bytes),
   }));
   await open(page,320,240,[],[]);
   // Keep the 5,000 m ring at screen centre and stay on XYZ level 3.
-  const centre=[(4+71.5/256)*45-180,
+  const centre=[(4+71/256)*45-180,
     Math.atan(Math.sinh(Math.PI*(1-2*(3+73/256)/8)))*180/Math.PI];
   const go=zoom=>page.evaluate(([center,zoom])=>{chartUnderTest.jumpTo({center,zoom});},[centre,zoom]);
   const lines=enabled=>page.locator("#field-contours").evaluate((el,on)=>{
@@ -374,7 +376,7 @@ test("zoom restores the same closed contour and its label without changing the s
     chartUnderTest.triggerRepaint();
   }));
   await go(3.49);
-  await expect(page.locator("#field-depth-window")).toHaveText("4,992 – 5,011 m");
+  await expect(page.locator("#field-depth-window")).toHaveText("4,993 – 5,013 m");
   const plain=Buffer.from(await frame(),"base64");
   await lines(true);
   // Beyond the ring's footprint, only its metre label can change pixels.
@@ -393,6 +395,52 @@ test("zoom restores the same closed contour and its label without changing the s
   await lines(true);
   await go(3.49);
   await expect.poll(frame).toBe(readable);
+});
+
+test("ordinary and fifth contour strokes keep their CSS widths during zoom", async ({page}) => {
+  await mockChartSources(page);
+  const bytes=numeric(-20), depths=new Float32Array(bytes,0,256*256);
+  for (let i=0;i<depths.length;i++) depths[i]=-20-25*(i%256);
+  await page.route("**/ImageServer/exportImage?*",route=>route.fulfill({
+    contentType:"application/octet-stream",body:Buffer.from(bytes),
+  }));
+  await open(page,320,240,[],[]);
+  // XYZ 3, cell x=179.7 is midway between the 4,000 m and 5,000 m lines.
+  const center=[(4+179.7/256)*45-180,
+    Math.atan(Math.sinh(Math.PI*(1-2*(3+128/256)/8)))*180/Math.PI];
+  await page.evaluate(()=>{ chartUnderTest.setPixelRatio(4); });
+  for (const zoom of [2.75,3.25]) {
+    await page.evaluate(v=>{ chartUnderTest.jumpTo(v); },{center,zoom});
+    const layers=page.locator("#field-layers");
+    if (zoom===2.75) {
+      await expect(page.locator("#field-depth-window")).toContainText(" m");
+      await layers.click();
+      await page.locator("#field-fit-depths").uncheck();
+      // Collapse to the shallow endpoint: the transect is all the same dark water.
+      await page.locator("#field-deep").press("Home");
+      await page.locator("#field-contours").check();
+      await page.keyboard.press("Escape");
+    }
+    const widths=()=>page.evaluate(zoom=>new Promise(resolve=>{
+      chartUnderTest.once("render",()=>{
+        const gl=chartUnderTest.getCanvas().getContext("webgl2"), w=gl.drawingBufferWidth,
+          ratio=w/chartUnderTest.getCanvas().clientWidth, row=new Uint8Array(w*4);
+        gl.readPixels(0,gl.drawingBufferHeight/2,w,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+        resolve([-20,20].map(dx=>{
+          const x=Math.round(w/2+dx*2**(zoom-2)*ratio);
+          let covered=0;
+          for (let i=x-8;i<=x+8;i++) covered+=(row[i*4]-13)/(.2*(255-13));
+          return covered/ratio;
+        }));
+      });
+      chartUnderTest.triggerRepaint();
+    }),zoom);
+    // Allow one framebuffer pixel for antialias coverage where adjacent spans meet.
+    await expect.poll(async()=>{
+      const [ordinary,index]=await widths();
+      return Math.max(Math.abs(ordinary-.625),Math.abs(index-1.5));
+    }).toBeLessThan(.25);
+  }
 });
 
 test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {

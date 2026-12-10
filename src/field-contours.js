@@ -152,7 +152,7 @@ export function contourGeometry(neighbours, z) {
     }
     const a=node(x0,y0), b=node(x1,y1);
     if (a===b) return;
-    const edge={start:a,end:b,id,stride,depth,width:level%(interval*5)===0?3:1.25};
+    const edge={start:a,end:b,id,stride,depth,width:level%(interval*5)===0?1.5:.625};
     a.edges.push(edge); b.edges.push(edge);
     const x=(x0+x1)/2, y=(y0+y1)/2;
     if (x<18 || x>238 || y<12 || y>244) return;

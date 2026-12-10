@@ -57,9 +57,9 @@ it("reconstructs the same rounded crossings on either side of a tile seam and st
     });
     return w;
   }
-  const full=seam(), index=full.find(v=>v.width===3);
+  const full=seam(), index=full.find(v=>v.width===1.5);
   expect(index.shallow).toBeLessThan(100);
-  expect(full.some(v=>v.width===1.25)).toBe(true);
+  expect(full.some(v=>v.width===.625)).toBe(true);
   const y=Math.floor(index.y);
   for (let j=y-2;j<=y+2;j++) {
     west.set(255,j,99,monterey,0);
@@ -94,7 +94,7 @@ it("attaches screen-size fading only to compact wet rings and their own labels",
   const {diameters,labels}=read();
   expect(labels).toHaveLength(2);
   expect(labels[0].diameter).toBeCloseTo(Math.SQRT2);
-  expect(labels[0].width).toBe(3);
+  expect(labels[0].width).toBe(1.5);
   expect(labels[1].diameter).toBe(0);
   expect(diameters).toEqual(new Set([Math.fround(labels[0].diameter),0]));
   // This hole borders the tiny ring but doesn't cut its marching squares.
@@ -115,7 +115,7 @@ it("keeps closely spaced, closed 100 m contours separate around two shallow peak
   const {segments:mesh}=contourGeometry(tiles,14),nodes=new Map(),edges=[];
   for (let i=0;i<mesh.length;i+=8) {
     const a=mesh.slice(i,i+2),b=mesh.slice(i+2,i+4);
-    expect(mesh[i+5]).toBe(3);
+    expect(mesh[i+5]).toBe(1.5);
     for (const [p,q] of [[a,b],[b,a]]) {
       const key=p.toString();
       if (!nodes.has(key)) nodes.set(key,[]);

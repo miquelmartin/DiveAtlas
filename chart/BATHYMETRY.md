@@ -35,8 +35,8 @@ keeps its own interval and cell spacing when enlarged. Bends are rounded within
 valid water; turns that could meet another contour or cross a mask boundary
 retain their original geometry. A single unoutlined stroke is coloured 20%
 towards white from the lighter adjacent water fill. It follows the current
-colour band without retracing the geometry. Ordinary strokes are 1.25 CSS px
-wide; every fifth is 3 CSS px wide, not darker. Sparse labels give metres.
+colour band without retracing the geometry. Ordinary strokes are 0.625 CSS px
+wide; every fifth is 1.5 CSS px wide, not darker. Sparse labels give metres.
 Only small, fully closed loops surrounded by valid water fade with zoom.
 Their conservative on-screen diameter (bounding-box diagonal) minus their
 stroke width leaves an estimated opening: at 2 CSS px or less the loop and
