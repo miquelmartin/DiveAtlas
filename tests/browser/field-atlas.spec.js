@@ -1243,11 +1243,22 @@ test("the phone crosshair stays visible during a one-finger swipe and its inerti
   await jump(page, 8);
   const sounding = page.locator("#field-sounding");
   await expect(sounding).toHaveText("≈42 m");
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const map = chartUnderTest;
+    // Keep the simulated finger speed independent of a software GPU's frame
+    // time. Otherwise the real fling handler correctly treats slow CI as a hold.
+    const {now,setNow,restoreNow} = await import("/vendor/maplibre-gl.mjs");
+    let time = now();
+    setNow(time);
+    const tick = () => setNow(time += 16);
+    map.on("drag",tick);
     let released = false;
     window.glide = { frames: 0, hidden: 0 };
-    map.once("dragend", () => { released = true; });
+    map.once("dragend", () => {
+      released = true;
+      const progress = map.on("render",tick);
+      map.once("moveend", () => { progress.unsubscribe(); map.off("drag",tick); restoreNow(); });
+    });
     map.on("move", () => {
       if (!released) return;
       glide.frames++;
