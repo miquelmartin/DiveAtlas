@@ -1,4 +1,4 @@
-const CACHE_NAME = "diveatlas-shell-v46";
+const CACHE_NAME = "diveatlas-shell-v47";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -20,6 +20,9 @@ const APP_SHELL = [
   "./samples/locations.csv",
   "./icons/logo-192.png",
   "./icons/logo.png",
+  "./icons/logo-maskable.png",
+  "./icons/favicon-16.png",
+  "./icons/favicon-32.png",
   "./images/welcome-dashboard.jpg",
   "./vendor/leaflet.css",
   "./vendor/leaflet.js",

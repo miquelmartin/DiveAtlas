@@ -12,7 +12,9 @@ describe("GitHub Pages and offline shell", () => {
     expect(html).toContain('src="src/app.js"');
     expect(html).toContain('src="src/theme.js"');
     expect(html).toContain('src="icons/logo-192.png"');
-    expect(html).toContain('rel="icon" href="icons/logo-192.png" type="image/png"');
+    for (const size of [16, 32]) {
+      expect(html).toContain(`rel="icon" href="icons/favicon-${size}.png" sizes="${size}x${size}"`);
+    }
     expect(html).toContain("Total dives in library");
     expect(html).not.toContain("No dive data leaves this device");
     expect(
@@ -37,6 +39,12 @@ describe("GitHub Pages and offline shell", () => {
         sizes: "512x512",
         type: "image/png",
         purpose: "any",
+      },
+      {
+        src: "icons/logo-maskable.png",
+        sizes: "512x512",
+        type: "image/png",
+        purpose: "maskable",
       },
     ]);
   });
