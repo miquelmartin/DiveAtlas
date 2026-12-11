@@ -2,7 +2,7 @@ import { Popup } from "../vendor/maplibre-gl.mjs";
 import { sharedCache } from "./field-bathymetry.js";
 import { chartLifetime, publicChartCache } from "./public-chart-cache.js";
 
-const root = new URL("../chart/wreck-dives/v3-20261210/", import.meta.url);
+const root = new URL("../chart/wreck-dives/v4-20261211/", import.meta.url);
 const id = "wreck-dives";
 const layers = ["wreck-dive-pin", "wreck-dive-name"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });
@@ -93,15 +93,21 @@ function inspect(map, popup, sites, event) {
   heading.textContent = p.name;
   node.append(heading);
   const note = document.createElement("div");
-  note.textContent = "Approximate wreck dive site. Not a surveyed hull or entry point; check local access.";
+  note.textContent = "Approximate published wreck position. Not an entry point or evidence of access or dive suitability.";
   if (p.sources.some(s => s.lineage === "osm" && p.sources.some(r => r.catalog === "scubaGuide" && r.url === s.url)))
     note.append(" Both catalogues reference the same OpenStreetMap object.");
   const classification = document.createElement("div");
   classification.textContent = `Type: ${p.types.map(t => t.replaceAll("_", " ")).join(", ")}`;
   node.append(note, classification);
+  if (p.sourceAccess?.length) {
+    const access = document.createElement("div");
+    access.textContent = `Source access tags (not current permission): ${p.sourceAccess.join(", ")}.`;
+    node.append(access);
+  }
   for (const ref of p.sources) {
     const line = document.createElement("div"), publisher = ref.catalog === "scubaGuide" ? "Scuba Guide" : "Submersion";
-    line.textContent = `${publisher} · ${ref.id}${ref.id === p.positionSource ? " (plotted position)" : ""} `;
+    line.textContent = `${publisher} · ${ref.id}${ref.kind === "register" ? " · register" : ""}${ref.id === p.positionSource ? " (plotted position)" : ""} `;
+    if (ref.decision === "excluded") line.append(`Not listed as a dive: ${ref.decisionReason || "publisher decision"}. `);
     for (const [href, label] of [[ref.url, "Source"], [ref.guide, "Researched guide"],
       [ref.listing, "Dive listing"], [ref.website, "Dive reference"]]) {
       if (!href?.startsWith("https://")) continue;
@@ -127,9 +133,9 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
       const saved = await publicChartCache.read(url, decode);
       if (saved.value) return saved;
       s.throwIfAborted();
-      if (!navigator.onLine) throw Error("No saved wreck dive tile");
+      if (!navigator.onLine) throw Error("No saved wreck tile");
       const response = await fetch(url, { signal: s, credentials: "omit", referrerPolicy: "no-referrer" });
-      if (!response.ok) throw Error(`Wreck dive tile unavailable (${response.status})`);
+      if (!response.ok) throw Error(`Wreck tile unavailable (${response.status})`);
       const bytes = await response.arrayBuffer(), value = decode(bytes), fetched = Date.now();
       const storable = !/\b(private|no-store)\b/i.test(response.headers.get("cache-control") ?? "");
       if (storable && !s.aborted) await publicChartCache.write(url, bytes, saved.epoch, fetched);
@@ -171,7 +177,7 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
     }
     const zoom = map.getZoom(), bounds = map.getBounds();
     const keys = zoom < 5 ? visibleTiles(bounds, 60, "overview", available)
-      : visibleTiles(bounds, 5, "points", available);
+      : zoom < 8 ? visibleTiles(bounds, 10, "regional", available) : visibleTiles(bounds, 1, "points", available);
     const next = keys.join(",");
     if (signature === next) return;
     signature = next;

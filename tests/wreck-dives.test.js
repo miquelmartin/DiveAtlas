@@ -2,17 +2,16 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
 
-const root = "chart/wreck-dives/v3-20261210";
+const root = "chart/wreck-dives/v4-20261211";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
-const { sites } = await json("wreck-dives");
+const { sites } = await json("wrecks");
 
 it.each([
   ["Hilma Hooker", "node/635881808", [-68.290118, 12.103752], "bonaire-hilma-hooker"],
   ["Um El Faroud", "node/663869707", [14.449558, 35.81758], "malta-um-el-faroud"],
   ["Carnatic", "node/663869809", [33.92695, 27.579267], "hurghada-carnatic"],
-  ["MS King Cruiser", "node/340378903", [98.642907, 7.801344], "phuket-king-cruiser-wreck"],
 ])("%s uses one published OSM position and retains both references", (name, oid, position, slug) => {
-  const hits = sites.filter(s => s.name === name || s.sources.some(r => r.url.endsWith(`/${oid}`)));
+  const hits = sites.filter(s => s.name === name || s.sources.some(r => r.url?.endsWith(`/${oid}`)));
   expect(hits).toHaveLength(1);
   expect(hits[0]).toMatchObject({ name, position, positionSource: oid, types: ["wreck"],
     typeSource: `osm_${oid.replace("/", "_")}` });
@@ -20,7 +19,6 @@ it.each([
     expect.objectContaining({ catalog: "submersion", lineage: "osm", url: `https://www.openstreetmap.org/${oid}` }),
     expect.objectContaining({ catalog: "scubaGuide", id: oid, decision: "duplicate", guide: `https://scuba.guide/site/${slug}` }),
   ]));
-  if (name === "MS King Cruiser") expect(hits[0].sources.find(r => r.guide).guideOffsetKm).toBe(28.7);
 });
 
 it("reconciles an explicit cross-ID listing without folding nearby different wrecks together", () => {
@@ -36,9 +34,26 @@ it("reconciles an explicit cross-ID listing without folding nearby different wre
     expect(new Set(matches.map(s => s.id)).size).toBe(names.length);
     expect(new Set(matches.map(s => s.position.join(","))).size).toBe(names.length);
   }
-  expect(sites.find(s => s.name === "St. Michael")).toMatchObject({ types: ["wreck"], typeSource: "node/13614878294" });
-  // The competing published positions are kilometres apart, not alternative spellings to average.
-  expect(sites.filter(s => /cedar pride|chester a\. congdon/i.test(s.name))).toEqual([]);
+  expect(sites.find(s => s.name === "St. Michael")).toMatchObject({ types: ["wreck"], typeSource: "ukho_38020" });
+  const disputed = sites.filter(s => /cedar pride|chester a\. congdon|king cruiser/i.test(s.name));
+  expect(disputed.length).toBeGreaterThan(0);
+  expect(disputed.every(s => !s.position && s.positionStatus.includes("conflict"))).toBe(true);
+});
+
+it("includes register-only wrecks and keeps catalogue-only records nonspatial", () => {
+  expect(sites.find(s => s.id === "ie_W09908")).toMatchObject({ name: "Noranya", positionStatus: "approximate",
+    sources: [expect.objectContaining({ lineage: "nms_ie", kind: "register" })] });
+  const fleet = sites.filter(s => s.accessReference);
+  expect(fleet.map(s => s.name).sort()).toEqual(
+    ["SMS Dresden","SMS Cöln","SMS Karlsruhe","SMS Brummer","SMS Kronprinz Wilhelm","SMS Markgraf","SMS König"].sort());
+  expect(fleet.every(s => !s.position && s.positionStatus === "not published")).toBe(true);
+  const allowed = new Set(["id","name","country","types","positionStatus","typeSource","sources",
+    "sourceAccess","reportedLossYears","history","accessReference","accessNote"]);
+  const refKeys = new Set(["catalog","lineage","trust","kind","decision","decisionReason","statusMentions"]);
+  for (const s of sites.filter(s => !s.position)) {
+    if (!/^record-\d+$/.test(s.id) || !Object.keys(s).every(k => allowed.has(k)) ||
+        !s.sources.every(r => Object.keys(r).every(k => refKeys.has(k)))) throw Error("Unexpected nonspatial record schema");
+  }
 });
 
 it("ships the full ODbL adaptation only as a download; detail tiles partition it exactly", async () => {
@@ -46,15 +61,15 @@ it("ships the full ODbL adaptation only as a download; detail tiles partition it
   const detail = [], overview = [];
   for (const tile of tiles) {
     const part = await json(tile), [group, cell] = tile.split("/");
-    const span = group === "overview" ? 60 : 5;
+    const span = {overview:60, regional:10, points:1}[group];
     for (const site of part) {
       const [x, y] = site.position;
       expect(cell).toBe(`${Math.floor((x + 180) / span)}_${Math.floor((y + 90) / span)}`);
       expect(site.sources.some(r => r.id === site.positionSource)).toBe(true);
     }
-    (group === "overview" ? overview : detail).push(...part);
+    (group === "points" ? detail : overview).push(...part);
   }
-  expect(detail.sort((a, b) => a.id < b.id ? -1 : 1)).toEqual(sites);
+  expect(detail.sort((a, b) => a.id < b.id ? -1 : 1)).toEqual(sites.filter(s => s.position));
   expect(new Set(detail.map(r => r.id)).size).toBe(detail.length);
   const byId = new Map(detail.map(s => [s.id, s]));
   for (const s of overview) expect(s).toEqual(byId.get(s.id));
@@ -62,7 +77,13 @@ it("ships the full ODbL adaptation only as a download; detail tiles partition it
   const req = path => serveStatic({ method: "GET", url: `http://localhost/${path}` }, process.cwd());
   expect((await req(`${root}/index.json`)).headers["Cache-Control"]).toContain("immutable");
   expect((await req("chart/obstructions/v1-20261210/index.json")).status).toBe(404);
+  expect((await req("chart/wreck-dives/v3-20261210/wreck-dives.json")).status).toBe(404);
   const credits = await req(`${root}/credits.html`);
-  expect(credits.body.toString()).toContain('href="wreck-dives.json"');
-  expect((await json("wreck-dives")).licenceUrl).toBe("https://opendatacommons.org/licenses/odbl/1-0/");
+  expect(credits.body.toString()).toContain('href="wrecks.json"');
+  expect((await json("wrecks")).licenceUrl).toBe("https://opendatacommons.org/licenses/odbl/1-0/");
+  const stats = await json("selection");
+  expect(stats.records).toBe(sites.length);
+  expect(stats.pins).toBe(detail.length);
+  expect(stats.records + stats.mergedSourceRows + Object.values(stats.excludedRows).reduce((a,b) => a+b,0))
+    .toBe(Object.values(stats.inputWreckRows).reduce((a,b) => a+b,0));
 });

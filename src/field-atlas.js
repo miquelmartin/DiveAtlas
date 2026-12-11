@@ -573,7 +573,7 @@ export function createFieldAtlas(navigate) {
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
   for (const id of ["contours", "landmarks", "wreck-dives"]) {
-    // The Wreck dives switch replaces the old overlay without resetting its local preference.
+    // Keep the original browser preference across wreck catalogue editions.
     const control = by(id), key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
     try {
       const saved = localStorage.getItem(key);

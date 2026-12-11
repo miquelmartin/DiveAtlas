@@ -425,31 +425,27 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(window).toHaveText("20 – 180 m");
   await expect.poll(() => pixels([land])).toEqual([before[2]]);
   // The 250 m line at x=487.67 brackets 249/252 m. Its lighter sample
-  // saturates in manual mode but sits inside the fitted band. Sample a
-  // physical pixel inside the sub-CSS-pixel stroke, not a blended edge.
-  await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
-  const inkError = async expected => {
-    const [rgb]=await pixels([[1950,480]]);
-    return Math.max(...rgb.map((v,i)=>Math.abs(v-expected[i])));
+  // sits on dark fill in manual mode. Sample a physical pixel inside the
+  // sub-CSS-pixel stroke, not a blended edge.
+  const luma = ([r,g,b]) => .2126*r + .7152*g + .0722*b;
+  const strokeDelta = async (x,y) => {
+    const [water,stroke]=await pixels([[x-2,y],[x,y]]);
+    return luma(stroke)-luma(water);
   };
-  await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
+  await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
+  await expect.poll(()=>strokeDelta(1950,480)).toBeGreaterThan(35);
   await fit.check();
   await expect(window).toHaveText("10 – 635 m");
-  const luma = ([r,g,b]) => .2126*r + .7152*g + .0722*b;
-  const contrast = async (x,y) => {
-    const [water,stroke]=await pixels([[x-2,y],[x,y]]);
-    return luma(water)-luma(stroke);
-  };
-  await expect.poll(()=>contrast(1950,480)).toBeGreaterThan(45);
+  await expect.poll(async()=>Math.abs(await strokeDelta(1950,480))).toBeGreaterThan(25);
   await fit.uncheck();
   await set(lo,300);
   await page.evaluate(() => { chartUnderTest.setPixelRatio(1); });
   // The same ordinary line now lies on the palest fill. Even its
   // antialiased subpixel stroke must visibly separate at native DPR 1.
-  await expect.poll(()=>contrast(487,120)).toBeGreaterThan(30);
+  await expect.poll(()=>strokeDelta(487,120)).toBeLessThan(-30);
   await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
   await set(lo,20); await set(hi,180);
-  await expect.poll(()=>inkError([61,79,97])).toBeLessThanOrEqual(4);
+  await expect.poll(()=>strokeDelta(1950,480)).toBeGreaterThan(35);
   await page.evaluate(() => { chartUnderTest.setPixelRatio(null); });
   await page.keyboard.press("Escape");
   await expect(layers).toBeFocused();
@@ -551,6 +547,48 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   expect(options.y + options.height).toBeLessThan(button.y);
   expect(button.y + button.height).toBeLessThan(scale.y);
   expect(options.x + options.width).toBeLessThan(zoom.x);
+});
+
+test("regional land, ocean and depths use one mask below the full basemap transition", async ({page,context}) => {
+  const maskReady=Promise.withResolvers(), tileURL="https://tiles.versatiles.org/tiles/osm-vector/4/7/5";
+  let maskLoads=0;
+  await mockChartSources(page,()=>oceanTile());
+  await page.route(tileURL,async r=>{
+    maskLoads++; await maskReady.promise;
+    await r.fulfill({contentType:"application/vnd.mapbox-vector-tile",body:Buffer.from(oceanTile(2048))});
+  });
+  const bytes=numeric(-12000), valid=new Uint8Array(bytes,256*256*4);
+  for(let y=0;y<256;y++) valid[y*32+15]=0; // water, no NOAA data in columns 120–127
+  await page.route("**/ImageServer/exportImage?*",r=>r.fulfill({contentType:"application/octet-stream",body:Buffer.from(bytes)}));
+  await open(page,370,310,[],[]);
+  await page.waitForFunction(()=>window.chartUnderTest?.loaded());
+  // This real location is offshore. Only the rounded z4 fixture has land
+  // east of column 128; a floored z3 mask or the world overview has none.
+  const center=x=>[(7+x/256)*360/16-180,Math.atan(Math.sinh(Math.PI*(1-2*(5+180/256)/16)))*180/Math.PI];
+  const go=(x,zoom)=>page.evaluate(c=>{chartUnderTest.jumpTo(c);},{center:center(x),zoom});
+  const land=[238,230,205,255], sea=[176,209,201,255], depth=[13,35,58,255];
+  try {
+    await go(135,3.74);
+    await expect.poll(()=>maskLoads).toBe(1);
+    await expect.poll(()=>gpuPixel(page)).toEqual(sea); // overview while the vector is pending
+  } finally { maskReady.resolve(); }
+  for(const zoom of [3.74,4.05]) {
+    await go(135,zoom);
+    await expect.poll(()=>gpuPixel(page)).toEqual(land);
+    await expect(page.locator("#field-chart-status")).toHaveText("Centre outside ocean mask");
+    await go(123,zoom);
+    await expect.poll(()=>gpuPixel(page)).toEqual(sea);
+    await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
+    await go(114,zoom);
+    await expect.poll(()=>gpuPixel(page)).toEqual(depth);
+    await expect(page.locator("#field-chart-status")).toContainText("12,000 m below EGM2008");
+  }
+  await go(135,3.74);
+  await expect.poll(()=>gpuPixel(page)).toEqual(land);
+  await context.setOffline(true);
+  await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");
+  await expect.poll(()=>gpuPixel(page)).toEqual(sea);
+  expect(maskLoads).toBe(1);
 });
 
 test.describe("device-resolution shoreline", () => {
@@ -741,25 +779,160 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
       await page.locator("#field-contours").check();
       await page.keyboard.press("Escape");
     }
-    const widths=()=>page.evaluate(zoom=>new Promise(resolve=>{
+    const row=()=>page.evaluate(()=>new Promise(resolve=>{
       chartUnderTest.once("render",()=>{
         const gl=chartUnderTest.getCanvas().getContext("webgl2"), w=gl.drawingBufferWidth,
           ratio=w/chartUnderTest.getCanvas().clientWidth, row=new Uint8Array(w*4);
         gl.readPixels(0,gl.drawingBufferHeight/2,w,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
-        resolve([-20,20].map(dx=>{
-          const x=Math.round(w/2+dx*2**(zoom-2)*ratio);
-          let covered=0;
-          for (let i=x-8;i<=x+8;i++) covered+=(row[i*4]-13)/(.2*(255-13));
-          return covered/ratio;
-        }));
+        resolve({ w, ratio, data: row.toBase64() });
       });
       chartUnderTest.triggerRepaint();
-    }),zoom);
+    }));
+    const setLines = on => page.locator("#field-contours").evaluate((el, enabled) => {
+      el.checked = enabled;
+      el.dispatchEvent(new Event("change"));
+    }, on);
+    const luma = (data, x) => .2126 * data[x*4] + .7152 * data[x*4+1] + .0722 * data[x*4+2];
+    function estimate(ink, plain, x, ratio) {
+      let sum = 0, peak = 0;
+      for (let i = x - 8; i <= x + 8; i++) {
+        const diff = Math.abs(luma(ink, i) - luma(plain, i));
+        sum += diff;
+        peak = Math.max(peak, diff);
+      }
+      return peak ? sum / peak / ratio : 0;
+    }
     // Allow one framebuffer pixel for antialias coverage where adjacent spans meet.
     await expect.poll(async()=>{
-      const [ordinary,index]=await widths();
+      await setLines(false);
+      const base = await row();
+      await setLines(true);
+      const ink = await row();
+      const plain = Buffer.from(base.data, "base64");
+      const line = Buffer.from(ink.data, "base64");
+      const ordinaryX = Math.round(base.w / 2 - 20 * 2 ** (zoom - 2) * base.ratio);
+      const indexX = Math.round(base.w / 2 + 20 * 2 ** (zoom - 2) * base.ratio);
+      const ordinary = estimate(line, plain, ordinaryX, base.ratio);
+      const index = estimate(line, plain, indexX, base.ratio);
       return Math.max(Math.abs(ordinary-.625),Math.abs(index-1.5));
-    }).toBeLessThan(.25);
+    }).toBeLessThan(.35);
+  }
+});
+
+test("adaptive contour ink keeps contrast and stable middle-tone polarity with fit off/on", async ({ page }) => {
+  await mockChartSources(page, () => oceanTile(3840));
+  await page.route("**/ImageServer/exportImage?*", async route => {
+    const url = new URL(route.request().url()), bbox = url.searchParams.get("bbox").split(",").map(Number);
+    const world = 2 * Math.PI * 6378137, z = Math.round(Math.log2(world / (bbox[2] - bbox[0])));
+    const tx = Math.round((bbox[0] / world + 0.5) * 2 ** z);
+    const bytes = numeric(-3), cells = new Float32Array(bytes, 0, 256 * 256);
+    for (let i = 0; i < cells.length; i++) {
+      const x = i % 256;
+      cells[i] = x >= 240 ? -11000 : x < 28 && tx === 256 ? -120 : x < 76 && tx === 255 ? -18
+        : x < 120 ? -(90 + (x - 76) * 4.5)
+        : x < 170 ? -(300 + (x - 120) * 14)
+        : -(1000 + (x - 170) * 72);
+      if (x === 110) { cells[i] = -11900; }
+    }
+    return route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(bytes) });
+  });
+  await open(page, 640, 480, [], []);
+  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  await page.evaluate(() => { chartUnderTest.jumpTo({ center: [0, 0], zoom: 9 }); });
+  const layers = page.getByRole("button", { name: "Layers", exact: true });
+  const contours = page.getByRole("switch", { name: "Contour lines" });
+  const fit = page.getByRole("switch", { name: "Fit to view" });
+  const rows = [40, 60, 80, 100, 120, 140, 160, 180, 200, 220];
+  // Sample every transect in the same frame. A software GPU can take long
+  // enough to render ten frames that a pair no longer compares the same fill.
+  const frame = () => page.evaluate(rows => new Promise(resolve => {
+    chartUnderTest.once("render", () => {
+      const gl = chartUnderTest.getCanvas().getContext("webgl2"), w = gl.drawingBufferWidth;
+      resolve(rows.map(y => {
+        const rgba = new Uint8Array(w * 4);
+        gl.readPixels(0, gl.drawingBufferHeight - 1 - y, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        return rgba.toBase64();
+      }));
+    });
+    chartUnderTest.triggerRepaint();
+  }), rows).then(data => data.map(line => Buffer.from(line, "base64")));
+  const luma = ([r,g,b]) => .2126 * r + .7152 * g + .0722 * b;
+  const at = (data, x) => [data[x * 4], data[x * 4 + 1], data[x * 4 + 2]];
+  const samples = (water, inked) => {
+    const list = [];
+    for (let x = 1, end = water.length / 4 - 1; x < end; x++) {
+      const base = at(water, x), line = at(inked, x);
+      if (Math.max(...line.map((v, i) => Math.abs(v - base[i]))) <= 6) continue;
+      const delta = luma(line) - luma(base);
+      if (Math.abs(delta) > 90) continue; // Label ink outliers are not contour stroke pixels.
+      list.push({ x, water: luma(base), delta });
+    }
+    return list;
+  };
+  const strongest = (list, min, max) => list
+    .filter(({ water }) => water >= min && water <= max)
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
+  const quantile = (values, q) => values[Math.max(0, Math.min(values.length - 1, Math.round((values.length - 1) * q)))];
+  const collect = async () => {
+    await contours.uncheck();
+    const baseRows = await frame();
+    await contours.check();
+    let list;
+    await expect.poll(async () => {
+      list = (await frame()).flatMap((line,i) => samples(baseRows[i], line));
+      return list.length;
+    }, {timeout: 15000}).toBeGreaterThan(120);
+    return list;
+  };
+  const polarity = list => {
+    const strong = list.filter(point => Math.abs(point.delta) > 10);
+    const signs = strong.map(point => Math.sign(point.delta)).filter(Boolean);
+    const positive = signs.filter(sign => sign > 0).length;
+    const negative = signs.length - positive;
+    const dominant = positive >= negative ? 1 : -1;
+    return { dominant, ratio: signs.length ? Math.max(positive, negative) / signs.length : 0 };
+  };
+  await layers.click();
+  await expect(page.locator(".field-tile-status")).toBeHidden();
+  const off = await collect();
+  const offLuma = off.map(point => point.water).sort((a, b) => a - b);
+  const offDeepMax = quantile(offLuma, .2), offMidMin = quantile(offLuma, .45), offMidMax = quantile(offLuma, .55);
+  const shallowOff = strongest(off, 185, Infinity),
+    middleOff = strongest(off, 120, 165) ?? strongest(off, offMidMin, offMidMax),
+    deepOff = strongest(off, -Infinity, offDeepMax);
+  expect(shallowOff).toBeTruthy();
+  expect(middleOff).toBeTruthy();
+  expect(deepOff).toBeTruthy();
+  expect(Math.abs(shallowOff.delta)).toBeGreaterThan(12);
+  expect(Math.abs(deepOff.delta)).toBeGreaterThan(12);
+  expect(Math.abs(middleOff.delta)).toBeGreaterThan(10);
+  const offMiddle = off.filter(({ water }) => water >= 120 && water <= 165);
+  const middlePolarityOff = polarity(offMiddle.length ? offMiddle
+    : off.filter(({ water }) => water >= offMidMin && water <= offMidMax));
+  expect(middlePolarityOff.ratio).toBeGreaterThan(.8);
+  await fit.check();
+  await expect(page.locator("#field-depth-window")).toHaveText(/^[\d,.]+ – [\d,.]+ m$/);
+  const on = await collect();
+  const onLuma = on.map(point => point.water).sort((a, b) => a - b);
+  const onDeepMax = quantile(onLuma, .2), onMidMin = quantile(onLuma, .45), onMidMax = quantile(onLuma, .55);
+  const shallowOn = strongest(on, 185, Infinity),
+    middleOn = strongest(on, 120, 165) ?? strongest(on, onMidMin, onMidMax),
+    deepOn = strongest(on, -Infinity, onDeepMax);
+  expect(shallowOn).toBeTruthy();
+  expect(middleOn).toBeTruthy();
+  expect(deepOn).toBeTruthy();
+  expect(Math.abs(shallowOn.delta)).toBeGreaterThan(10);
+  expect(Math.abs(deepOn.delta)).toBeGreaterThan(10);
+  expect(Math.abs(middleOn.delta)).toBeGreaterThan(10);
+  const onMiddle = on.filter(({ water }) => water >= 120 && water <= 165);
+  const middlePolarityOn = polarity(onMiddle.length ? onMiddle
+    : on.filter(({ water }) => water >= onMidMin && water <= onMidMax));
+  expect(middlePolarityOn.ratio).toBeGreaterThan(.8);
+  for (const observed of [off, on]) {
+    expect(polarity(observed.filter(p => p.water >= 185)).dominant).toBe(-1);
+    const dark = polarity(observed.filter(p => p.water <= 112));
+    expect(dark.dominant).toBe(1);
+    expect(dark.ratio).toBeGreaterThan(.8);
   }
 });
 

@@ -117,6 +117,7 @@ function programFor(gl) {
       flat in vec2 delta;
       flat in vec4 stroke;
       out vec4 colour;
+      const vec3 luma = vec3(.2126,.7152,.0722);
       float ringOpacity(float diameter, float width) {
         return diameter == 0. ? 1. : smoothstep(2.,6.,diameter*cssScale-width);
       }
@@ -196,10 +197,27 @@ function programFor(gl) {
           float u = clamp(dot(offset,delta)/max(dot(delta,delta),1e-14),0.,1.);
           float distance = length(offset-u*delta);
           float alpha = clamp(.5+(stroke.y*.5-distance)/pixel,0.,1.) * wet * ringOpacity(stroke.w,stroke.y);
-          vec3 fill = water(depth), line = mix(water(stroke.x),vec3(1.),.2);
-          // A white tint almost disappears on pale water, especially at subpixel widths.
-          const vec3 luma = vec3(.2126,.7152,.0722);
-          if (dot(fill,luma) > .55 && abs(dot(line-fill,luma)) < .09) line = fill*.62;
+          vec3 fill = water(depth);
+          // Choose the lighter or darker contour ink by post-blend contrast
+          // against this fragment's current depth fill. In near ties, anchor to
+          // the contour sample's own fill luma so neighbouring middle tones
+          // keep a stable polarity instead of flickering between both inks.
+          const vec3 darkInk = vec3(33.,84.,97.) / 255.;
+          const vec3 lightInk = vec3(201.,230.,214.) / 255.;
+          const float baseOpacity = .30;
+          float darkContrast = abs(dot(mix(fill,darkInk,baseOpacity)-fill,luma));
+          float lightContrast = abs(dot(mix(fill,lightInk,baseOpacity)-fill,luma));
+          float fillLuma = dot(fill,luma), sampleLuma = dot(water(stroke.x),luma);
+          float chooseLight = fillLuma <= .44 ? 1. : fillLuma >= .56 ? 0. : float(sampleLuma < .5);
+          float preferredContrast = mix(darkContrast, lightContrast, chooseLight);
+          float alternateContrast = mix(lightContrast, darkContrast, chooseLight);
+          // Keep the intended dark-on-pale / light-on-dark polarity unless the
+          // opposite blend has substantially better contrast at this fragment.
+          if (alternateContrast > preferredContrast + .05) chooseLight = 1. - chooseLight;
+          vec3 ink = mix(darkInk, lightInk, chooseLight);
+          float chosenContrast = mix(darkContrast, lightContrast, chooseLight);
+          float opacity = baseOpacity + clamp((.11 - chosenContrast) * 2.2, 0., .2);
+          vec3 line = mix(fill, ink, opacity);
           colour = vec4(line*alpha,alpha);
         } else if (pass == 2) {
           // Each label is confined to its own half of the two-anchor texture.

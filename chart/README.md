@@ -6,6 +6,8 @@ Basemap place labels follow the browser's preferred languages in order, falling 
 
 The map shows the linked OpenStreetMap credit for at least five visible seconds at startup. **Settings → About & credits** always includes the contributors, licence, tile provider and chart details. See the [OSMF interactive map guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines#Interactive_maps) and [VersaTiles terms](https://versatiles.org/terms/).
 
+At regional camera zooms **2 to below 4**, the online map paints land and sea from the same Shortbread ocean polygons used to clip the depth colours. This brings bays, islands and headlands into the continental view without showing roads or labels, increasing NOAA resolution, or requesting finer child tiles. Regional and depth tiles both round the camera zoom to the nearest XYZ level. The land silhouette can appear before the depth grid arrives. Zoom 4 and above keeps the detailed vector basemap; the bundled Natural Earth overview remains underneath and is the offline fallback.
+
 ### Optional undersea landmarks
 
 IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.gebco.net/data-products/undersea-feature-names). SCUFN maintains the names; GEBCO links to the [official NOAA/IHO DCDB FeatureServer](https://services2.arcgis.com/C8EMgrsFcRFL6LrL/arcgis/rest/services/Undersea_Features/FeatureServer). Its [item terms](https://noaa.maps.arcgis.com/home/item.html?id=f09d579c68b84c5184fef1ac69ea7b24) request the citation above when reproducing the data in products. The Gazetteer is not DiveAtlas code or the GEBCO bathymetric grid.
@@ -14,13 +16,17 @@ IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.g
 
 Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line) or z2 (400 km). Other ridges and broad features enter at z4, seamounts and canyons at z6, smaller features at z7. MapLibre suppresses colliding names, including conflicts with basemap place labels. Only the switch requests the worldwide file, from DiveAtlas; it is not precached with the shell and does not require the Gazetteer service at runtime.
 
-### Optional wreck dives
+### Optional wrecks
 
-The [wreck dive database](wreck-dives/v3-20261210/credits.html) contains named wreck dive sites with approximate published coordinates, not chart obstructions, area counts or private logbook sites. The index lists populated tiles only. Below zoom 5, overview tiles contain a sparse selection of actual sites; detail tiles contain every accepted site in their 5° region. The complete downloadable database is never fetched by the map. To rebuild with Python 3.10+, run `python scripts/build-wreck-dives.py <submersion-open.json> <scuba-guide.csv>` using the two credited input snapshots. The builder checks their SHA-256 fingerprints before applying the reviewed identities, exclusions and duplicate rules.
+The [general wreck catalogue](wreck-dives/v4-20261211/credits.html) includes register-only and unnamed wreck records, whether or not they are dive sites. The map only shows records with a publishable point. An index lists populated tiles only. Below zoom 5, 60° overview tiles sample one actual position per 20° cell. Zooms 5–7 use 10° regional tiles with one pin per 2° cell; at zoom 8 and above, 1° detail tiles contain all mapped wrecks in view. No tile contains a synthetic centroid, unlocated record, or private logbook site. The map never fetches the complete download.
+
+Run `python scripts/build-wreck-dives.py <submersion-open.json> <scuba-guide.csv>` with the two credited snapshots. SHA-256 pins guard against publisher changes. A wreck designation is not enough for equipment, infrastructure, general obstructions or artificial-reef material to become wrecks. Dive-directory decisions such as visible at high tide do not invalidate a vessel. The build groups shared OSM/Wikidata identities and corroborated aliases, never averages coordinates, and withholds materially conflicting positions. Formerly reviewed identities help with pin eligibility, not catalogue admission. Additional pins need positive vessel-role evidence; uncertain, restricted and sensitive records have no spatial representation or feature URLs. Unidentified observations can still describe the same physical wreck.
 
 `types` preserves the full ordered array from Submersion whenever a site has a Submersion record. Only Scuba Guide-only records use `[kind]`. `typeSource` identifies the classification record; `positionSource` independently identifies the plotted coordinate record. Neither field adds candidates or changes duplicate matching.
 
-Each site gets one map symbol: a sinking ocean liner for wrecks, a masonry bridge for built or excavated sites, or a rocky ridge for natural sites, in that priority order. All 171 sites in this edition are wrecks, so only the liner appears on the map.
+Each mapped wreck gets the sinking ocean liner. It is not a promise of diving access, acceptable risk or survey accuracy.
+
+**Scapa Flow, Orkney:** The catalogue includes the seven German fleet wrecks by name, not position. The [local historic wreck guide](https://scapaflowwrecks.com/wrecks/) identifies all seven as scheduled monuments. Under the [Orkney Harbour Authority dive permit](https://www.orkneyharbours.com/documents/dive-permit-request), a recreational permit includes owner permission for **Brummer, Dresden and Cöln**. For **Karlsruhe, Kronprinz Wilhelm, Markgraf and König**, separate owner permission is required. These references do not grant permission to an individual diver.
 
 Run `python tests/test_wreck_dives.py` to check the builder's classification precedence, including multi-type inputs not present in the screened release.
 

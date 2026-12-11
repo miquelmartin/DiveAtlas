@@ -39,11 +39,12 @@ interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m a
 8–9, 100 m at 10–11, 50 m at 12–13, and 20 m from 14. A coarser native grid
 keeps its own interval and cell spacing when enlarged. Bends are rounded within
 valid water; turns that could meet another contour or cross a mask boundary
-retain their original geometry. A single unoutlined stroke is coloured 20%
-towards white from the lighter adjacent water fill. On light water (above 55%
-of the sRGB luma scale), if that tint differs from the local fill by less
-than 9% of the scale, the stroke uses the fill darkened by 38% instead.
-Both follow the current colour band without retracing the geometry. Ordinary
+retain their original geometry. A single unoutlined stroke starts around 30%
+opacity and chooses between a deeper teal ink and a pale seafoam ink by which
+post-blend result contrasts more against the **actual local** depth fill. In
+near-tie middle tones, contour-sample luma keeps the chosen light/dark polarity
+stable so nearby fragments do not flicker between both inks. The chosen blend
+follows the current colour band without retracing geometry. Ordinary
 strokes are 0.625 CSS px wide; every fifth is 1.5 CSS px wide, not darker.
 Sparse labels give metres.
 Only small, fully closed loops surrounded by valid water fade with zoom.

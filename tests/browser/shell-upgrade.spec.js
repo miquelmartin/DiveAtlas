@@ -139,7 +139,7 @@ for (const upgrade of [false, true]) {
       await expect(page.getByRole("slider", { name: "Shallow colour limit" })).toBeVisible();
       await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
       await expect(page.getByRole("switch", { name: "Undersea landmarks" })).not.toBeChecked();
-      await expect(page.getByRole("switch", { name: "Wreck dives" })).not.toBeChecked();
+      await expect(page.getByRole("switch", { name: "Wrecks", exact: true })).not.toBeChecked();
       expect(requests.some(p => p.startsWith("/chart/wreck-dives/"))).toBe(false);
       expect(requests).not.toContain("/chart/undersea-landmarks.json");
       expect(requests.some(p => p.startsWith("/chart/obstructions/"))).toBe(false);
