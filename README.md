@@ -115,7 +115,7 @@ Only explicitly listed public shell assets and locally vendored dependencies are
 
 The website and protected cloud API are hosted together on Linux Azure Functions Flex Consumption at `dive.miquelmartin.org`. [Azure Functions operations](infra/README.md) covers provisioning, explicit owner configuration, Microsoft app registration, private storage, manual DNS prerequisites and the frontend API.
 
-Every `main` push verifies the release contents or reuses matching trusted verification. Deployment remains manual, from `main`, through the protected `production` environment and Azure OIDC. [Release verification and deployment](infra/README.md#code-deployment) describes when matching checks can be reused. No automatic GitHub Pages publication remains. Hosting creation alone does not configure sign-in, publish the integrated application, or bind the custom domain.
+Every `main` push verifies the release contents or reuses matching trusted verification. A known failed check blocks release until a fix or a deliberate full **Verify DiveAtlas** run on `main`; an older green PR cannot override it. Deployment remains manual, from `main`, through the protected `production` environment and Azure OIDC. [Release verification and deployment](infra/README.md#code-deployment) describes the gate. No automatic GitHub Pages publication remains. Hosting creation alone does not configure sign-in, publish the integrated application, or bind the custom domain.
 
 ## UDDF support and limitations
 

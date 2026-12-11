@@ -186,6 +186,15 @@ test path on `main`. The first rollout bootstraps this way. An explicit
 **Verify DiveAtlas** dispatch always runs the full suite. No rule requiring PR
 checks or preventing direct pushes is assumed.
 
+**A known failed verification is not missing evidence.** A failed or timed-out
+check for the release commit or its matching PR merge tree blocks reuse and
+deployment. Neither an older green run nor retrying the deploy workflow clears
+it. Investigate the failure; fix the code if needed. To deliberately re-verify
+the same contents, dispatch **Verify DiveAtlas** on `main`. A full check that
+starts after the failure and passes clears it. The gate considers prior job
+attempts as well as separate runs; a deployment or smoke-test failure alone
+is not a failed test of the source tree.
+
 To release, manually run **Deploy Azure Functions** from `main`. Its read-only
 verification job targets the dispatch SHA, not a moving branch. It reuses a
 successful verification job for that exact SHA from a `main` push, full
@@ -197,7 +206,10 @@ run may cost another full check, but cannot authorize a skip.
 Only the separate `production` job has the Azure OIDC permission. After approval,
 it packages the same commit using the explicit public asset allowlist, installs
 production dependencies, verifies the configured Azure target, deploys to Flex,
-and checks anonymous `/api/session` on the live origin. It neither downloads a
+and checks anonymous `/api/session` on the live origin. Immediately before
+upload it rechecks the main verification history, without running tests: a
+new failure during approval or inability to read that history stops the upload.
+It neither downloads a
 PR build nor installs Chromium or development dependencies.
 No development tests, samples containing private data, source checkouts,
 `.env`, local settings, or deployment credentials are included by the packager;

@@ -7,7 +7,8 @@ const repo = "owner/DiveAtlas", repoId = 12;
 function fixture() {
   const pr = { number: 7, merged_at: "today", merge_commit_sha: release, base: { ref: "main", repo: { id: repoId } },
     head: { sha: head, repo: { id: repoId } } };
-  const job = { name: `Verify / Test ${tested}`, status: "completed", conclusion: "success" };
+  const job = { name: `Verify / Test ${tested}`, status: "completed", conclusion: "success", run_attempt: 2,
+    started_at: "2026-01-01T10:00:00Z", completed_at: "2026-01-01T10:04:00Z" };
   function run(id, event, headSha, checked, ref, file = "verify") {
     return { id, event, head_sha: headSha, head_branch: event === "pull_request" ? "topic" : "main",
       repository: { id: repoId }, head_repository: { id: repoId }, path: `.github/workflows/${file}.yml`,
@@ -18,9 +19,17 @@ function fixture() {
   const mainRun = run(2, "push", base, base, "refs/heads/main");
   const deployRun = run(3, "workflow_dispatch", release, release, "refs/heads/main", "deploy");
   const commit = { sha: tested, tree: { sha: tree }, parents: [{ sha: base }, { sha: head }] };
-  const state = { runs: [prRun, mainRun], pr, prRun, mainRun, deployRun, commit, job, changedPolicy: "" };
+  const jobs = { 1: [job], 2: [{ ...job, name: `Verify / Test ${base}` }], 3: [{ ...job, name: `Verify / Test ${release}` }] };
+  const state = { runs: [prRun, mainRun], pr, prRun, mainRun, deployRun, commit, job, jobs, changedPolicy: "" };
+  function addMain(id, trigger, conclusion, hour) {
+    const r = run(id, trigger, release, release, "refs/heads/main");
+    r.conclusion = conclusion;
+    r.updated_at = `2026-01-01T${hour}:04:00Z`;
+    state.runs.push(r);
+    jobs[id] = [{ ...jobs[3][0], conclusion, started_at: `2026-01-01T${hour}:00:00Z`, completed_at: `2026-01-01T${hour}:04:00Z` }];
+  }
   const input = {
-    repo, repoId, sha: release, runId: 99, event: "push", before: base, forced: "false",
+    repo, repoId, sha: release, runId: 99, attempt: 2, event: "push", before: base, forced: "false",
     git: (...args) => {
       if (args[0] === "diff") return state.changedPolicy;
       return { "HEAD^1": base, "HEAD^{tree}": tree }[args[1]];
@@ -28,10 +37,10 @@ function fixture() {
     api: path => {
       const { pathname, searchParams } = new URL(path, "https://example.test/");
       if (pathname === `/commits/${release}/pulls`) return [pr];
+      if (pathname === `/commits/${base}/pulls`) return [];
       if (pathname === `/git/commits/${tested}`) return commit;
-      if (pathname === "/actions/runs/1/attempts/2/jobs") return { jobs: [job] };
-      if (pathname === "/actions/runs/2/attempts/2/jobs") return { jobs: [{ status: "completed", conclusion: "success", name: `Verify / Test ${base}` }] };
-      if (pathname === "/actions/runs/3/attempts/2/jobs") return { jobs: [{ status: "completed", conclusion: "success", name: `Verify / Test ${release}` }] };
+      const match = pathname.match(/^\/actions\/runs\/(\d+)\/jobs$/);
+      if (match && searchParams.get("filter") === "all") return { jobs: jobs[match[1]] };
       if (pathname.startsWith("/actions/workflows/")) return {
         workflow_runs: state.runs.filter(r => pathname === `/actions/workflows/${r.path.split("/").pop()}/runs` &&
           r.event === searchParams.get("event") && r.head_sha === searchParams.get("head_sha")),
@@ -39,7 +48,7 @@ function fixture() {
       throw new Error(`Unexpected request: ${path}`);
     },
   };
-  return { ...state, state, input };
+  return { ...state, state, input, addMain };
 }
 
 describe("release verification receipts", () => {
@@ -80,6 +89,58 @@ describe("release verification receipts", () => {
     expect(findProof(f.input)).toBeUndefined();
   });
 
+  it("blocks a green PR and older main checks after main fails; only a later explicit full main check clears it", () => {
+    const f = fixture();
+    f.addMain(4, "workflow_dispatch", "success", 11);
+    f.addMain(5, "push", "failure", 12);
+    f.addMain(6, "push", "success", 13);
+    for (const event of ["push", "workflow_dispatch"]) {
+      expect(() => findProof({ ...f.input, event })).toThrow("Verification failed in run 5");
+    }
+    expect(() => findProof({ ...f.input, beforeUpload: true })).toThrow("Verification failed in run 5");
+    f.addMain(7, "workflow_dispatch", "success", 14);
+    expect(findProof(f.input)).toContain("run 7");
+  });
+
+  it("honors failed attempts on the exact PR merge tree even when main once passed", () => {
+    const f = fixture();
+    f.addMain(4, "workflow_dispatch", "success", 11);
+    f.jobs[1].push({ ...f.job, run_attempt: 3, completed_at: "2026-01-01T12:04:00Z", conclusion: "failure" });
+    expect(() => findProof(f.input)).toThrow("Verification failed in run 1");
+    f.commit.tree.sha = head;
+    expect(findProof(f.input)).toContain("main verification");
+  });
+
+  it("re-running deploy cannot hide a prior failed attempt of the same run", () => {
+    const f = fixture();
+    f.runs.push(f.deployRun);
+    Object.assign(f.input, { runId: 3, attempt: 3, event: "workflow_dispatch" });
+    f.jobs[3][0].conclusion = "timed_out";
+    expect(() => findProof(f.input)).toThrow("Verification failed in run 3");
+  });
+
+  it("does not turn a trusted failed Verify run into an automatic retry if job details are unavailable", () => {
+    const f = fixture();
+    f.addMain(4, "push", "failure", 12);
+    const api = f.input.api;
+    f.input.api = path => {
+      if (path.startsWith("actions/runs/4/jobs?")) throw new Error("unavailable");
+      return api(path);
+    };
+    expect(() => findProof(f.input)).toThrow("Verification failed in run 4");
+  });
+
+  it("uses a legacy exact-main push failure only as a veto, never a legacy green as proof", () => {
+    const f = fixture();
+    f.input.event = "workflow_dispatch";
+    f.addMain(4, "push", "failure", 12);
+    const legacy = f.runs.at(-1);
+    legacy.referenced_workflows = [];
+    expect(() => findProof(f.input)).toThrow("Verification failed in run 4");
+    legacy.conclusion = "success";
+    expect(findProof(f.input)).toBeUndefined();
+  });
+
   it("reuses an exact main verify job from a previous deployment, but never its own or another ref's", () => {
     const f = fixture();
     f.input.event = "workflow_dispatch";
@@ -88,6 +149,9 @@ describe("release verification receipts", () => {
     expect(findProof(f.input)).toContain("run 3");
     f.deployRun.status = "waiting";
     f.deployRun.conclusion = null;
+    expect(findProof(f.input)).toContain("run 3");
+    f.deployRun.status = "completed";
+    f.deployRun.conclusion = "failure"; // The subsequent deployment failed, not the test job.
     expect(findProof(f.input)).toContain("run 3");
     f.input.runId = 3;
     expect(findProof(f.input)).toBeUndefined();
