@@ -40,7 +40,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm run package:functions
+      - name: Package the verified commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run package:functions
       - run: npm ci --omit=dev
         working-directory: dist-functions
       - uses: azure/login@v2

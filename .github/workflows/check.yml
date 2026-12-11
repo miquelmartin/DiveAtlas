@@ -19,6 +19,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
+      - name: Confirm the event checkout before testing or reusing a result
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Look for trusted verification
         id: proof
         if: inputs.reuse && github.ref == 'refs/heads/main'

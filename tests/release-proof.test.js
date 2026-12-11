@@ -23,7 +23,7 @@ function fixture() {
     repo, repoId, sha: release, runId: 99, event: "push", before: base, forced: "false",
     git: (...args) => {
       if (args[0] === "diff") return state.changedPolicy;
-      return { HEAD: release, "HEAD^1": base, "HEAD^{tree}": tree }[args[1]];
+      return { "HEAD^1": base, "HEAD^{tree}": tree }[args[1]];
     },
     api: path => {
       const { pathname, searchParams } = new URL(path, "https://example.test/");
@@ -64,9 +64,19 @@ describe("release verification receipts", () => {
     ["skipped/draft job", f => { f.job.conclusion = "skipped"; }],
     ["cancelled run", f => { f.prRun.conclusion = "cancelled"; }],
     ["lookalike job", f => { f.job.name = "Test"; }],
+    ["job tested the PR head instead of the merge", f => { f.job.name = `Verify / Test ${head}`; }],
   ])("requires fresh verification for %s", (_, mutate) => {
     const f = fixture();
     mutate(f);
+    expect(findProof(f.input)).toBeUndefined();
+  });
+
+  it.each(["push", "workflow_dispatch"])("deploy reuses an exact main %s check, never a branch run", trigger => {
+    const f = fixture();
+    Object.assign(f.input, { event: "workflow_dispatch", sha: base });
+    f.mainRun.event = trigger;
+    expect(findProof(f.input)).toContain("run 2");
+    f.mainRun.head_branch = "topic";
     expect(findProof(f.input)).toBeUndefined();
   });
 

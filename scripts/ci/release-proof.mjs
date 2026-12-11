@@ -8,7 +8,7 @@ const workflow = file => `.github/workflows/${file}.yml`;
 // Use only GitHub-issued run, reusable-workflow and job metadata. No status
 // contexts, PR-supplied digests, artifacts or PR branch checkouts.
 export function findProof({ api, git, repo, repoId, runId, sha, event, before, forced }) {
-  if (!isSha(sha) || git("rev-parse", "HEAD") !== sha) return;
+  if (!isSha(sha)) return;
 
   function candidates(file, trigger, head, ref) {
     const filter = trigger === "pull_request" ? "&status=success" : "&branch=main";
