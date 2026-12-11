@@ -8,15 +8,15 @@ import { mockCloud } from "./cloud-api.js";
 const release = "/chart/wreck-dives/v4-20261211/";
 const retired = "/chart/wreck-dives/v3-20261210/";
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v65")
-    .then(c => c.put("/src/field-wreck-dives.js", new Response("/* installed dive-only renderer */")))));
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v66")
+    .then(c => c.put("/src/field-wreck-dives.js", new Response("/* installed ungrouped renderer */")))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 const go = (page, center, zoom) => page.evaluate(([center, zoom]) => {
   chartUnderTest.jumpTo({ center, zoom });
 }, [center, zoom]);
 const pins = page => page.evaluate(() => chartUnderTest.getLayer("wreck-dive-pin")
-  ? chartUnderTest.queryRenderedFeatures({ layers: ["wreck-dive-pin"] }).map(f => f.properties.name) : []);
+  ? chartUnderTest.queryRenderedFeatures({ layers: ["wreck-dive-pin","wreck-group-count"] }).map(f => f.properties.name) : []);
 const contains = async (page, ...names) => expect.poll(() => pins(page)).toEqual(expect.arrayContaining(names));
 const toggle = page => page.getByRole("switch", { name: "Wrecks", exact: true });
 const layers = page => page.getByRole("button", { name: "Layers", exact: true }).click();
@@ -25,7 +25,7 @@ const {sites} = JSON.parse(await readFile(`.${release}wrecks.json`, "utf8"));
 const registerWreck = sites.find(s => s.id === "ie_W09908");
 
 for (const upgrade of [false, true]) {
-  test(`${upgrade ? "Installed dive-only" : "Fresh"} client sees the general wreck catalogue, including after offline reload`, async ({ page, context }) => {
+  test(`${upgrade ? "Installed ungrouped" : "Fresh"} client groups the wreck catalogue, including after offline reload`, async ({ page, context }) => {
     let legacy = upgrade, deny = !upgrade;
     const transfers = [], retiredRequests = [], errors = [], delayed = Promise.withResolvers();
     const server = createServer(async (req, res) => {
@@ -52,32 +52,33 @@ for (const upgrade of [false, true]) {
       await context.addCookies([{ name: "not-for-public-tiles", value: "private", url: origin }]);
       if (upgrade) {
         await page.goto(`${origin}/chart/README.md`);
-        await page.evaluate(async root => {
+        const old = {};
+        for (const key of ["index","points/194_126","regional/19_12"])
+          old[key] = JSON.parse(await readFile(`.${release}${key}.json`,"utf8"));
+        await page.evaluate(async ({root,old}) => {
           await navigator.serviceWorker.register("/sw.js");
           await navigator.serviceWorker.ready;
           localStorage.setItem("diveatlas-layer-obstructions", "on");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
-          const old = {
-            index: { tiles: ["points/38_25"] },
-            "points/38_25": [{id:"fixture",name:"Obsolete inventory",position: [14.286296,36.016902],types:["wreck"]}],
-          };
           for (const [k, rows] of Object.entries(old)) {
             await publicChartCache.write(`${location.origin}${root}${k}.json`,
               new TextEncoder().encode(JSON.stringify(rows)).buffer, 0, Date.now());
           }
-        }, retired);
+        }, {root:release,old});
         await page.waitForFunction(() => !!navigator.serviceWorker.controller);
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v65"))).toBe(false);
-        // The new shell is installed, but only the previous catalogue was saved.
-        // Even a disconnected first visit to the same region must not show it.
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v66"))).toBe(false);
+        // Warm v4 details remain usable on upgrade. Old sampled regional data
+        // cannot give honest counts, so it must not masquerade as the new tier.
         await context.setOffline(true);
         await page.goto(origin);
         await page.waitForFunction(() => window.chartUnderTest?.loaded());
-        await go(page, gozo, 14);
+        await go(page, gozo, 6);
         await expect(page.locator("#field-chart-warning")).toContainText("Some wrecks unavailable");
         expect(await pins(page)).toEqual([]);
+        await go(page, gozo, 13);
+        await contains(page, "3 mapped wrecks");
         expect(await page.evaluate(() => !!chartUnderTest.getSource("obstructions"))).toBe(false);
         expect(transfers).toEqual([]);
         await context.setOffline(false);
@@ -85,7 +86,7 @@ for (const upgrade of [false, true]) {
       await page.goto(origin);
       await expect(page.locator("#field-notice")).toHaveText("Sign in with Microsoft");
       await page.waitForFunction(() => !!navigator.serviceWorker.controller && window.chartUnderTest?.loaded());
-      await go(page, [0, 20], 1);
+      await go(page, [0, 0], 0);
       await layers(page);
       if (!upgrade) {
         await expect(toggle(page)).not.toBeChecked();
@@ -95,15 +96,21 @@ for (const upgrade of [false, true]) {
         await expect(toggle(page)).toBeChecked();
       }
       await expect.poll(async () => (await pins(page)).length).toBeGreaterThan(0);
-      expect(transfers[0].key).toBe("index.json");
+      const mappedCount = sites.filter(s=>s.position).length;
+      await expect.poll(() => page.evaluate(() => {
+        const distinct=new Map(chartUnderTest.queryRenderedFeatures({layers:["wreck-dive-pin","wreck-group-count"]})
+          .map(f=>[f.properties.id,f.properties.count]));
+        return [...distinct.values()].reduce((a,b)=>a+b,0);
+      })).toBe(mappedCount);
       if (!upgrade) {
-        expect(transfers.slice(1).every(t => t.key.startsWith("overview/"))).toBe(true);
-        expect(transfers.reduce((sum, t) => sum + t.bytes, 0)).toBeLessThan(40 * 1024);
+        expect(transfers[0].key).toBe("index.json");
+        expect(transfers.slice(1).every(t => t.key.startsWith("groups-v1/z2/"))).toBe(true);
+        expect(transfers.reduce((sum, t) => sum + t.bytes, 0)).toBeLessThan(70 * 1024);
       }
       await page.keyboard.press("Escape");
       await go(page, gozo, 6);
-      await expect.poll(() => transfers.some(t => t.key.startsWith("regional/"))).toBe(true);
-      await go(page, gozo, 14);
+      await expect.poll(() => transfers.some(t => t.key.startsWith("groups-v1/z8/"))).toBe(true);
+      await go(page, gozo, 15);
       if (deny) {
         await expect(page.locator("#field-chart-warning")).toContainText("Some wrecks unavailable");
         deny = false;
@@ -132,7 +139,19 @@ for (const upgrade of [false, true]) {
       await expect(details).toContainText("Submersion");
       await expect(details.getByRole("link", { name: "Researched guide" })).toHaveAttribute("href", "https://scuba.guide/site/bonaire-hilma-hooker");
       await page.getByRole("button", { name: "Close popup" }).click();
-      await go(page, gozo, 14);
+      await go(page, gozo, 13);
+      await contains(page, "3 mapped wrecks");
+      const clickGroup = await page.evaluate(() => {
+        const group=chartUnderTest.queryRenderedFeatures({layers:["wreck-group-count"]}).find(f=>f.properties.count===3);
+        const {x,y}=chartUnderTest.project(group.geometry.coordinates);
+        return {x,y};
+      });
+      await canvas.click({position:clickGroup});
+      await expect(details).toContainText("3 mapped wrecks");
+      for (const name of ["MV Karwela","MV Xlendi","MV Cominoland"]) await expect(details.locator("summary",{hasText:name})).toBeVisible();
+      await details.getByText("MV Xlendi",{exact:true}).click();
+      await expect(details).toContainText("Approximate published wreck position");
+      await details.getByRole("button",{name:"Zoom in",exact:true}).click();
       await contains(page, "MV Karwela", "MV Xlendi", "MV Cominoland");
       await expect(page.locator("#field-chart-warning")).not.toContainText("wrecks unavailable");
       const data = await page.evaluate(() => chartUnderTest.getSource("wreck-dives").getData());
@@ -153,10 +172,11 @@ for (const upgrade of [false, true]) {
       await expect.poll(() => pins(page)).toEqual([]);
       await go(page, hilma, 13);
       await contains(page, "Hilma Hooker");
-      await go(page, gozo, 14);
+      await go(page, gozo, 15);
       await contains(page, "MV Karwela");
       expect(transfers).toHaveLength(warm);
       expect(transfers.some(t => t.key === "wrecks.json" || t.cookie || t.referer)).toBe(false);
+      expect(transfers.some(t => /^(overview|regional)\//.test(t.key))).toBe(false);
       const cdp = await context.newCDPSession(page);
       await cdp.send("Network.clearBrowserCache");
       await context.setOffline(true);
@@ -164,10 +184,14 @@ for (const upgrade of [false, true]) {
       await page.waitForFunction(() => window.chartUnderTest?.loaded());
       await go(page, registerWreck.position, 13);
       await contains(page, registerWreck.name);
-      await go(page, gozo, 14);
+      await go(page, gozo, 13);
+      await contains(page, "3 mapped wrecks");
+      await go(page, gozo, 15);
       await contains(page, "MV Karwela", "MV Xlendi", "MV Cominoland");
       await go(page, hilma, 13);
       await contains(page, "Hilma Hooker");
+      await go(page,[0,0],0);
+      await expect.poll(() => pins(page)).toContainEqual(expect.stringMatching(/mapped wrecks/));
       expect(await page.evaluate(() => !!chartUnderTest.getSource("obstructions"))).toBe(false);
       expect(retiredRequests).toEqual([]);
       expect(transfers).toHaveLength(warm);

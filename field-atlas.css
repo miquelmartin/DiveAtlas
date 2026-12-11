@@ -387,6 +387,8 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 #field-layer-options small { color: var(--muted); }
 .field-wreck-details { max-height: min(45dvh, 310px); overflow-y: auto; overflow-wrap: anywhere; }
 .field-wreck-details div { margin: 4px 0; }
+.field-wreck-details > button { display: block; margin: 6px 0; }
+.field-wreck-details summary { padding: 4px 0; cursor: pointer; }
 .field-screen:has(#field-picker:not([hidden])) #field-notice {
   display: none;
 }

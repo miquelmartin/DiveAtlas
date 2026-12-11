@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
+import { groupWrecks } from "../src/field-wreck-groups.js";
 
 const root = "chart/wreck-dives/v4-20261211";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
@@ -54,6 +55,40 @@ it("includes register-only wrecks and keeps catalogue-only records nonspatial", 
     if (!/^record-\d+$/.test(s.id) || !Object.keys(s).every(k => allowed.has(k)) ||
         !s.sources.every(r => Object.keys(r).every(k => refKeys.has(k)))) throw Error("Unexpected nonspatial record schema");
   }
+});
+
+it("preserves every unique pin in its geographic summary cell at every tier", async () => {
+  const {tiles} = await json("index"), mapped = sites.filter(s => s.position);
+  for (const z of [2,4,6,8]) {
+    const span = z <= 4 ? 60 : 10, n = 2 ** (z+5), cells = new Map(), expectedTiles = new Set();
+    const cell = ([lon,lat]) => [Math.floor((lon+180)/360*n),Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)*n/2)].join(",");
+    for (const s of mapped) {
+      const [x,y] = s.position, tile = `${Math.floor((x+180)/span)}_${Math.floor((y+90)/span)}`;
+      expectedTiles.add(tile);
+      const key = `${tile}:${cell(s.position)}`;
+      if (!cells.has(key)) cells.set(key,[]);
+      cells.get(key).push(s);
+    }
+    const listed = tiles.filter(k => k.startsWith(z<=4 ? "overview/" : "regional/")).map(k => k.split("/")[1]);
+    expect(new Set(listed)).toEqual(expectedTiles);
+    for (const tile of listed) for (const part of await json(`groups-v1/z${z}/${tile}`)) {
+      const key = `${tile}:${cell(part.position)}`, members = cells.get(key);
+      expect(members).toHaveLength(part.count ?? 1);
+      expect(members.some(s => s.id===part.id && s.position.join()===part.position.join())).toBe(true);
+      if (!part.count) expect(part).toEqual(members[0]);
+      cells.delete(key);
+    }
+    expect(cells.size).toBe(0);
+  }
+});
+
+it("groups across the date line once, splits on zoom and keeps coincident members inspectable", () => {
+  const a={id:"a",position:[179.99,0]}, b={id:"b",position:[-179.99,0]}, c={id:"c",position:[179.99,0]};
+  const groups = groupWrecks([a,b,c,a],8);
+  expect(groups.map(g => g.count)).toEqual([3]);
+  const split = groupWrecks([a,b,c],17);
+  expect(split.map(g => g.parts.map(s => s.id))).toEqual([["a","c"],["b"]]);
+  expect(groupWrecks([{...a,count:21},b,b],8).map(g=>g.count)).toEqual([22]);
 });
 
 it("ships the full ODbL adaptation only as a download; detail tiles partition it exactly", async () => {

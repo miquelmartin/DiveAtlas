@@ -1907,6 +1907,38 @@ test("a summary adds every represented dive to a partial selection and splits on
 
 test.describe("touch summary", () => {
   test.use({ hasTouch: true, isMobile: true });
+  test("coincident wrecks remain inspectable without selecting nearby logbook dives", async ({ page }) => {
+    const position = [7.15, 7.15];
+    await page.route("**/wreck-dives/*/index.json", route => route.fulfill({ json:{tiles:["points/187_97"]} }));
+    await page.route("**/points/187_97.json", route => route.fulfill({ json:["A","B"].map(id=>({
+      id, name:`Fixture wreck ${id}`, position, types:["wreck"], sources:[{id,catalog:"submersion"}],
+    })) }));
+    await open(page, 375, 740, [["Logbook site", 7.1505, 7.15]], [0,0]);
+    await page.locator("#field-find").click();
+    await page.locator('[data-dive="fixture-0"]').check();
+    await page.keyboard.press("Escape");
+    const flag = page.getByRole("button", {name:"Logbook site, 2 dives",exact:true});
+    await expect(flag).toHaveAccessibleDescription(/1 of 2 selected/);
+    await page.getByRole("button",{name:"Layers",exact:true}).click();
+    await page.getByRole("switch",{name:"Wrecks",exact:true}).check();
+    await page.keyboard.press("Escape");
+    await page.evaluate(center=>{chartUnderTest.jumpTo({center,zoom:chartUnderTest.getMaxZoom()});},position);
+    await expect.poll(()=>page.evaluate(()=>chartUnderTest.getLayer("wreck-group-count") &&
+      chartUnderTest.queryRenderedFeatures({layers:["wreck-group-count"]}).map(f=>f.properties.count))).toEqual([2]);
+    const point = await page.evaluate(center=>{
+      const {x,y}=chartUnderTest.project(center);
+      return {x,y};
+    },position);
+    await page.locator("#field-map .maplibregl-canvas").tap({position:point});
+    const group = page.locator(".field-wreck-details");
+    await expect(group.getByText("2 mapped wrecks",{exact:true})).toBeVisible();
+    await expect(group.getByRole("button",{name:"Zoom in"})).toHaveCount(0);
+    await expect(group.locator("summary")).toHaveText(["Fixture wreck A","Fixture wreck B"]);
+    await group.getByText("Fixture wreck B",{exact:true}).tap();
+    await expect(group.locator("details[open]")).toContainText("Submersion");
+    await expect(flag).toHaveAccessibleDescription(/1 of 2 selected/);
+  });
+
   test("tapping coincident sites selects all represented dives without a chooser or toggle", async ({ page }) => {
     await open(page, 375, 740, [["Wall", -122, 36.6], ["Reef", -122, 36.6], ["Arch", -121.9996, 36.6]], [0, 0, 1, 2]);
     await expect(page.getByRole("button", { name: "3 sites, 4 dives", exact: true })).toBeVisible();
