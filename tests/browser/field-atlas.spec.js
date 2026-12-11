@@ -820,31 +820,28 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
 });
 
 test("adaptive contour ink keeps contrast and stable middle-tone polarity with fit off/on", async ({ page }) => {
-  await mockChartSources(page, () => oceanTile(3840));
-  await page.route("**/ImageServer/exportImage?*", async route => {
-    const url = new URL(route.request().url()), bbox = url.searchParams.get("bbox").split(",").map(Number);
-    const world = 2 * Math.PI * 6378137, z = Math.round(Math.log2(world / (bbox[2] - bbox[0])));
-    const tx = Math.round((bbox[0] / world + 0.5) * 2 ** z);
-    const bytes = numeric(-3), cells = new Float32Array(bytes, 0, 256 * 256);
-    for (let i = 0; i < cells.length; i++) {
-      const x = i % 256;
-      cells[i] = x >= 240 ? -11000 : x < 28 && tx === 256 ? -120 : x < 76 && tx === 255 ? -18
-        : x < 120 ? -(90 + (x - 76) * 4.5)
-        : x < 170 ? -(300 + (x - 120) * 14)
-        : -(1000 + (x - 170) * 72);
-      if (x === 110) { cells[i] = -11900; }
-    }
-    return route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(bytes) });
-  });
-  await open(page, 640, 480, [], []);
+  await mockChartSources(page);
+  const bytes = numeric(-125), cells = new Float32Array(bytes, 0, 256 * 256);
+  for (let i=0; i<cells.length; i++) cells[i] = -(125 + (i % 256)*50);
+  await page.route("**/ImageServer/exportImage?*", route =>
+    route.fulfill({contentType:"application/octet-stream",body:Buffer.from(bytes)}));
+  await open(page, 384, 256, [], []);
   await page.waitForFunction(() => window.chartUnderTest?.loaded());
-  await page.evaluate(() => { chartUnderTest.jumpTo({ center: [0, 0], zoom: 9 }); });
+  // Fit one complete transect inside one z9 tile. Partial worker results from
+  // another tile must not stand in for shallow, middle or deep evidence.
+  await page.evaluate(() => {
+    chartUnderTest.setPixelRatio(2);
+    chartUnderTest.jumpTo({center:[256.5/512*360-180,
+      Math.atan(Math.sinh(Math.PI*(1-2*255.5/512)))*180/Math.PI],zoom:9});
+  });
+  await page.waitForFunction(() => {
+    const coverage=chartUnderTest.getLayer("field-bathymetry")?.implementation.getCoverage();
+    return coverage?.loaded && coverage.keys.size===1 && coverage.keys.has("9/256/255");
+  });
   const layers = page.getByRole("button", { name: "Layers", exact: true });
   const contours = page.getByRole("switch", { name: "Contour lines" });
   const fit = page.getByRole("switch", { name: "Fit to view" });
-  const rows = [40, 60, 80, 100, 120, 140, 160, 180, 200, 220];
-  // Sample every transect in the same frame. A software GPU can take long
-  // enough to render ten frames that a pair no longer compares the same fill.
+  const rows = [32, 48, 64, 80, 96];
   const frame = () => page.evaluate(rows => new Promise(resolve => {
     chartUnderTest.once("render", () => {
       const gl = chartUnderTest.getCanvas().getContext("webgl2"), w = gl.drawingBufferWidth;
@@ -856,83 +853,41 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
     });
     chartUnderTest.triggerRepaint();
   }), rows).then(data => data.map(line => Buffer.from(line, "base64")));
-  const luma = ([r,g,b]) => .2126 * r + .7152 * g + .0722 * b;
-  const at = (data, x) => [data[x * 4], data[x * 4 + 1], data[x * 4 + 2]];
-  const samples = (water, inked) => {
-    const list = [];
-    for (let x = 1, end = water.length / 4 - 1; x < end; x++) {
-      const base = at(water, x), line = at(inked, x);
-      if (Math.max(...line.map((v, i) => Math.abs(v - base[i]))) <= 6) continue;
-      const delta = luma(line) - luma(base);
-      if (Math.abs(delta) > 90) continue; // Label ink outliers are not contour stroke pixels.
-      list.push({ x, water: luma(base), delta });
-    }
-    return list;
-  };
-  const strongest = (list, min, max) => list
-    .filter(({ water }) => water >= min && water <= max)
-    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
-  const quantile = (values, q) => values[Math.max(0, Math.min(values.length - 1, Math.round((values.length - 1) * q)))];
-  const collect = async () => {
-    await contours.uncheck();
-    const baseRows = await frame();
-    await contours.check();
-    let list;
-    await expect.poll(async () => {
-      list = (await frame()).flatMap((line,i) => samples(baseRows[i], line));
-      return list.length;
-    }, {timeout: 15000}).toBeGreaterThan(120);
-    return list;
-  };
-  const polarity = list => {
-    const strong = list.filter(point => Math.abs(point.delta) > 10);
-    const signs = strong.map(point => Math.sign(point.delta)).filter(Boolean);
-    const positive = signs.filter(sign => sign > 0).length;
-    const negative = signs.length - positive;
-    const dominant = positive >= negative ? 1 : -1;
-    return { dominant, ratio: signs.length ? Math.max(positive, negative) / signs.length : 0 };
-  };
+  const luma = (data,x) => .2126*data[4*x] + .7152*data[4*x+1] + .0722*data[4*x+2];
+  // Marching squares joins sample centres. Depth is 125 + 50*x, with
+  // two CSS pixels per grid cell; sample the actual crossings, not labels.
+  const column = level => Math.round(2*(192 + ((level-125)/50+.5-128)*2));
+  function stroke(plain, ink, level) {
+    const at = column(level);
+    const deltas = plain.map((row,i) => {
+      const candidates = [-2,-1,0,1,2].map(dx => luma(ink[i],at+dx)-luma(row,at+dx));
+      return candidates.sort((a,b) => Math.abs(b)-Math.abs(a))[0];
+    });
+    return deltas.sort((a,b)=>a-b)[2];
+  }
   await layers.click();
-  await expect(page.locator(".field-tile-status")).toBeHidden();
-  const off = await collect();
-  const offLuma = off.map(point => point.water).sort((a, b) => a - b);
-  const offDeepMax = quantile(offLuma, .2), offMidMin = quantile(offLuma, .45), offMidMax = quantile(offLuma, .55);
-  const shallowOff = strongest(off, 185, Infinity),
-    middleOff = strongest(off, 120, 165) ?? strongest(off, offMidMin, offMidMax),
-    deepOff = strongest(off, -Infinity, offDeepMax);
-  expect(shallowOff).toBeTruthy();
-  expect(middleOff).toBeTruthy();
-  expect(deepOff).toBeTruthy();
-  expect(Math.abs(shallowOff.delta)).toBeGreaterThan(12);
-  expect(Math.abs(deepOff.delta)).toBeGreaterThan(12);
-  expect(Math.abs(middleOff.delta)).toBeGreaterThan(10);
-  const offMiddle = off.filter(({ water }) => water >= 120 && water <= 165);
-  const middlePolarityOff = polarity(offMiddle.length ? offMiddle
-    : off.filter(({ water }) => water >= offMidMin && water <= offMidMax));
-  expect(middlePolarityOff.ratio).toBeGreaterThan(.8);
-  await fit.check();
-  await expect(page.locator("#field-depth-window")).toHaveText(/^[\d,.]+ – [\d,.]+ m$/);
-  const on = await collect();
-  const onLuma = on.map(point => point.water).sort((a, b) => a - b);
-  const onDeepMax = quantile(onLuma, .2), onMidMin = quantile(onLuma, .45), onMidMax = quantile(onLuma, .55);
-  const shallowOn = strongest(on, 185, Infinity),
-    middleOn = strongest(on, 120, 165) ?? strongest(on, onMidMin, onMidMax),
-    deepOn = strongest(on, -Infinity, onDeepMax);
-  expect(shallowOn).toBeTruthy();
-  expect(middleOn).toBeTruthy();
-  expect(deepOn).toBeTruthy();
-  expect(Math.abs(shallowOn.delta)).toBeGreaterThan(10);
-  expect(Math.abs(deepOn.delta)).toBeGreaterThan(10);
-  expect(Math.abs(middleOn.delta)).toBeGreaterThan(10);
-  const onMiddle = on.filter(({ water }) => water >= 120 && water <= 165);
-  const middlePolarityOn = polarity(onMiddle.length ? onMiddle
-    : on.filter(({ water }) => water >= onMidMin && water <= onMidMax));
-  expect(middlePolarityOn.ratio).toBeGreaterThan(.8);
-  for (const observed of [off, on]) {
-    expect(polarity(observed.filter(p => p.water >= 185)).dominant).toBe(-1);
-    const dark = polarity(observed.filter(p => p.water <= 112));
-    expect(dark.dominant).toBe(1);
-    expect(dark.ratio).toBeGreaterThan(.8);
+  for (const fitted of [false,true]) {
+    await contours.uncheck();
+    await fit.setChecked(fitted);
+    await expect(page.locator("#field-depth-window")).toHaveText(fitted ? "1,725 – 11,275 m" : "0 – 12,000 m");
+    const plain = await frame();
+    await contours.check();
+    let changes;
+    await expect.poll(async () => {
+      const ink = await frame();
+      changes=[2500,6000,6250,10000].map(level=>stroke(plain,ink,level));
+      return changes.every(delta=>Math.abs(delta)>10);
+    }, {timeout:15000}).toBe(true);
+    expect(changes[0]).toBeLessThan(-12);
+    expect(changes[3]).toBeGreaterThan(12);
+    expect(Math.sign(changes[1])).toBe(Math.sign(changes[2]));
+    // Both index strokes have a fully covered pixel at DPR 2. At these
+    // extremes the ink should be a light blend, not a solid replacement.
+    for (const [level, delta, ink] of [[2500,changes[0],[33,84,97]],[10000,changes[3],[201,230,214]]]) {
+      const opacity = delta/(luma(ink,0)-luma(plain[0],column(level)));
+      expect(opacity).toBeGreaterThan(.2);
+      expect(opacity).toBeLessThan(.4);
+    }
   }
 });
 
