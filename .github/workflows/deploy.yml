@@ -5,27 +5,41 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: azure-production
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/check.yml
+    with:
+      reuse: true
   deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Require main
         run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run check
       - run: npm run package:functions
       - run: npm ci --omit=dev
         working-directory: dist-functions

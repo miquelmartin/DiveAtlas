@@ -31,14 +31,24 @@ The application uses browser modules and service workers. For static-shell devel
 npx serve .
 ```
 
-Then open the printed local URL. The cloud library requires the same-origin Functions API and configured Microsoft identity; authenticated local development and deployment are documented in [Azure Functions operations](infra/README.md). To run the release checks:
+Then open the printed local URL. The cloud library requires the same-origin Functions API and configured Microsoft identity; authenticated local development and deployment are documented in [Azure Functions operations](infra/README.md).
+
+### Tests
+
+Use Node.js 24 and run `npm ci` after checkout. While iterating, run the tests for the feature you changed, for example:
 
 ```sh
-npm ci
-npm run check
+npm test -- tests/parser.test.js
+node --test server/tests/api.node.mjs
+npx playwright install chromium
+npm run test:browser -- tests/browser/settings-import.spec.js
 ```
 
-`npm run check` includes focused Vitest and server coverage plus real Chrome picker/drop import flows through the strict CSP and service worker. Node.js 24 is used for Azure and CI. Current Chromium, Firefox, and Safari releases with IndexedDB, Web Crypto, Web Workers, DOMParser, SVG, and ES module support are targeted. Persistent-storage behavior and install prompts vary by browser.
+`npm run check:fast` runs all Vitest, server and static checks without a browser. `npm run check` adds the entire Chromium suite; install Chromium once per Playwright version (`npx playwright install --with-deps chromium` on a fresh Linux runner). Use **Verify DiveAtlas → Run workflow** for a full CI run on demand.
+
+Ready PRs targeting `main` run the fast checks against GitHub's merge commit. The [browser selector](scripts/ci/browser-scope.mjs) adds matching specs for isolated dashboard, import, wreck or contour changes and changed browser specs. Known documentation-only edits need no Chromium. Shared files (including the service worker), CI or dependency changes, multiple feature areas, deletions/renames and unknown or unreadable diffs run the full suite. Feature-branch pushes and draft PRs do not start test runners; a newer PR update supersedes the older run.
+
+Current Chromium, Firefox, and Safari releases with IndexedDB, Web Crypto, Web Workers, DOMParser, SVG, and ES module support are targeted. Persistent-storage behavior and install prompts vary by browser.
 
 ## Import workflow
 
@@ -105,7 +115,7 @@ Only explicitly listed public shell assets and locally vendored dependencies are
 
 The website and protected cloud API are hosted together on Linux Azure Functions Flex Consumption at `dive.miquelmartin.org`. [Azure Functions operations](infra/README.md) covers provisioning, explicit owner configuration, Microsoft app registration, private storage, manual DNS prerequisites and the frontend API.
 
-`.github/workflows/verify.yml` verifies changes; `.github/workflows/deploy.yml` deploys only when manually requested from `main`, through the protected `production` environment and Azure OIDC. No automatic GitHub Pages publication remains. Hosting creation alone does not configure sign-in, publish the integrated application, or bind the custom domain.
+Every `main` push verifies the release contents or reuses matching trusted verification. Deployment remains manual, from `main`, through the protected `production` environment and Azure OIDC. [Release verification and deployment](infra/README.md#code-deployment) describes when matching checks can be reused. No automatic GitHub Pages publication remains. Hosting creation alone does not configure sign-in, publish the integrated application, or bind the custom domain.
 
 ## UDDF support and limitations
 

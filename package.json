@@ -14,7 +14,8 @@
     "test:browser": "playwright test",
     "test:server": "node --test server/tests/*.node.mjs",
     "package:functions": "node scripts/package-functions.mjs",
-    "check": "npm run test && npm run test:server && node scripts/static-check.mjs && npm run test:browser"
+    "check:fast": "npm run test && npm run test:server && node scripts/static-check.mjs",
+    "check": "npm run check:fast && npm run test:browser"
   },
   "dependencies": {
     "@azure/functions": "4.17.1",

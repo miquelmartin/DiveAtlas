@@ -1,0 +1,59 @@
+name: Check release tree
+
+on:
+  workflow_call:
+    inputs:
+      reuse:
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    name: Test ${{ github.sha }}
+    runs-on: ubuntu-latest
+    # Serialize a main push and a simultaneous deploy of the same snapshot.
+    concurrency: tree-${{ github.ref == 'refs/heads/main' && github.sha || github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Look for trusted verification
+        id: proof
+        if: inputs.reuse && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          FORCED_PUSH: ${{ github.event.forced }}
+        run: node scripts/ci/release-proof.mjs
+      - name: Select browser coverage
+        id: browser
+        if: steps.proof.outputs.reuse != 'true'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          scope=$(node scripts/ci/browser-scope.mjs)
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        if: steps.proof.outputs.reuse != 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.proof.outputs.reuse != 'true'
+        run: npm ci
+      - if: steps.proof.outputs.reuse != 'true'
+        run: npm run check:fast
+      - if: steps.proof.outputs.reuse != 'true' && steps.browser.outputs.scope != 'none'
+        run: npx playwright install --with-deps chromium
+      - if: steps.proof.outputs.reuse != 'true' && steps.browser.outputs.scope != 'none'
+        env:
+          SCOPE: ${{ steps.browser.outputs.scope }}
+        run: |
+          if [[ "$SCOPE" == full ]]; then
+            npm run test:browser
+          else
+            read -ra specs <<< "$SCOPE"
+            npm run test:browser -- "${specs[@]}"
+          fi
