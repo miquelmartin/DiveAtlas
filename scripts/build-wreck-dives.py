@@ -13,8 +13,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent / "chart" / "wreck-dives" / "v4-20261211"
 SUB = "42ae18be44c4fd64e4dbcb675eaaf399b733a5ddea1fecd235783b4a667f19d7"
 SG = "5399813a7b88f4503eea2954c54324d476c3db9c6c42fdac6ca91a996dca4021"
-SUB_URL = "https://github.com/submersion-app/site-catalogue/releases/download/2026.11.18/site_catalogue_open.json"
-SG_URL = "https://scuba.guide/spots/data/osm-dive-features.csv"
+SUB_URL = "https://github.com/submersion-app/site-catalogue"
+SG_URL = "https://scuba.guide/spots"
 SCAPA = dict(zip(("dresden", "coln", "karlsruhe", "brummer", "kronprinz wilhelm", "markgraf", "konig"),
                  ("Dresden", "Cöln", "Karlsruhe", "Brummer", "Kronprinz Wilhelm", "Markgraf", "König")))
 PERMIT = "https://www.orkneyharbours.com/documents/dive-permit-request"
