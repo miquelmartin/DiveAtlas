@@ -22,6 +22,8 @@ The [wreck dive database](wreck-dives/v3-20261210/credits.html) contains named w
 
 Each site gets one map symbol: a sinking ocean liner for wrecks, a masonry bridge for built or excavated sites, or a rocky ridge for natural sites, in that priority order. All 171 sites in this edition are wrecks, so only the liner appears on the map.
 
+**Scapa Flow, Orkney:** The seven German fleet wrecks are not plotted in this edition. Their absence is a catalogue coverage limit, not a statement that diving is prohibited. The [local historic wreck guide](https://scapaflowwrecks.com/wrecks/) identifies all seven as scheduled monuments; visitors must not disturb them or remove material. Under the [Orkney Harbour Authority dive permit](https://www.orkneyharbours.com/documents/dive-permit-request), a permit granted for recreational diving includes the owner's permission for **Brummer, Dresden and Cöln**. For **Karlsruhe, Kronprinz Wilhelm, Markgraf and König**, the owner’s permission must be obtained separately. These references describe visitor access; they are not chart positions or permissions issued to an individual diver.
+
 Run `python tests/test_wreck_dives.py` to check the builder's classification precedence, including multi-type inputs not present in the screened release.
 
 ### Bathymetry
