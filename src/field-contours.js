@@ -3,6 +3,22 @@ import { bathymetryGrids } from "./field-bathymetry.js";
 const size = 256;
 export const contourInterval = z => z < 6 ? 1000 : z < 8 ? 500 : z < 10 ? 250 : z < 12 ? 100 : z < 14 ? 50 : 20;
 
+// Marching squares needs a sample strictly below a level and one at or
+// above it. Include the whole apron: a neighbour can introduce a crossing.
+export function mayHaveContours(neighbours, z) {
+  let min = Infinity, max = -Infinity;
+  for (const tile of neighbours) if (tile) {
+    min = Math.min(min, tile.depthRange[0]);
+    max = Math.max(max, tile.depthRange[1]);
+  }
+  for (const id of neighbours[4].gridIds) {
+    const grid = bathymetryGrids[id-1];
+    const step = contourInterval(Math.min(z, grid.nativeZoom));
+    if (z < grid.endZoom && (Math.floor(min / step) + 1) * step <= max) return true;
+  }
+  return false;
+}
+
 // March only over fully wet quads of one source. Overzoomed copies contribute
 // one sample per native cell, never four invented sub-cell soundings. The
 // apron uses already-visible neighbours, never speculative downloads.
