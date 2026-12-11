@@ -5,28 +5,46 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: azure-production
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/check.yml
+    with:
+      reuse: true
   deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     steps:
       - name: Require main
         run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run check
-      - run: npm run package:functions
+      - name: Package the verified commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run package:functions
       - run: npm ci --omit=dev
         working-directory: dist-functions
       - uses: azure/login@v2
@@ -43,6 +61,10 @@ jobs:
           test -n "$SUBSCRIPTION" && test -n "$RESOURCE_GROUP" && test -n "$FUNCTION_APP"
           az functionapp show --subscription "$SUBSCRIPTION" --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" \
             --query '{name:name,location:location,host:defaultHostName}' -o json
+      - name: Check for a newer main verification failure after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/release-proof.mjs --before-upload
       - uses: Azure/functions-action@v1
         with:
           app-name: ${{ vars.AZURE_FUNCTION_APP_NAME }}
