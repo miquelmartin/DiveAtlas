@@ -1,10 +1,11 @@
 import { Popup } from "../vendor/maplibre-gl.mjs";
 import { sharedCache } from "./field-bathymetry.js";
 import { chartLifetime, publicChartCache } from "./public-chart-cache.js";
+import { groupWrecks, wreckSymbolWidth } from "./field-wreck-groups.js";
 
 const root = new URL("../chart/wreck-dives/v4-20261211/", import.meta.url);
 const id = "wreck-dives";
-const layers = ["wreck-dive-pin", "wreck-dive-name"];
+const layers = ["wreck-dive-pin", "wreck-dive-name", "wreck-group-count"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });
 const decoder = new TextDecoder();
 const ink = "#6b453a", halo = "#e9f1e7";
@@ -55,6 +56,25 @@ function addSymbols(map) {
   }
 }
 
+function countIcon(map, count) {
+  const key = `dive-liner-${count}`;
+  if (map.hasImage(key)) return key;
+  const canvas = document.createElement("canvas"), width = wreckSymbolWidth(count);
+  canvas.width = width * 3; canvas.height = 54;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(3,3);
+  ctx.lineJoin = ctx.lineCap = "round";
+  ctx.save(); ctx.translate(0,1); drawLiner(ctx); ctx.restore();
+  ctx.beginPath(); ctx.roundRect(17,1,width-18,16,5);
+  ctx.strokeStyle = halo; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = ink; ctx.fill();
+  ctx.fillStyle = "#fff8e9"; ctx.font = "bold 12px Arial, sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(String(count),(width+16)/2,9.5);
+  map.addImage(key,ctx.getImageData(0,0,canvas.width,canvas.height),{pixelRatio:3});
+  return key;
+}
+
 function visibleTiles(bounds, span, group, keys) {
   const width = 360 / span;
   const first = Math.floor((bounds.getWest() + 180) / span);
@@ -76,22 +96,26 @@ function addLayers(map, font) {
   addSymbols(map);
   map.addSource(id, { type: "geojson", data: collection(), maxzoom: 17 });
   map.addLayer({ id: layers[0], source: id, type: "symbol",
+    filter: ["==", ["get", "count"], 1],
     layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-ignore-placement": true } }, "osm-places");
   map.addLayer({ id: layers[1], source: id, type: "symbol",
+    filter: ["==", ["get", "count"], 1],
     layout: { "text-field": ["get", "name"], "text-size": 10, "text-font": font, "text-padding": 5,
       "text-max-width": 17, "text-anchor": "left", "text-offset": [1.1, 0] },
     paint: { "text-color": "#6b453a", "text-halo-color": "#e9f1e7", "text-halo-width": 1.2 } }, "osm-places");
+  // Place labels may yield to a badge, but must never paint over its digits.
+  map.addLayer({ id: layers[2], source: id, type: "symbol", filter: [">", ["get","count"], 1],
+    layout: { "icon-image": ["get","icon"], "icon-allow-overlap": true, "icon-padding": 1 } });
 }
 
-function inspect(map, popup, sites, event) {
-  if (!map.getSource(id) || event.originalEvent.target !== map.getCanvas()) return;
-  const hit = map.queryRenderedFeatures(event.point, { layers })[0];
-  const p = sites.get(hit?.properties.id);
-  if (!p) return;
-  const node = document.createElement("div"), heading = document.createElement("strong");
-  node.className = "field-wreck-details";
-  heading.textContent = p.name;
-  node.append(heading);
+function wreckDetails(p, standalone = true) {
+  const node = document.createElement("div");
+  if (standalone) {
+    node.className = "field-wreck-details";
+    const heading = document.createElement("strong");
+    heading.textContent = p.name;
+    node.append(heading);
+  }
   const note = document.createElement("div");
   note.textContent = "Approximate published wreck position. Not an entry point or evidence of access or dive suitability.";
   if (p.sources.some(s => s.lineage === "osm" && p.sources.some(r => r.catalog === "scubaGuide" && r.url === s.url)))
@@ -118,13 +142,57 @@ function inspect(map, popup, sites, event) {
     if (ref.guideOffsetKm > 1.5) line.append(`Guide marker differs by ${ref.guideOffsetKm} km; not used for this pin.`);
     node.append(line);
   }
-  popup.setLngLat(event.lngLat).setDOMContent(node).addTo(map);
+  return node;
+}
+
+function inspect(map, popup, groups, event) {
+  if (!map.getSource(id) || event.originalEvent.target !== map.getCanvas()) return;
+  const hits = map.queryRenderedFeatures(event.point, { layers });
+  const hit = hits.find(f => f.layer.id !== layers[1]) ?? hits[0];
+  const group = groups.get(hit?.properties.id);
+  if (!group || hit.properties.count !== group.count) return;
+  if (group.count === 1) {
+    popup.setLngLat(event.lngLat).setDOMContent(wreckDetails(group.parts[0])).addTo(map);
+    return;
+  }
+  const body = document.createElement("div"), heading = document.createElement("strong");
+  body.className = "field-wreck-details";
+  heading.textContent = `${group.count} mapped wrecks`;
+  body.append(heading);
+  if (map.getZoom() < map.getMaxZoom()) {
+    const zoom = document.createElement("button");
+    zoom.type = "button"; zoom.textContent = "Zoom in";
+    zoom.onclick = () => {
+      const [lon,lat] = group.parts[0].position;
+      popup.remove();
+      map.easeTo({center:[lon+360*Math.round((event.lngLat.lng-lon)/360),lat],
+        zoom:Math.min(map.getMaxZoom(),map.getZoom()+2)});
+    };
+    body.append(zoom);
+  }
+  if (group.parts.some(site => site.count > 1)) {
+    const note = document.createElement("p");
+    note.textContent = "Zoom in to see individual wrecks and their sources.";
+    body.append(note);
+  } else {
+    for (const site of [...group.parts].sort((a,b) => a.name.localeCompare(b.name))) {
+      const details = document.createElement("details"), label = document.createElement("summary");
+      label.textContent = site.name;
+      details.append(label);
+      details.addEventListener("toggle", () => {
+        if (details.open && details.childElementCount === 1) details.append(wreckDetails(site, false));
+      });
+      body.append(details);
+    }
+  }
+  popup.setLngLat(event.lngLat).setDOMContent(body).addTo(map);
 }
 
 export function wreckDiveLayer(map, font, ready, reportFailure) {
   const toggle = document.getElementById("field-wreck-dives");
   const popup = new Popup({ maxWidth: "295px" }), memory = sharedCache(36);
-  const active = new Map(), sites = new Map();
+  const active = new Map(), sites = new Map(), groups = new Map();
+  let drawnZoom;
   let visible = false, index, available, loadingIndex, generation = 0, signature, failed = false;
   const decode = bytes => JSON.parse(decoder.decode(bytes));
   async function load(key, signal) {
@@ -150,13 +218,25 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
     generation++;
     loadingIndex?.abort(); loadingIndex = null;
     for (const job of active.values()) job.controller.abort();
-    active.clear(); sites.clear(); signature = undefined;
+    active.clear(); sites.clear(); groups.clear(); signature = drawnZoom = undefined;
     popup.remove();
     if (map.getSource(id)) {
       for (const layer of [...layers].reverse()) map.removeLayer(layer);
       map.removeSource(id);
     }
     failure(false);
+  }
+  function draw() {
+    drawnZoom = map.getZoom();
+    groups.clear();
+    const features = groupWrecks(sites.values(), drawnZoom).map(group => {
+      const site = group.parts[0], count = group.count;
+      groups.set(site.id,group);
+      return {type:"Feature",geometry:{type:"Point",coordinates:site.position},
+        properties:{id:site.id,count,name:count===1 ? site.name : `${count} mapped wrecks`,
+          icon:count===1 ? diveSiteIcon(site.types) : countIcon(map,count)}};
+    });
+    map.getSource(id).setData(collection(features));
   }
   async function refresh() {
     if (!ready() || !toggle.checked || !visible || document.hidden) { reset(); return; }
@@ -176,10 +256,15 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
       }
     }
     const zoom = map.getZoom(), bounds = map.getBounds();
-    const keys = zoom < 5 ? visibleTiles(bounds, 60, "overview", available)
-      : zoom < 8 ? visibleTiles(bounds, 10, "regional", available) : visibleTiles(bounds, 1, "points", available);
+    const upper = zoom < 2 ? 2 : zoom < 4 ? 4 : zoom < 6 ? 6 : 8;
+    const keys = zoom >= 8 ? visibleTiles(bounds, 1, "points", available) :
+      visibleTiles(bounds, upper <= 4 ? 60 : 10, upper <= 4 ? "overview" : "regional", available)
+        .map(key => `groups-v1/z${upper}/${key.split("/")[1]}`);
     const next = keys.join(",");
-    if (signature === next) return;
+    if (signature === next) {
+      if (drawnZoom !== zoom && sites.size) draw();
+      return;
+    }
     signature = next;
     const current = ++generation;
     for (const [key, job] of active) {
@@ -200,12 +285,10 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
       else { active.delete(keys[i]); missing = true; console.warn("Wreck dive tile:", v.reason.message); }
     });
     if (missing) signature = undefined;
-    map.getSource(id).setData(collection(Array.from(sites.values(), ({ position, id, name, types }) => ({
-      type: "Feature", geometry: { type: "Point", coordinates: position }, properties: { id, name, types, icon: diveSiteIcon(types) },
-    }))));
+    draw();
     failure(missing);
   }
-  const click = event => inspect(map, popup, sites, event);
+  const click = event => inspect(map, popup, groups, event);
   const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; refresh(); });
   observer.observe(map.getContainer());
   document.addEventListener("visibilitychange", refresh);
