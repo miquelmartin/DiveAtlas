@@ -453,7 +453,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
     if (failedWorld) warnings.push("World overview unavailable");
     if (!navigator.onLine) warnings.push(landmarks?.checked || document.getElementById("field-wreck-dives").checked
       ? "Offline · detailed basemap unavailable" : "Offline · world overview only");
-    if (wreckDivesFailed) warnings.push("Some wreck dives unavailable · switch off and on to retry");
+    if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (

@@ -1,14 +1,15 @@
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { serveStatic } from "../../server/static.js";
 import { mockCloud } from "./cloud-api.js";
 
-const release = "/chart/wreck-dives/v3-20261210/";
-const retired = "/chart/obstructions/v1-20261210/";
+const release = "/chart/wreck-dives/v4-20261211/";
+const retired = "/chart/wreck-dives/v3-20261210/";
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v61")
-    .then(c => c.put("/src/field-obstructions.js", new Response("/* installed report renderer */")))));
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v65")
+    .then(c => c.put("/src/field-wreck-dives.js", new Response("/* installed dive-only renderer */")))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 const go = (page, center, zoom) => page.evaluate(([center, zoom]) => {
@@ -17,12 +18,14 @@ const go = (page, center, zoom) => page.evaluate(([center, zoom]) => {
 const pins = page => page.evaluate(() => chartUnderTest.getLayer("wreck-dive-pin")
   ? chartUnderTest.queryRenderedFeatures({ layers: ["wreck-dive-pin"] }).map(f => f.properties.name) : []);
 const contains = async (page, ...names) => expect.poll(() => pins(page)).toEqual(expect.arrayContaining(names));
-const toggle = page => page.getByRole("switch", { name: "Wreck dives" });
+const toggle = page => page.getByRole("switch", { name: "Wrecks", exact: true });
 const layers = page => page.getByRole("button", { name: "Layers", exact: true }).click();
 const hilma = [-68.290118, 12.103752], gozo = [14.286296, 36.016902];
+const {sites} = JSON.parse(await readFile(`.${release}wrecks.json`, "utf8"));
+const registerWreck = sites.find(s => s.id === "ie_W09908");
 
 for (const upgrade of [false, true]) {
-  test(`${upgrade ? "Installed report-layer" : "Fresh"} client sees named wreck dives only, including after offline reload`, async ({ page, context }) => {
+  test(`${upgrade ? "Installed dive-only" : "Fresh"} client sees the general wreck catalogue, including after offline reload`, async ({ page, context }) => {
     let legacy = upgrade, deny = !upgrade;
     const transfers = [], retiredRequests = [], errors = [], delayed = Promise.withResolvers();
     const server = createServer(async (req, res) => {
@@ -33,8 +36,8 @@ for (const upgrade of [false, true]) {
       if (pathname.startsWith(release)) {
         const key = pathname.slice(release.length);
         transfers.push({ key, bytes: body?.length, cookie: req.headers.cookie, referer: req.headers.referer });
-        if (key === "points/38_25.json" && deny) return res.writeHead(503).end();
-        if (key === "points/22_20.json") await delayed.promise;
+        if (key === "points/194_126.json" && deny) return res.writeHead(503).end();
+        if (key === "points/111_102.json") await delayed.promise;
       }
       res.writeHead(status, headers).end(pathname === "/src/field-cartography.js"
         ? body.toString().replace("return map;", "return window.chartUnderTest = map;") : body);
@@ -55,9 +58,8 @@ for (const upgrade of [false, true]) {
           localStorage.setItem("diveatlas-layer-obstructions", "on");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
           const old = {
-            index: { tiles: ["cells/19_12", "points/388_252"] },
-            "cells/19_12": { historical: [[14, 36, 25, 1, 5]] },
-            "points/388_252": { historical: [[14.286296, 36.016902, "wreck", "Obsolete inventory"]] },
+            index: { tiles: ["points/38_25"] },
+            "points/38_25": [{id:"fixture",name:"Obsolete inventory",position: [14.286296,36.016902],types:["wreck"]}],
           };
           for (const [k, rows] of Object.entries(old)) {
             await publicChartCache.write(`${location.origin}${root}${k}.json`,
@@ -67,14 +69,14 @@ for (const upgrade of [false, true]) {
         await page.waitForFunction(() => !!navigator.serviceWorker.controller);
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v61"))).toBe(false);
-        // The new shell is installed, but only report-layer data has ever been saved.
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v65"))).toBe(false);
+        // The new shell is installed, but only the previous catalogue was saved.
         // Even a disconnected first visit to the same region must not show it.
         await context.setOffline(true);
         await page.goto(origin);
         await page.waitForFunction(() => window.chartUnderTest?.loaded());
         await go(page, gozo, 14);
-        await expect(page.locator("#field-chart-warning")).toContainText("Some wreck dives unavailable");
+        await expect(page.locator("#field-chart-warning")).toContainText("Some wrecks unavailable");
         expect(await pins(page)).toEqual([]);
         expect(await page.evaluate(() => !!chartUnderTest.getSource("obstructions"))).toBe(false);
         expect(transfers).toEqual([]);
@@ -96,12 +98,14 @@ for (const upgrade of [false, true]) {
       expect(transfers[0].key).toBe("index.json");
       if (!upgrade) {
         expect(transfers.slice(1).every(t => t.key.startsWith("overview/"))).toBe(true);
-        expect(transfers.reduce((sum, t) => sum + t.bytes, 0)).toBeLessThan(20 * 1024);
+        expect(transfers.reduce((sum, t) => sum + t.bytes, 0)).toBeLessThan(40 * 1024);
       }
       await page.keyboard.press("Escape");
+      await go(page, gozo, 6);
+      await expect.poll(() => transfers.some(t => t.key.startsWith("regional/"))).toBe(true);
       await go(page, gozo, 14);
       if (deny) {
-        await expect(page.locator("#field-chart-warning")).toContainText("Some wreck dives unavailable");
+        await expect(page.locator("#field-chart-warning")).toContainText("Some wrecks unavailable");
         deny = false;
       } else await contains(page, "MV Karwela");
       await layers(page);
@@ -112,17 +116,17 @@ for (const upgrade of [false, true]) {
       await page.waitForFunction(() => chartUnderTest.loaded());
       expect(transfers).toHaveLength(off);
       await toggle(page).check();
-      await expect.poll(() => transfers.some(t => t.key === "points/22_20.json")).toBe(true);
+      await expect.poll(() => transfers.some(t => t.key === "points/111_102.json")).toBe(true);
       await go(page, hilma, 14);
       await go(page, hilma, 13);
       delayed.resolve();
       await contains(page, "Hilma Hooker");
-      expect(transfers.filter(t => t.key === "points/22_20.json")).toHaveLength(1);
+      expect(transfers.filter(t => t.key === "points/111_102.json")).toHaveLength(1);
       await page.keyboard.press("Escape");
       const canvas = page.locator("#field-map .maplibregl-canvas"), box = await canvas.boundingBox();
       await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } });
       const details = page.locator(".field-wreck-details");
-      await expect(details).toContainText("Approximate wreck dive site");
+      await expect(details).toContainText("Approximate published wreck position");
       await expect(details).toContainText("same OpenStreetMap object");
       await expect(details).toContainText("Type: wreck");
       await expect(details).toContainText("Submersion");
@@ -130,7 +134,7 @@ for (const upgrade of [false, true]) {
       await page.getByRole("button", { name: "Close popup" }).click();
       await go(page, gozo, 14);
       await contains(page, "MV Karwela", "MV Xlendi", "MV Cominoland");
-      await expect(page.locator("#field-chart-warning")).not.toContainText("wreck dives unavailable");
+      await expect(page.locator("#field-chart-warning")).not.toContainText("wrecks unavailable");
       const data = await page.evaluate(() => chartUnderTest.getSource("wreck-dives").getData());
       expect(data.features.every(f => f.geometry.type === "Point" && f.properties.name && f.properties.icon === "dive-liner")).toBe(true);
       const style = await page.evaluate(async () => {
@@ -142,6 +146,8 @@ for (const upgrade of [false, true]) {
       });
       expect(style).toEqual({ type: "symbol", image: ["get", "icon"], icons: ["dive-liner", "dive-bridge", "dive-ridge", undefined], registered: true });
       expect(await page.evaluate(() => chartUnderTest.getStyle().layers.map(l => l.id))).not.toContain("report-outline");
+      await go(page, registerWreck.position, 13);
+      await contains(page, registerWreck.name);
       const warm = transfers.length;
       await go(page, [0, 0], 11);
       await expect.poll(() => pins(page)).toEqual([]);
@@ -150,12 +156,14 @@ for (const upgrade of [false, true]) {
       await go(page, gozo, 14);
       await contains(page, "MV Karwela");
       expect(transfers).toHaveLength(warm);
-      expect(transfers.some(t => t.key === "wreck-dives.json" || t.cookie || t.referer)).toBe(false);
+      expect(transfers.some(t => t.key === "wrecks.json" || t.cookie || t.referer)).toBe(false);
       const cdp = await context.newCDPSession(page);
       await cdp.send("Network.clearBrowserCache");
       await context.setOffline(true);
       await page.reload();
       await page.waitForFunction(() => window.chartUnderTest?.loaded());
+      await go(page, registerWreck.position, 13);
+      await contains(page, registerWreck.name);
       await go(page, gozo, 14);
       await contains(page, "MV Karwela", "MV Xlendi", "MV Cominoland");
       await go(page, hilma, 13);
