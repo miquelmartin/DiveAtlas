@@ -842,14 +842,20 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   const layers = page.getByRole("button", { name: "Layers", exact: true });
   const contours = page.getByRole("switch", { name: "Contour lines" });
   const fit = page.getByRole("switch", { name: "Fit to view" });
-  const row = y => page.evaluate(y => new Promise(resolve => {
+  const rows = [40, 60, 80, 100, 120, 140, 160, 180, 200, 220];
+  // Sample every transect in the same frame. A software GPU can take long
+  // enough to render ten frames that a pair no longer compares the same fill.
+  const frame = () => page.evaluate(rows => new Promise(resolve => {
     chartUnderTest.once("render", () => {
-      const gl = chartUnderTest.getCanvas().getContext("webgl2"), w = gl.drawingBufferWidth, rgba = new Uint8Array(w * 4);
-      gl.readPixels(0, gl.drawingBufferHeight - 1 - y, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-      resolve(rgba.toBase64());
+      const gl = chartUnderTest.getCanvas().getContext("webgl2"), w = gl.drawingBufferWidth;
+      resolve(rows.map(y => {
+        const rgba = new Uint8Array(w * 4);
+        gl.readPixels(0, gl.drawingBufferHeight - 1 - y, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        return rgba.toBase64();
+      }));
     });
     chartUnderTest.triggerRepaint();
-  }), y).then(data => Buffer.from(data, "base64"));
+  }), rows).then(data => data.map(line => Buffer.from(line, "base64")));
   const luma = ([r,g,b]) => .2126 * r + .7152 * g + .0722 * b;
   const at = (data, x) => [data[x * 4], data[x * 4 + 1], data[x * 4 + 2]];
   const samples = (water, inked) => {
@@ -867,10 +873,15 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
     .filter(({ water }) => water >= min && water <= max)
     .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
   const quantile = (values, q) => values[Math.max(0, Math.min(values.length - 1, Math.round((values.length - 1) * q)))];
-  const rows = [40, 60, 80, 100, 120, 140, 160, 180, 200, 220];
-  const collect = async (baseRows) => {
-    const list = [];
-    for (let i = 0; i < rows.length; i++) list.push(...samples(baseRows[i], await row(rows[i])));
+  const collect = async () => {
+    await contours.uncheck();
+    const baseRows = await frame();
+    await contours.check();
+    let list;
+    await expect.poll(async () => {
+      list = (await frame()).flatMap((line,i) => samples(baseRows[i], line));
+      return list.length;
+    }, {timeout: 15000}).toBeGreaterThan(120);
     return list;
   };
   const polarity = list => {
@@ -882,10 +893,8 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
     return { dominant, ratio: signs.length ? Math.max(positive, negative) / signs.length : 0 };
   };
   await layers.click();
-  const baseOff = await Promise.all(rows.map(row));
-  await contours.check();
-  await expect.poll(async () => (await collect(baseOff)).length).toBeGreaterThan(120);
-  const off = await collect(baseOff);
+  await expect(page.locator(".field-tile-status")).toBeHidden();
+  const off = await collect();
   const offLuma = off.map(point => point.water).sort((a, b) => a - b);
   const offDeepMax = quantile(offLuma, .2), offMidMin = quantile(offLuma, .45), offMidMax = quantile(offLuma, .55);
   const shallowOff = strongest(off, 185, Infinity),
@@ -902,11 +911,8 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
     : off.filter(({ water }) => water >= offMidMin && water <= offMidMax));
   expect(middlePolarityOff.ratio).toBeGreaterThan(.8);
   await fit.check();
-  await contours.uncheck();
-  const baseOn = await Promise.all(rows.map(row));
-  await contours.check();
-  await expect.poll(async () => (await collect(baseOn)).length).toBeGreaterThan(120);
-  const on = await collect(baseOn);
+  await expect(page.locator("#field-depth-window")).toHaveText(/^[\d,.]+ – [\d,.]+ m$/);
+  const on = await collect();
   const onLuma = on.map(point => point.water).sort((a, b) => a - b);
   const onDeepMax = quantile(onLuma, .2), onMidMin = quantile(onLuma, .45), onMidMax = quantile(onLuma, .55);
   const shallowOn = strongest(on, 185, Infinity),
@@ -922,6 +928,12 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   const middlePolarityOn = polarity(onMiddle.length ? onMiddle
     : on.filter(({ water }) => water >= onMidMin && water <= onMidMax));
   expect(middlePolarityOn.ratio).toBeGreaterThan(.8);
+  for (const observed of [off, on]) {
+    expect(polarity(observed.filter(p => p.water >= 185)).dominant).toBe(-1);
+    const dark = polarity(observed.filter(p => p.water <= 112));
+    expect(dark.dominant).toBe(1);
+    expect(dark.ratio).toBeGreaterThan(.8);
+  }
 });
 
 test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
