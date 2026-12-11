@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { bathymetryGrids } from "../src/field-bathymetry.js";
-import { contourGeometry, traceContours } from "../src/field-contours.js";
+import { contourGeometry, mayHaveContours, traceContours } from "../src/field-contours.js";
 
 const monterey = bathymetryGrids.findIndex(g => g.name === "monterey_ca_mhw") + 1;
 function patch() {
@@ -18,6 +18,20 @@ function segments(tile,z,east) {
   traceContours(neighbours,z,(...line) => lines.push(line.slice(0,6)));
   return lines;
 }
+
+it("skips empty native contour bands but admits seam crossings and finer grids", () => {
+  const tiles = Array(9);
+  const centre = tiles[4] = { depthRange: [201,249], gridIds: new Set([1]) };
+  expect(mayHaveContours(tiles,11)).toBe(false); // ETOPO is overzoomed: still a 250 m interval.
+  tiles[5] = { depthRange: [250,250] };
+  expect(mayHaveContours(tiles,11)).toBe(true);
+  centre.depthRange = [250,265];
+  expect(mayHaveContours(tiles,11)).toBe(false); // No sample below the 250 m level.
+  centre.depthRange = [199,201];
+  tiles[5] = undefined;
+  centre.gridIds.add(monterey);
+  expect(mayHaveContours(tiles,11)).toBe(true); // The finer grid may cross 200 m.
+});
 
 it("interpolates metre crossings at cell centres, including across a loaded tile seam", () => {
   const west = patch(), east = patch();

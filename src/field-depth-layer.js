@@ -1,11 +1,12 @@
 import { MercatorCoordinate } from "../vendor/maplibre-gl.mjs";
 import { bathymetryGrids, depthColours } from "./field-bathymetry.js";
-import { contourLabels } from "./field-contours.js";
+import { contourLabels, mayHaveContours } from "./field-contours.js";
 
 const size = 256, block = 16;
 // At most two export cells, each enlarged by at most two XYZ levels.
 const coastPad = 8;
 const adjacent = [[0,0],[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
+const emptyContours = { segments: [], labels: [] };
 
 // Keep exact extrema for whole blocks. Only the clipped border blocks need a
 // cell scan when the camera moves. Zero is transparent, never a depth.
@@ -23,16 +24,19 @@ function scan(samples, x0, y0, x1, y1, range) {
 
 function indexTile({ samples, sources, shore, drySources }) {
   const blocks = [];
+  const depthRange = [Infinity, -Infinity];
   for (let y = 0; y < size; y += block) {
     for (let x = 0; x < size; x += block) {
       const range = [Infinity, -Infinity];
       scan(samples, x, y, x + block, y + block, range);
       blocks.push(range);
+      depthRange[0] = Math.min(depthRange[0], range[0]);
+      depthRange[1] = Math.max(depthRange[1], range[1]);
     }
   }
   const gridIds = new Set(sources);
   gridIds.delete(0);
-  return { samples, sources, shore, drySources, gridIds, blocks };
+  return { samples, sources, shore, drySources, gridIds, blocks, depthRange };
 }
 
 // Only already-loaded neighbours supply the gutter. An absent tile, invalid
@@ -374,8 +378,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
     job = {tile,key};
     worker.postMessage({inputs,keys:neighbours.map(n=>n?.generation),z});
   }
-  function install(gl, tile) {
-    const {segments,labels}=tile.result;
+  function install(gl, tile, key, {segments,labels}) {
     tile.count=segments.length/8;
     for (const batch of tile.batches ?? []) gl.deleteTexture(batch.mesh);
     tile.batches=[];
@@ -409,7 +412,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
     }
-    tile.inkKey=tile.resultKey; tile.result=null;
+    tile.inkKey=key;
   }
   function request(z, x, y) {
     const tile = { request: new AbortController(), pending: true };
@@ -547,11 +550,12 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
           }
           const signature = neighbours.map(t => t?.generation ?? 0).join("/");
           if (tile.result) {
-            if (signature===tile.resultKey) install(gl,tile);
-            else tile.result=null;
+            if (signature===tile.resultKey) install(gl,tile,signature,tile.result);
+            tile.result=null;
           }
           if (signature !== tile.inkKey) {
-            if (!job && !workerFailed) prepare(tile,neighbours,z,signature);
+            if (!mayHaveContours(neighbours,z)) install(gl,tile,signature,emptyContours);
+            else if (!job && !workerFailed) prepare(tile,neighbours,z,signature);
             showContours=false;
           }
         }
