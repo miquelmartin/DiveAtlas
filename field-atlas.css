@@ -418,6 +418,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   display: inline-flex;
   align-items: center;
   width: 38px;
+  flex-shrink: 0;
   height: 22px;
   margin: 0;
   padding: 2px;
@@ -440,6 +441,36 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   #field-layer-options [role="switch"]:checked::before { background: ButtonText; }
 }
 #field-layer-options small { color: var(--muted); }
+#field-facility-hint { display: block; padding-bottom: 8px; }
+.field-symbol-key { display: inline-flex; align-items: center; gap: 4px; }
+.field-symbol-key svg { width: 18px; height: 18px; }
+.field-screen .field-facility {
+  display: grid; place-items: center; width: 27px; height: 27px; min-height: 0; padding: 1px;
+  border: 1.5px solid currentColor; border-radius: 50%; color: #155950; background: var(--paper);
+  box-shadow: 0 0 0 1px #fcfbf2, 0 1px 3px #183e3940;
+}
+.field-screen .field-facility[data-kind="boat"] { color: #234f73; border-radius: 5px; }
+.field-screen .field-facility[data-kind="shore"] { color: #744f25; border-radius: 5px; }
+.field-screen .field-facility svg { width: 21px; height: 21px; }
+.field-facility span {
+  display: none; position: absolute; top: 100%; padding: 2px 6px; border-radius: 3px;
+  white-space: nowrap; color: var(--paper); background: var(--ink); pointer-events: none;
+}
+.field-facility:is(:hover, :focus-visible) span { display: block; }
+.field-screen .field-facility:focus-visible { background: var(--field-accent-tint); }
+#field-map .maplibregl-popup { z-index: 2; }
+.field-facility-popup .maplibregl-popup-content { background: var(--paper); border-radius: 2px; padding: 12px; }
+.field-screen .field-facility-popup .maplibregl-popup-close-button {
+  width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent;
+}
+.field-facility-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--paper); }
+.field-facility-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--paper); }
+.field-facility-details { max-height: min(45dvh, 310px); padding: 3px; overflow-y: auto; overflow-wrap: anywhere; color: var(--ink); }
+.field-facility-details small { color: var(--muted); text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
+.field-facility-details h3 { margin: 2px 14px 6px 0; font-size: 15px; }
+.field-facility-details p { margin: 4px 0; }
+.field-facility-details footer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 7px; }
+.field-facility-details a { color: var(--field-accent); }
 .field-wreck-details { max-height: min(45dvh, 310px); overflow-y: auto; overflow-wrap: anywhere; }
 .field-wreck-details div { margin: 4px 0; }
 .field-wreck-details > button { display: block; margin: 6px 0; }
@@ -448,6 +479,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   display: none;
 }
 .field-screen .field-pin {
+  z-index: 1;
   width: 44px;
   height: 44px;
   border-radius: 50%;

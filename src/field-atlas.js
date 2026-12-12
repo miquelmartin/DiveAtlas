@@ -590,7 +590,7 @@ export function createFieldAtlas(navigate) {
   by("fit").onclick = () => fit();
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
-  for (const id of ["contours", "landmarks", "wreck-dives"]) {
+  for (const id of ["contours", "landmarks", "wreck-dives", "centres", "access"]) {
     // Keep the original browser preference across wreck catalogue editions.
     const control = by(id), key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
     try {

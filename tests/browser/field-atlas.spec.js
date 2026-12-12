@@ -1057,6 +1057,33 @@ test("startup map credit stays usable while focused and returns focus after keyb
   await expect(credit).toBeHidden({ timeout: 8000 });
 });
 
+test("a remembered access layer does not hold up the first depth or alter logbook selection", async ({ page }) => {
+  const release = Promise.withResolvers();
+  let pending = false;
+  await page.addInitScript(() => localStorage.setItem("diveatlas-layer-access", "on"));
+  await page.route("**/dive-facilities/*/access/97_63.json", async route => {
+    pending = true;
+    await release.promise;
+    return route.fallback();
+  });
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", route =>
+    route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(numeric(-27)) }));
+  try {
+    await open(page, 960, 640, [["Logbook site", 14.242, 36.080]], [0]);
+    await expect.poll(() => pending).toBe(true);
+    await expect(page.locator("#field-sounding")).toContainText("≈27 m");
+    await expect(page.locator(".field-tile-status")).toBeEmpty();
+    await expect(page.locator(".field-facility")).toHaveCount(0);
+    await page.getByRole("button", { name: "Logbook site, 1 dive" }).click();
+  } finally { release.resolve(); }
+  const access = page.getByRole("button", { name: "Shore entry: Reqqa Point" });
+  await access.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".field-facility-details")).toContainText("Cliff entry/exit ladder");
+  await expect(page.locator("#field-explore b")).toHaveText("1");
+});
+
 test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
   const release = await holdTile(page, 9);
   await open(page, 960, 640, [], []);

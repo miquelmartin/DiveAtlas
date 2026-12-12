@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-const specs = ["cache-startup", "cloud-library", "field-atlas", "import-ui", "settings-import", "shell-upgrade", "wreck-dives"];
+const specs = ["cache-startup", "cloud-library", "dive-facilities", "field-atlas", "import-ui", "settings-import", "shell-upgrade", "wreck-dives"];
 const groups = [
   [/^(src\/(statistics-chart|profile-chart)\.js|tests\/statistics-chart\.test\.js)$/, ["import-ui"]],
   [/^(src\/(import-worker|importer|parser|country)\.js|tests\/(parser|importer)\.test\.js)$/, ["import-ui", "settings-import", "cloud-library"]],
   [/^(src\/field-wreck-dives\.js|chart\/wreck-dives\/.+|tests\/wreck-dives\.test\.js)$/, ["wreck-dives", "field-atlas", "shell-upgrade"]],
+  [/^(src\/field-facilities\.js|chart\/dive-facilities\/.+)$/, ["dive-facilities", "field-atlas", "shell-upgrade"]],
   [/^(src\/field-(contours|contour-worker|depth-band|depth-layer)\.js|tests\/field-contours\.test\.js|chart\/undersea-landmarks\.json)$/, ["field-atlas", "shell-upgrade"]],
 ];
 

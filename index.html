@@ -167,6 +167,16 @@
               <button type="button" id="field-gate-retry" hidden>Try again</button>
             </div>
           </section>
+          <svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+            <defs>
+              <symbol id="field-symbol-centre" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="6" width="8" height="15" rx="3"/><path d="M11 6V3h4m-6 7h4m2-4c5 0 2 6 4 7"/></g></symbol>
+              <symbol id="field-symbol-shore" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V5a2 2 0 0 1 4 0m3 12V5a2 2 0 0 1 4 0M7 9h7m-7 4h7M2 19q2-3 5 0t5 0t5 0t5 0"/></g></symbol>
+              <symbol id="field-symbol-boat" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13h18l-4 5H7Zm4 0 2-6h6l3 6M12 7V4"/><path d="M3 20q2-2 5 0t5 0t5 0" stroke-linecap="round"/></g></symbol>
+            </defs>
+          </svg>
+          <template id="field-facility-template">
+            <button type="button" class="field-facility"><svg aria-hidden="true" viewBox="0 0 24 24"><use></use></svg><span aria-hidden="true"></span></button>
+          </template>
           <template id="field-flag-template">
             <button type="button" class="field-pin">
               <svg viewBox="-22 -22 44 44" aria-hidden="true" focusable="false">
@@ -210,6 +220,10 @@
                 <label>Wrecks<input id="field-wreck-dives" type="checkbox" role="switch" aria-describedby="field-wreck-hint" autocomplete="off"></label>
                 <small class="visually-hidden" id="field-wreck-hint">Numbers count nearby mapped wrecks, not dives. Select a group to inspect it or zoom in. A pin does not imply diving access.</small>
                 <small id="field-wreck-credit" hidden><a href="chart/wreck-dives/v4-20261211/credits.html" target="_blank" rel="noopener">Submersion · Scuba Guide · © OpenStreetMap contributors · source credits</a></small>
+                <hr>
+                <label><span class="field-symbol-key"><svg aria-hidden="true"><use href="#field-symbol-centre"></use></svg>Dive centres</span><input id="field-centres" type="checkbox" role="switch" aria-describedby="field-facility-hint" autocomplete="off"></label>
+                <label><span><span class="field-symbol-key"><svg aria-hidden="true"><use href="#field-symbol-shore"></use></svg>Shore entries</span> &amp; <span class="field-symbol-key"><svg aria-hidden="true"><use href="#field-symbol-boat"></use></svg>boat departures</span></span><input id="field-access" type="checkbox" role="switch" aria-describedby="field-facility-hint" autocomplete="off"></label>
+                <small id="field-facility-hint">Regional coverage from zoom 8. <a href="chart/dive-facilities/v1-20261212/credits.html" target="_blank" rel="noopener">Sources &amp; locations</a></small>
               </div>
             </div>
           </div>
@@ -366,6 +380,7 @@
         <section><h3>Map data</h3><p>Coastline, land cover, settlements and roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a>, supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p></section>
         <section><h3>Undersea landmarks</h3><p>IHO-IOC GEBCO Gazetteer of Undersea Feature Names, <a href="https://www.gebco.net/data-products/undersea-feature-names">www.gebco.net</a>. Labels mark representative positions from the Gazetteer, not surveyed boundaries, depths or dive sites.</p></section>
         <section><h3>Wrecks</h3><p>A sinking liner marks an approximate published wreck position. A numbered liner counts nearby mapped wrecks, not logbook dives. Select it to zoom in or inspect individual records at detail scale. Select a single wreck for its sources. Records without a publishable position appear only in the catalogue and are never counted on the map. A pin does not establish access, dive suitability or safe navigation. <a href="chart/wreck-dives/v4-20261211/credits.html">Sources, licences and catalogue download</a>.</p></section>
+        <section><h3>Dive centres and access points</h3><p>A cylinder marks a centre, a ladder a shore entry, and an upright boat a boarding or launch point. Select a symbol for its source and any reported access conditions. These regional records are not schedules or current permissions. © OpenStreetMap contributors via Scuba Guide (ODbL); Cape Peninsula records adapted from Wikivoyage contributors (CC BY-SA). <a href="chart/dive-facilities/v1-20261212/credits.html">Coverage, licences and downloads</a>.</p></section>
         <section><h3>Worldwide ocean grid</h3><p>MapLibre GL displays viewport tiles from <a href="https://doi.org/10.25921/fd45-gt74">NOAA NCEI ETOPO 2022</a> (CC0; 15 arc-seconds, about 460 m north–south; EGM2008). Selected <a href="https://www.ncei.noaa.gov/products/coastal-relief-model">NOAA coastal DEMs</a> refine coverage to 1 or ⅓ arc-second where available. DiveAtlas reprojects and colours the grids and masks land and inland water using OpenStreetMap ocean polygons. This is not a NOAA-endorsed product.</p><p>Zooming closer does not create soundings: the centre shows the source grid and its vertical datum, not a tide-corrected or survey-accuracy depth. Local datums differ. Unshaded water is not zero depth. The Mercator chart stops at 85.05° N/S.</p></section>
         <p>Small gaps at the shoreline may borrow nearby water colour. This estimated shading does not supply a depth or a contour.</p>
         <p><strong>Not for navigation or safety at sea.</strong></p>
