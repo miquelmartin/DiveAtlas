@@ -92,7 +92,8 @@ for (const upgrade of [false, true]) {
       expect(assets.filter(p => p.startsWith("/chart/"))).toEqual([]);
       if (!upgrade) expect(requests.some(p => p.startsWith("/chart/"))).toBe(false);
       expect(assets).toContain("/src/public-chart-cache.js");
-      expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js", "/src/field-contour-worker.js"]));
+      expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js",
+        "/src/field-contour-worker.js", "/src/field-chart-tiles.js", "/src/field-facilities.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       if (upgrade) {

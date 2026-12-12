@@ -10,7 +10,7 @@ const guest = { status: "unauthenticated", user: null, csrfToken: null };
 function watchTiles(page) {
   const requests = [];
   page.on("request", r => {
-    if (/tiles\.versatiles|ngdc\.noaa|arcgisonline|tile\.openstreetmap|tiles\.openseamap|\/chart\/(world-land|undersea-landmarks|wreck-dives\/)/.test(r.url()))
+    if (/tiles\.versatiles|ngdc\.noaa|arcgisonline|tile\.openstreetmap|tiles\.openseamap|\/chart\//.test(r.url()))
       requests.push(r.url());
   });
   return requests;
@@ -31,6 +31,8 @@ test.describe("map admission", () => {
     await page.addInitScript(() => {
       localStorage.setItem("diveatlas-layer-landmarks", "on");
       localStorage.setItem("diveatlas-layer-obstructions", "on");
+      localStorage.setItem("diveatlas-layer-centres", "on");
+      localStorage.setItem("diveatlas-layer-access", "on");
     });
     const hold = Promise.withResolvers(), requests = watchTiles(page);
     await page.route("**/api/session", async r => { await hold.promise; await r.fallback(); });
