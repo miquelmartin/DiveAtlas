@@ -45,7 +45,10 @@ post-blend result contrasts more against the **actual local** depth fill. In
 near-tie middle tones, contour-sample luma keeps the chosen light/dark polarity
 stable so nearby fragments do not flicker between both inks. The chosen blend
 follows the current colour band without retracing geometry. Ordinary
-strokes are 0.625 CSS px wide; every fifth is 1.5 CSS px wide, not darker.
+strokes are 0.625 CSS px wide. Every fifth contour uses that same fine stroke
+through camera zoom 9. As the view narrows from zoom 9 to 11, it smoothly
+thickens to 1.5 CSS px and stays at that width closer in. The emphasis changes
+width, not ink colour, and follows the camera even on an enlarged native grid.
 Sparse labels give metres.
 Only small, fully closed loops surrounded by valid water fade with zoom.
 Their conservative on-screen diameter (bounding-box diagonal) minus their

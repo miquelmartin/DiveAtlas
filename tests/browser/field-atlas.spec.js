@@ -712,7 +712,9 @@ test.describe("device-resolution shoreline", () => {
 test("zoom restores the same closed contour and its label without changing the sampled tile", async ({ page }) => {
   await mockChartSources(page);
   const bytes=numeric(-5013), depths=new Float32Array(bytes,0,256*256);
-  for (let y=72;y<=73;y++) for (let x=70;x<=71;x++) depths[y*256+x]=-4993;
+  // With the fine wide-view stroke, this ring's opening is <2 CSS px at
+  // z2.51 and >4 CSS px at z3.49 (the numeric tile stays the same).
+  for (let y=72;y<=73;y++) for (let x=70;x<=71;x++) depths[y*256+x]=-4998;
   await page.route("**/ImageServer/exportImage?*",route=>route.fulfill({
     contentType:"application/octet-stream",body:Buffer.from(bytes),
   }));
@@ -736,7 +738,7 @@ test("zoom restores the same closed contour and its label without changing the s
     chartUnderTest.triggerRepaint();
   }));
   await go(3.49);
-  await expect(page.locator("#field-depth-window")).toHaveText("4,993 – 5,013 m");
+  await expect(page.locator("#field-depth-window")).toHaveText("4,998 – 5,013 m");
   const plain=Buffer.from(await frame(),"base64");
   await lines(true);
   // Beyond the ring's footprint, only its metre label can change pixels.
@@ -757,7 +759,7 @@ test("zoom restores the same closed contour and its label without changing the s
   await expect.poll(frame).toBe(readable);
 });
 
-test("ordinary and fifth contour strokes keep their CSS widths during zoom", async ({page}) => {
+test("only fifth contour strokes gain weight as the camera zooms into a local area", async ({page}) => {
   await mockChartSources(page);
   const bytes=numeric(-20), depths=new Float32Array(bytes,0,256*256);
   for (let i=0;i<depths.length;i++) depths[i]=-20-25*(i%256);
@@ -765,11 +767,14 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
     contentType:"application/octet-stream",body:Buffer.from(bytes),
   }));
   await open(page,320,240,[],[]);
-  // XYZ 3, cell x=179.7 is midway between the 4,000 m and 5,000 m lines.
-  const center=[(4+179.7/256)*45-180,
-    Math.atan(Math.sinh(Math.PI*(1-2*(3+128/256)/8)))*180/Math.PI];
   await page.evaluate(()=>{ chartUnderTest.setPixelRatio(4); });
-  for (const zoom of [2.75,3.25]) {
+  for (const [zoom, expectedIndex] of [[2.75,.625],[9,.625],[9.75,.90],[10.25,1.22],[11,1.5]]) {
+    // At higher zooms the same z9 ETOPO grid is enlarged; its 5,000 m line
+    // remains an index and its neighbour remains ordinary at every camera zoom.
+    const native = Math.min(9, Math.round(zoom)), n = 2 ** native;
+    const interval = native === 3 ? 1000 : 250, halfGap = interval / (2 * 25);
+    const x = (5000 - 20) / 25 + .5 - halfGap;
+    const center = [x/256 * 360/n, Math.atan(Math.sinh(Math.PI * 2 * .43/n))*180/Math.PI];
     await page.evaluate(v=>{ chartUnderTest.jumpTo(v); },{center,zoom});
     const layers=page.locator("#field-layers");
     if (zoom===2.75) {
@@ -804,7 +809,7 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
       }
       return peak ? sum / peak / ratio : 0;
     }
-    // Allow one framebuffer pixel for antialias coverage where adjacent spans meet.
+    // Integrate antialiased coverage across each line in CSS pixels.
     await expect.poll(async()=>{
       await setLines(false);
       const base = await row();
@@ -812,12 +817,13 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
       const ink = await row();
       const plain = Buffer.from(base.data, "base64");
       const line = Buffer.from(ink.data, "base64");
-      const ordinaryX = Math.round(base.w / 2 - 20 * 2 ** (zoom - 2) * base.ratio);
-      const indexX = Math.round(base.w / 2 + 20 * 2 ** (zoom - 2) * base.ratio);
+      const offset = halfGap * 2 ** (zoom - native + 1) * base.ratio;
+      const ordinaryX = Math.round(base.w / 2 - offset);
+      const indexX = Math.round(base.w / 2 + offset);
       const ordinary = estimate(line, plain, ordinaryX, base.ratio);
       const index = estimate(line, plain, indexX, base.ratio);
-      return Math.max(Math.abs(ordinary-.625),Math.abs(index-1.5));
-    }).toBeLessThan(.35);
+      return Math.max(Math.abs(ordinary-.625),Math.abs(index-expectedIndex));
+    }, {message: `Rendered ordinary and index widths at camera zoom ${zoom}`}).toBeLessThan(.12);
   }
 });
 
@@ -832,7 +838,7 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   // Fit one complete transect inside one z9 tile. Partial worker results from
   // another tile must not stand in for shallow, middle or deep evidence.
   await page.evaluate(() => {
-    chartUnderTest.setPixelRatio(2);
+    chartUnderTest.setPixelRatio(4);
     chartUnderTest.jumpTo({center:[256.5/512*360-180,
       Math.atan(Math.sinh(Math.PI*(1-2*255.5/512)))*180/Math.PI],zoom:9});
   });
@@ -858,7 +864,7 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   const luma = (data,x) => .2126*data[4*x] + .7152*data[4*x+1] + .0722*data[4*x+2];
   // Marching squares joins sample centres. Depth is 125 + 50*x, with
   // two CSS pixels per grid cell; sample the actual crossings, not labels.
-  const column = level => Math.round(2*(192 + ((level-125)/50+.5-128)*2));
+  const column = level => Math.round(4*(192 + ((level-125)/50+.5-128)*2));
   function stroke(plain, ink, level) {
     const at = column(level);
     const deltas = plain.map((row,i) => {
@@ -883,7 +889,7 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
     expect(changes[0]).toBeLessThan(-12);
     expect(changes[3]).toBeGreaterThan(12);
     expect(Math.sign(changes[1])).toBe(Math.sign(changes[2]));
-    // Both index strokes have a fully covered pixel at DPR 2. At these
+    // Both fine strokes have a fully covered pixel at DPR 4. At these
     // extremes the ink should be a light blend, not a solid replacement.
     for (const [level, delta, ink] of [[2500,changes[0],[33,84,97]],[10000,changes[3],[201,230,214]]]) {
       const opacity = delta/(luma(ink,0)-luma(plain[0],column(level)));
