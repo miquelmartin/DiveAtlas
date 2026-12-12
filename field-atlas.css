@@ -50,6 +50,61 @@
   background: #b0d1c9;
   z-index: 0;
 }
+#field-gate {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 64px 20px;
+  background-color: #edf2e8;
+  background-image: linear-gradient(#809e9017 1px, transparent 1px), linear-gradient(90deg, #809e9017 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.field-gate-card {
+  box-sizing: border-box;
+  width: min(100%, 410px);
+  padding: clamp(20px, 4vw, 36px);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--field-accent);
+}
+.field-gate-kicker {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.field-gate-card h2 { margin: 12px 0 6px; font-size: clamp(22px, 4vw, 30px); line-height: 1.15; }
+.field-gate-card p { margin: 0; color: var(--muted); }
+#field-gate[data-working] .field-gate-card::after {
+  content: "";
+  display: block;
+  width: 72px;
+  height: 3px;
+  margin-top: 20px;
+  background: linear-gradient(90deg, var(--rule) 25%, var(--field-accent) 50%, var(--rule) 75%);
+  background-size: 200% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #field-gate[data-working] .field-gate-card::after { animation: field-opening 1.6s ease-in-out infinite alternate; }
+}
+@keyframes field-opening { to { background-position: 100% 0; } }
+.field-gate-card :is(a, button):not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 18px;
+  min-height: 40px;
+  padding: 0 15px;
+  background: var(--field-accent);
+  color: var(--field-on-accent);
+  text-decoration: none;
+}
+#field-stage[data-covered]:not([data-map-error]) .field-actions,
+#field-stage[data-covered] > :is(.field-maptools, .field-lower-tools, #field-explore, #field-credits, #field-notice, #field-reticle),
+#field-stage[data-covered] .field-brand p { display: none; }
+#field-stage[data-covered] #field-map { opacity: 0; }
+#field-stage[data-map-error] #field-area { display: none; }
 .field-scale-row {
   position: absolute;
   left: 16px;

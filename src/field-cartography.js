@@ -11,6 +11,7 @@ import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
+import { publicChartCache } from "./public-chart-cache.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
@@ -305,7 +306,7 @@ function placeLabel() {
 function installBase(map, scheme) {
   map.addSource("world", {
     type: "geojson",
-    data: new URL("../chart/world-land.json", import.meta.url).href,
+    data: `${scheme}://world`,
   });
   map.addLayer({
     id: "world-land",
@@ -385,7 +386,7 @@ function installBase(map, scheme) {
   );
 }
 
-export function attachChart(map, status, { deferDetail = false } = {}) {
+export function attachChart(map, status, { deferDetail = false, onInitialView } = {}) {
   let relativePending = false, relativeFailed = false;
   const { grid, updateLoading } = addChartScale(map, () => relativePending);
   let failedWorld = false,
@@ -413,6 +414,21 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
       relativeFailed = failed;
       updateStatus();
     }
+  }, state => {
+    if (!onInitialView) return true;
+    if (state === "no-depth") {
+      // Outside a grid's display scale no depth request is necessary. A blank
+      // background (notably on an uncached offline site) is still not a chart.
+      if (detailVisible && !map.queryRenderedFeatures({ layers: ["osm-paper"] }).length) {
+        state = [...detailFailures.values()].some(({ source, tile }) => source === "osm" && tileVisible(map, tile)) ? "failed" : "loading";
+      } else if (!detailVisible && (!map.isSourceLoaded("world") || failedWorld)) {
+        state = failedWorld ? "failed" : "loading";
+      }
+    }
+    if (state === "loading") return false;
+    onInitialView(state);
+    if (state !== "failed") onInitialView = null;
+    return !onInitialView;
   });
   function updateDepthLayers() {
     if (!ready || lost) return;
@@ -423,6 +439,24 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   const osmScheme = `field-osm${++nextChart}`;
   addProtocol(osmScheme, async ({ url }, { signal }) => {
     const { hostname, pathname } = new URL(url), path = pathname.slice(1);
+    if (hostname === "world") {
+      const source = new URL("../chart/world-land.json", import.meta.url);
+      const key = `natural-earth-land-v1:${source.href}`;
+      const decode = bytes => {
+        const collection = JSON.parse(new TextDecoder().decode(bytes));
+        if (collection?.type !== "FeatureCollection" || !collection.features?.length) throw Error("Invalid world overview");
+        return collection;
+      };
+      const saved = await publicChartCache.read(key, decode);
+      signal.throwIfAborted();
+      if (saved.value) return { data: saved.value };
+      if (!navigator.onLine) throw Error("No saved world overview");
+      const response = await fetch(source, { signal, credentials: "omit" });
+      if (!response.ok) throw Error(`World overview unavailable (${response.status})`);
+      const bytes = await response.arrayBuffer(), data = decode(bytes);
+      if (!signal.aborted) await publicChartCache.write(key, bytes, saved.epoch, Date.now());
+      return { data };
+    }
     if (hostname === "coast") {
       const match = /^([234])\/(\d+)\/(\d+)$/.exec(path);
       if (!match) throw new Error("Invalid regional coastline tile");
@@ -451,7 +485,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   let landmarksFailed = false;
   function updateLandmarks() {
     if (!ready || lost || !landmarks) return;
-    if (landmarks.checked && !map.getSource("landmarks")) {
+    if (landmarks.checked && navigator.onLine && !map.getSource("landmarks")) {
       landmarksFailed = false;
       map.addSource("landmarks", {
         type: "geojson", data: new URL("../chart/undersea-landmarks.json", import.meta.url).href,
@@ -485,8 +519,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
         "WebGL chart interrupted · Find and Settings still available",
       );
     if (failedWorld) warnings.push("World overview unavailable");
-    if (!navigator.onLine) warnings.push(landmarks?.checked || document.getElementById("field-wreck-dives").checked
-      ? "Offline · detailed basemap unavailable" : "Offline · world overview only");
+    if (!navigator.onLine) warnings.push("Offline · saved map tiles only");
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
@@ -586,7 +619,7 @@ export function attachChart(map, status, { deferDetail = false } = {}) {
   function update(keepPanReading = false) {
     if (!ready || lost) return;
     updateWreckDives();
-    const showOcean = !deferDetail && navigator.onLine;
+    const showOcean = !deferDetail;
     const visible = showOcean && map.getZoom() >= 4;
     if (visible !== detailVisible) {
       detailVisible = visible;

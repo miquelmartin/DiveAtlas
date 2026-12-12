@@ -46,7 +46,6 @@ for (const upgrade of [false, true]) {
       await once(server, "listening");
       const origin = `http://127.0.0.1:${server.address().port}`;
       const api = await mockCloud(page);
-      api.session = { status: "unauthenticated", user: null, csrfToken: null };
       page.on("pageerror", e => errors.push(e.message));
       await page.setViewportSize({ width: 1100, height: 760 });
       await context.addCookies([{ name: "not-for-public-tiles", value: "private", url: origin }]);
@@ -55,22 +54,26 @@ for (const upgrade of [false, true]) {
         const old = {};
         for (const key of ["index","points/194_126","regional/19_12"])
           old[key] = JSON.parse(await readFile(`.${release}${key}.json`,"utf8"));
-        await page.evaluate(async ({root,old}) => {
+        await page.evaluate(async ({root,old,entry}) => {
           await navigator.serviceWorker.register("/sw.js");
           await navigator.serviceWorker.ready;
           localStorage.setItem("diveatlas-layer-obstructions", "on");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
+          const { CloudCache } = await import("/src/cloud-cache.js");
+          const cache = new CloudCache();
+          await cache.write(entry, await cache.bind(entry.user.id));
           for (const [k, rows] of Object.entries(old)) {
             await publicChartCache.write(`${location.origin}${root}${k}.json`,
               new TextEncoder().encode(JSON.stringify(rows)).buffer, 0, Date.now());
           }
-        }, {root:release,old});
+        }, {root:release,old,entry:{ user:api.session.user, backup:api.backup, revision:api.revision, cachedAt:new Date().toISOString() }});
         await page.waitForFunction(() => !!navigator.serviceWorker.controller);
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
         await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v66"))).toBe(false);
         // Warm v4 details remain usable on upgrade. Old sampled regional data
         // cannot give honest counts, so it must not masquerade as the new tier.
+        api.offline = true;
         await context.setOffline(true);
         await page.goto(origin);
         await page.waitForFunction(() => window.chartUnderTest?.loaded());
@@ -81,10 +84,11 @@ for (const upgrade of [false, true]) {
         await contains(page, "3 mapped wrecks");
         expect(await page.evaluate(() => !!chartUnderTest.getSource("obstructions"))).toBe(false);
         expect(transfers).toEqual([]);
+        api.offline = false;
         await context.setOffline(false);
       }
       await page.goto(origin);
-      await expect(page.locator("#field-notice")).toHaveText("Sign in with Microsoft");
+      await expect(page.locator("#field-gate")).toBeHidden();
       await page.waitForFunction(() => !!navigator.serviceWorker.controller && window.chartUnderTest?.loaded());
       await go(page, [0, 0], 0);
       await layers(page);
@@ -179,6 +183,7 @@ for (const upgrade of [false, true]) {
       expect(transfers.some(t => /^(overview|regional)\//.test(t.key))).toBe(false);
       const cdp = await context.newCDPSession(page);
       await cdp.send("Network.clearBrowserCache");
+      api.offline = true;
       await context.setOffline(true);
       await page.reload();
       await page.waitForFunction(() => window.chartUnderTest?.loaded());

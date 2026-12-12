@@ -171,12 +171,13 @@ export function createFieldAtlas(navigate) {
   const picks = new Set(),
     markers = new Map();
   const comparisonSort = { key: "maxDepth", ascending: false };
-  let map, enableDetail, librarySettled = false,
+  let map, enableDetail,
     unavailable = false,
     dives = [],
     profiles = new Map(),
     locations = new Map(),
     groups = new Map(), polarSites = false;
+  let mapAccount = null, startupTimer;
   let trigger,
     fromPicker = false,
     fitPending = true,
@@ -231,7 +232,7 @@ export function createFieldAtlas(navigate) {
   }
   function fitAndEnableDetail() {
     if (fitPending) fit(true);
-    if (librarySettled && !fitPending) enableDetail?.();
+    if (!fitPending) enableDetail?.();
   }
   function summary() {
     const visible = visibleGroups(),
@@ -487,6 +488,23 @@ export function createFieldAtlas(navigate) {
   function openAccount() {
     accountDialog.showModal();
   }
+  by("gate-login").onclick = () => {
+    openAccount();
+    document.getElementById("sign-in").focus();
+  };
+  by("gate-account").onclick = () => {
+    openAccount();
+    document.getElementById("invitation-token").focus();
+  };
+  by("gate-retry").onclick = () => {
+    by("gate-title").focus();
+    if (!mapAccount) {
+      document.getElementById("refresh-cloud").click();
+      return;
+    }
+    removeMap();
+    show();
+  };
   function settingsPage(about) {
     by("library-settings").hidden = about;
     by("about-page").hidden = !about;
@@ -643,21 +661,54 @@ export function createFieldAtlas(navigate) {
     if (mobile.matches && !detail.hidden) picker.hidden = true;
     sync();
   });
+  function cover(title, copy, action, error = false) {
+    stage.setAttribute("data-covered", "");
+    stage.toggleAttribute("data-map-error", error);
+    by("map").inert = true;
+    by("gate").hidden = false;
+    by("gate").toggleAttribute("data-working", !action);
+    if (by("gate-title").textContent !== title) by("gate-title").textContent = title;
+    if (by("gate-copy").textContent !== copy) by("gate-copy").textContent = copy;
+    for (const id of ["login", "account", "retry"]) by(`gate-${id}`).hidden = action !== id;
+  }
+  function removeMap() {
+    clearTimeout(startupTimer);
+    const previous = map;
+    map = enableDetail = null;
+    for (const { marker } of markers.values()) marker.remove();
+    markers.clear();
+    previous?.remove();
+    by("map").replaceChildren();
+    by("reticle").hidden = by("chart-warning").hidden = true;
+    by("sounding").textContent = "";
+    by("chart-status").textContent = "No centre reading yet.";
+    fitPending = true;
+    unavailable = false;
+    showLayers(false);
+  }
   function updateStatus(cloud) {
-    librarySettled = !cloud.busy;
+    const account = cloud.mapAccountId;
+    if (mapAccount !== account) {
+      removeMap();
+      picker.hidden = detail.hidden = true;
+      stage.inert = false;
+      mapAccount = account;
+    }
+    if (!account) {
+      const { status } = cloud.session;
+      if (cloud.busy || cloud.signingOut) cover("Checking map access", "Verifying access before opening the chart.");
+      else if (status === "unauthenticated") cover("Sign in to open the map", "Use your invited Microsoft account to explore the depth chart.", "login");
+      else if (["uninvited", "denied"].includes(status)) cover("An invitation is required", "Redeem a token from the owner to open the depth chart.", "account");
+      else if (!navigator.onLine) cover("Map unavailable offline", "Connect and verify an approved account on this device first.", "retry");
+      else cover("Map access unavailable", "We couldn't verify access to this chart. Check your connection and try again.", "retry");
+    } else if (!map && !unavailable && !document.getElementById("atlas-workspace").hidden) show();
     const notice = by("notice");
     notice.hidden = false;
     notice.onclick = openAccount;
-    if (cloud.busy && !cloud.online) {
+    if (!account || (cloud.busy && !cloud.online)) {
       notice.hidden = true;
     } else if (!cloud.online && cloud.revision !== null) {
       notice.textContent = "Offline library · Read only";
-    } else if (cloud.session.status === "access_unavailable" ||
-      (!cloud.online && ["approved", "owner"].includes(cloud.session.status))) {
-      notice.textContent = "Library access unavailable · Account";
-    } else if (!["approved", "owner"].includes(cloud.session.status)) {
-      notice.textContent = cloud.session.status === "unverified" ? "Sign-in status unavailable · Account"
-        : cloud.session.user ? "Owner invitation required · Account" : "Sign in with Microsoft";
     } else if (!dives.length) {
       notice.textContent = "Your library is empty · Add dives in Settings";
       notice.onclick = () => openSettings();
@@ -670,40 +721,59 @@ export function createFieldAtlas(navigate) {
     } else notice.hidden = true;
     if (map) fitAndEnableDetail();
   }
+  function show() {
+    if (!mapAccount) return;
+    if (!map && !unavailable) {
+      cover("Loading the depth chart", "Preparing the first depths in view. Finer detail will follow.");
+      try {
+        map = chartMap(by("map"));
+      } catch (error) {
+        unavailable = true;
+        console.warn("Field Atlas WebGL initialization failed", error);
+        const message = "WebGL 2 chart unavailable on this device. Use Find dives to explore your logbook.";
+        cover("Map unavailable", message, "retry", true);
+        by("chart-status").textContent = message;
+        sync();
+        return;
+      }
+      const opening = map;
+      const initialView = result => {
+        if (map !== opening) return;
+        clearTimeout(startupTimer);
+        if (result === "slow") {
+          cover("Still loading the chart", "This area is taking longer than usual. Keep waiting or try again.", "retry", true);
+        } else if (result === "failed") {
+          cover(navigator.onLine ? "Depth chart unavailable" : "No saved chart for this view",
+            navigator.onLine ? "The first depth tiles couldn't be loaded. Try again or use Find dives." :
+              "Reconnect to load this area. Your saved logbook is still available.", "retry", true);
+        } else {
+          const returnFocus = by("gate").contains(document.activeElement);
+          by("gate").hidden = true;
+          by("map").inert = false;
+          stage.removeAttribute("data-covered");
+          stage.removeAttribute("data-map-error");
+          if (returnFocus) map.getCanvas().focus({ preventScroll: true });
+        }
+      };
+      startupTimer = setTimeout(() => initialView("slow"), 45000);
+      enableDetail = attachChart(map, by("chart-status"), { deferDetail: true, onInitialView: initialView });
+      map.on("moveend", () => { layoutMarkers(); summary(); });
+      map.on("touchstart", event => {
+        // Repeated flag taps select dives; they aren't a map double-tap.
+        const touch = event.originalEvent;
+        if (touch.touches.length === 1 && touch.target.closest(".field-pin"))
+          event.preventDefault();
+      });
+      rebuildMarkers();
+    }
+    map?.resize();
+    if (map) fitAndEnableDetail();
+    sync();
+  }
   return {
     openSettings,
     updateStatus,
-    show() {
-      if (!map && !unavailable) {
-        try {
-          map = chartMap(by("map"));
-        } catch (error) {
-          unavailable = true;
-          console.warn("Field Atlas WebGL initialization failed", error);
-          const warning = by("chart-warning");
-          warning.textContent =
-            "WebGL 2 chart unavailable on this device. Use Find to explore your logbook.";
-          warning.hidden = false;
-          by("chart-status").textContent = warning.textContent;
-          for (const control of ["plus", "minus", "fit", "layers"])
-            by(control).disabled = true;
-          sync();
-          return;
-        }
-        enableDetail = attachChart(map, by("chart-status"), { deferDetail: true });
-        map.on("moveend", () => { layoutMarkers(); summary(); });
-        map.on("touchstart", event => {
-          // Repeated flag taps select dives; they aren't a map double-tap.
-          const touch = event.originalEvent;
-          if (touch.touches.length === 1 && touch.target.closest(".field-pin"))
-            event.preventDefault();
-        });
-        rebuildMarkers();
-      }
-      map?.resize();
-      if (map) fitAndEnableDetail();
-      sync();
-    },
+    show,
     update(records, mappings, profileRecords, cloud) {
       const hadSites = groups.size > 0;
       if (sessionKey !== cloud.epoch) {

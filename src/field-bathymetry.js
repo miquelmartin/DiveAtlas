@@ -380,6 +380,7 @@ function downloader() {
     const timeout = setTimeout(cancel, 20000);
     try {
       if (signal.aborted) throw abort();
+      if (globalThis.navigator?.onLine === false) throw new Error("No saved chart tile for this area");
       // Another request may have closed this origin while we queued for a slot.
       if (retryAfter.get(origin) > Date.now()) return null;
       signal.addEventListener("abort", cancel, { once: true });

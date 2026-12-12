@@ -153,8 +153,20 @@
 
     <main id="workspace" aria-busy="true">
       <section id="atlas-workspace" class="workspace field-screen" aria-label="Field Atlas">
-        <div id="field-stage">
-          <div id="field-map" aria-label="Field chart of your mapped dives"></div>
+        <div id="field-stage" data-covered>
+          <div id="field-map" inert aria-label="Field chart of your mapped dives"></div>
+          <section id="field-gate" data-working aria-labelledby="field-gate-title">
+            <div class="field-gate-card">
+              <span class="field-gate-kicker">Field Atlas · Depth chart</span>
+              <div role="status" aria-live="polite" aria-atomic="true">
+                <h2 id="field-gate-title" tabindex="-1">Checking map access</h2>
+                <p id="field-gate-copy">Verifying access before opening the chart.</p>
+              </div>
+              <button type="button" id="field-gate-login" hidden>Sign in with Microsoft</button>
+              <button type="button" id="field-gate-account" hidden>Redeem an invitation</button>
+              <button type="button" id="field-gate-retry" hidden>Try again</button>
+            </div>
+          </section>
           <template id="field-flag-template">
             <button type="button" class="field-pin">
               <svg viewBox="-22 -22 44 44" aria-hidden="true" focusable="false">

@@ -81,6 +81,8 @@ async function open(page, width, height, places, sequence, options) {
     "aria-busy",
     "false",
   );
+  await page.waitForFunction(() => document.getElementById("field-gate").hidden ||
+    document.getElementById("field-stage").hasAttribute("data-map-error"));
   return api;
 }
 
@@ -586,8 +588,8 @@ test("regional land, ocean and depths use one mask below the full basemap transi
   await go(135,3.74);
   await expect.poll(()=>gpuPixel(page)).toEqual(land);
   await context.setOffline(true);
-  await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");
-  await expect.poll(()=>gpuPixel(page)).toEqual(sea);
+  await expect(page.locator("#field-chart-warning")).toHaveText("Offline · saved map tiles only");
+  await expect.poll(()=>gpuPixel(page)).toEqual(land);
   expect(maskLoads).toBe(1);
 });
 
@@ -2045,10 +2047,6 @@ test("phone site flags select directly; only explicit Find opens full-screen sea
 test("world chart restores after context loss; changing account clears the detail, location and readout", async ({
   page,
 }) => {
-  // A permanently missing site mask stays unavailable across context restoration.
-  await page.route(/tiles\.versatiles\.org\/tiles\/osm-vector\/12\//, (route) =>
-    route.fulfill({ status: 404, body: "Tile not found" }),
-  );
   const api = await open(
     page,
     1000,
@@ -2057,7 +2055,7 @@ test("world chart restores after context loss; changing account clears the detai
     [0],
   );
   await expect(page.locator("#field-chart-status")).toContainText(
-    "Ocean bathymetry unavailable",
+    "Centre outside ocean mask",
   );
   await expect(page.locator("#field-map .maplibregl-canvas")).toBeVisible();
   await page.evaluate(() => {
@@ -2071,7 +2069,7 @@ test("world chart restores after context loss; changing account clears the detai
   await expect(page.locator("#field-chart-warning")).toBeVisible();
   await page.evaluate(() => lossUnderTest.restoreContext());
   await expect(page.locator("#field-chart-status")).toContainText(
-    "Ocean bathymetry unavailable",
+    "Centre outside ocean mask",
   );
   await page.locator("#field-area").click();
   await page.locator("#field-open-detail").click();
@@ -2085,10 +2083,9 @@ test("world chart restores after context loss; changing account clears the detai
   await expect(page.locator("#field-count")).toHaveText("No dives in view");
   await expect(page.locator("#field-detail")).toBeHidden();
   await expect(page.locator("#field-map .field-pin")).toHaveCount(0);
-  await expect(page.locator("#field-chart-status")).toContainText("Centre outside ocean mask");
-  expect(
-    await page.evaluate(() => chartUnderTest.getCenter().toArray()),
-  ).toEqual([0, 18]);
+  await expect(page.locator("#field-chart-status")).toHaveText("No centre reading yet.");
+  await expect(page.locator("#field-map canvas")).toHaveCount(0);
+  await expect(page.locator("#field-gate")).toContainText("An invitation is required");
 });
 
 test("fitting and selecting visible sites works across the date line; polar dives stay in Find", async ({
@@ -2132,10 +2129,10 @@ test("without WebGL2 the logbook, comparison and Settings remain available", asy
     };
   });
   await open(page, 390, 785);
-  await expect(page.locator("#field-chart-warning")).toContainText(
+  await expect(page.locator("#field-gate")).toContainText(
     "WebGL 2 chart unavailable",
   );
-  await expect(page.locator("#field-chart-warning")).toBeVisible();
+  await expect(page.locator("#field-gate-retry")).toBeVisible();
   await expect(page.locator("#field-area")).toBeDisabled();
   await page.locator("#field-find").click();
   await page.locator("#field-rows input").first().check();
@@ -2164,7 +2161,7 @@ test("a failed tile is not invented land or depth", async ({
   );
   await page.context().setOffline(true);
   await expect(page.locator("#field-chart-warning")).toContainText("Offline");
-  await expect(page.locator("#field-chart-warning")).toBeVisible();
+  await expect(page.locator("#field-gate-retry")).toBeVisible();
   await expect(page.locator("#field-reticle")).toBeHidden();
 });
 

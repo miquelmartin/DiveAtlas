@@ -47,9 +47,10 @@ const state = {
   accountEpoch: 0,
 };
 
-let dashboardMap, libraryRefresh, renderedSnapshot, renderedEpoch, dashboardNeedsRefresh = false;
+let dashboardMap, dashboardAccount, libraryRefresh, renderedSnapshot, renderedEpoch, dashboardNeedsRefresh = false;
 const cloud = new CloudLibrary({ onChange: () => {
   renderAccount();
+  syncDashboardMap();
   libraryRefresh = refreshLibrary();
   void libraryRefresh.catch(showCloudError);
 } });
@@ -158,12 +159,7 @@ function setWorkspace(name) {
   document.getElementById("workspace").setAttribute("aria-busy", "false");
   if (name === "atlas") fieldAtlas.show();
   if (name === "view") setTimeout(() => globalThis.dispatchEvent(new Event("resize")), 0);
-  if (name === "view" && !dashboardMap) {
-    void openDashboardMap().catch(error => {
-      elements.map.textContent = `Dashboard map unavailable: ${error.message}`;
-      renderView({ updateMap: false });
-    });
-  }
+  if (name === "view") syncDashboardMap();
   if (name === "view") refreshVisibleDashboard();
 }
 
@@ -176,14 +172,34 @@ function refreshVisibleDashboard() {
   renderView({ fitMap: true });
 }
 
-async function openDashboardMap() {
+function syncDashboardMap() {
+  // Leaflet's satellite/street layers have no offline tile store.
+  const account = navigator.onLine && cloud.mapAccountId;
+  if (dashboardMap && dashboardAccount !== account) {
+    dashboardMap.destroyMap();
+    dashboardMap = null;
+    state.mapBounds = null;
+  }
+  if (!account) {
+    elements.map.textContent = navigator.onLine ? "Map locked. Verify an invited account in Settings." : "Dashboard tiles require a connection.";
+  } else if (!dashboardMap && !document.getElementById("view-workspace").hidden) {
+    void openDashboardMap(account).catch(error => {
+      elements.map.textContent = `Dashboard map unavailable: ${error.message}`;
+      renderView({ updateMap: false });
+    });
+  }
+}
+
+async function openDashboardMap(account) {
   const module = await import("./map.js");
-  if (dashboardMap || document.getElementById("view-workspace").hidden) return;
+  if (dashboardMap || !navigator.onLine || cloud.mapAccountId !== account || document.getElementById("view-workspace").hidden) return;
+  elements.map.replaceChildren();
   module.initializeMap(elements.map, {
     onBoundsChange: (bounds) => void handleMapBoundsChange(bounds),
     onMarkerSelect: (ids) => void toggleViewDives(ids),
   });
   dashboardMap = module;
+  dashboardAccount = account;
   state.mapBounds = null;
   dashboardNeedsRefresh = false;
   renderView({ fitMap: true });
@@ -896,8 +912,14 @@ async function renderAccessUsers() {
 
 function registerEvents() {
   document.getElementById("field-settings-dialog").addEventListener("close", refreshVisibleDashboard);
-  window.addEventListener("offline", renderAccount);
-  window.addEventListener("online", renderAccount);
+  window.addEventListener("offline", () => {
+    renderAccount();
+    syncDashboardMap();
+    fieldAtlas.updateStatus(cloud);
+  });
+  window.addEventListener("online", () => {
+    if (!cloud.busy && !cloud.signingOut) void cloud.refresh().catch(showCloudError);
+  });
   document.getElementById("field-locations-dialog").addEventListener("toggle", renderLocations);
   elements["mapping-search"].addEventListener("input", renderLocations);
   elements["add-locations"].onclick = () => {
@@ -1117,8 +1139,6 @@ function registerEvents() {
 async function start() {
   registerEvents();
   const refreshing = cloud.refresh({ fromDevice: true });
-  // Only the bundled public overview starts here. Detailed sources wait for the fitted library viewport.
-  fieldAtlas.show();
   await refreshing;
   await libraryRefresh;
   if (document.body.classList.contains("field-home") && document.getElementById("workspace").getAttribute("aria-busy") === "true") setWorkspace("atlas");

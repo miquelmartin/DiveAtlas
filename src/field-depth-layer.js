@@ -260,7 +260,7 @@ function texture(gl, unit, filter) {
 
 // A north-up, unpitched Mercator chart. Draw only the current XYZ level:
 // parent/child placeholders would contribute extrema outside the displayed grid.
-export function viewportDepthLayer(map, provider, band, statusChanged) {
+export function viewportDepthLayer(map, provider, band, statusChanged, initialView) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let openWater, shoreCanvas, maxTextureSize, shoreMap, estimateFrame, estimateSize;
@@ -433,6 +433,9 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
     });
     return tile;
   }
+  function reportOpening(state) {
+    if (state && initialView(state)) initialView = null;
+  }
   return {
     id: "field-bathymetry",
     type: "custom",
@@ -507,6 +510,20 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         }
       }
       coverage = { keys: visible, loaded: !pending && !failed };
+      let openingState;
+      if (initialView && w && h) {
+        // A sliver along the viewport edge isn't an opening view. Prefer visible
+        // water in the middle half, or the full extent once all tiles settle.
+        const range = [Infinity, -Infinity];
+        const dx = pending ? Math.floor((east-west)/4) : 0, dy = pending ? Math.floor((south-north)/4) : 0;
+        for (const { tile, x, y } of draw) {
+          const x0 = Math.max(0, west+dx-x*size), x1 = Math.min(size, east-dx-x*size);
+          const y0 = Math.max(0, north+dy-y*size), y1 = Math.min(size, south-dy-y*size);
+          if (x1 > x0 && y1 > y0) includeVisible(tile.data, x0, y0, x1, y1, range);
+          if (Number.isFinite(range[0])) break;
+        }
+        openingState = Number.isFinite(range[0]) ? "depth" : pending ? "loading" : failed ? "failed" : "no-depth";
+      }
       statusChanged(pending, failed || (band.contours && workerFailed));
       const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}:${pending}`;
       if (lastFit !== boundsKey) {
@@ -527,7 +544,10 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         }
       }
       following = band.following;
-      if (!draw.length) return;
+      if (!draw.length) {
+        reportOpening(openingState);
+        return;
+      }
 
       gl.useProgram(program);
       gl.bindVertexArray(quad);
@@ -602,6 +622,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         }
       }
       gl.bindVertexArray(null);
+      reportOpening(openingState);
     },
     onRemove(_, gl) {
       worker?.terminate();

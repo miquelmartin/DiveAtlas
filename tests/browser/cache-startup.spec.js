@@ -1,133 +1,222 @@
-import { setTimeout as delay } from "node:timers/promises";
-import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { mockCloud } from "./cloud-api.js";
+import { bathymetryGrids, numericTileURL } from "../../src/field-bathymetry.js";
+import { numeric, oceanTile } from "../fixtures/ocean-grid.js";
 
-test.use({ serviceWorkers: "block" });
-
-function addDive(backup, id) {
-  const { dives, mappings, profiles } = backup.data;
-  dives.push({ id, number: dives.length + 1, mappingKey: id, site: id, location: "Fixture", contentHash: id, computer: {}, decompression: {} });
-  mappings.push({ key: id, site: id, location: "Fixture", latitude: 28, longitude: -14 + dives.length / 1000, confidence: "Exact", country: "Spain" });
-  profiles.push({ diveId: id, samples: [] });
+const canvas = "#field-map canvas.maplibregl-canvas";
+const gate = "#field-gate";
+const guest = { status: "unauthenticated", user: null, csrfToken: null };
+function watchTiles(page) {
+  const requests = [];
+  page.on("request", r => {
+    if (/tiles\.versatiles|ngdc\.noaa|arcgisonline|tile\.openstreetmap|tiles\.openseamap|\/chart\/(world-land|undersea-landmarks|wreck-dives\/)/.test(r.url()))
+      requests.push(r.url());
+  });
+  return requests;
 }
+async function capture(page, info, name) {
+  const path = info.outputPath(`${name}.png`);
+  await page.screenshot({ path });
+  await info.attach(name, { path, contentType: "image/png" });
+}
+const catalog = JSON.stringify({ features: bathymetryGrids.map((g,i) =>
+  ({ attributes: { Name: g.name, OBJECTID: i+1, LowPS: g.arcsec/3600 } })) });
 
-test("cached dive flag paints before delayed verification, then reconciles the changed library", async ({ page }) => {
-  const api = await mockCloud(page);
-  addDive(api.backup, "cached");
-  api.revision = '"r1"';
-  await page.goto("/");
-  await expect(page.getByRole("button", { name: "cached, 1 dive", exact: true })).toBeInViewport();
-  addDive(api.backup, "new");
-  api.revision = '"r2"';
-  await page.route(/\/api\/(session|library)$/, async route => {
-    await delay(1200);
-    await route.fallback();
+test.describe("map admission", () => {
+  test.use({ serviceWorkers: "block" });
+  test("guest, pending identity, invitation and dashboard do not start maps; redemption opens the chart", async ({page}, info) => {
+    const api = await mockCloud(page);
+    api.session = guest;
+    await page.addInitScript(() => {
+      localStorage.setItem("diveatlas-layer-landmarks", "on");
+      localStorage.setItem("diveatlas-layer-obstructions", "on");
+    });
+    const hold = Promise.withResolvers(), requests = watchTiles(page);
+    await page.route("**/api/session", async r => { await hold.promise; await r.fallback(); });
+    try {
+      await page.goto("/");
+      await expect(page.locator(gate)).toContainText("Checking map access");
+      await expect(page.locator(canvas)).toHaveCount(0);
+      await page.locator("#field-settings").click();
+      await page.locator("#field-go-view").click();
+      await expect(page.locator("#map")).toContainText("Map locked");
+      await expect(page.locator(".leaflet-tile")).toHaveCount(0);
+      hold.resolve();
+      await expect(page.locator("#account-status")).toHaveText("Not signed in");
+      await page.locator(".return-atlas").click();
+      await expect(page.locator("#field-gate-login")).toBeVisible();
+      await capture(page, info, "Sign in");
+      await page.locator("#field-gate-login").click();
+      await expect(page.locator("#sign-in")).toBeFocused();
+      await expect(page.locator("#sign-in")).toHaveAttribute("href", "api/auth/login");
+      api.session = { status: "uninvited", user: { id: "new", name: "New diver" }, csrfToken: "test-csrf" };
+      await page.locator("#refresh-cloud").click();
+      await page.getByRole("button", { name: "Close account" }).click();
+      await expect(page.locator(gate)).toContainText("An invitation is required");
+      await expect(page.locator(canvas)).toHaveCount(0);
+      expect(requests).toEqual([]);
+      await capture(page, info, "Invitation required");
+      await page.locator("#field-gate-account").click();
+      await expect(page.locator("#invitation-token")).toBeFocused();
+      await page.locator("#invitation-token").fill("invitation");
+      await page.getByRole("button", {name: "Redeem invitation", exact: true}).click();
+      await page.getByRole("button", { name: "Close account" }).click();
+      await expect(page.locator(gate)).toBeHidden();
+      await expect(page.locator(canvas)).toBeVisible();
+      expect(requests.length).toBeGreaterThan(0);
+    } finally { hold.resolve(); }
   });
-  await page.addInitScript(() => {
-    window.startup = {};
-    function frame() {
-      const notice = document.getElementById("field-notice");
-      if (notice && !notice.hidden && /checking|confirming|verifying/i.test(notice.textContent)) window.startup.loginPlaceholder = true;
-      for (const [id, label] of [["cached", "cached, 1 dive"], ["summary", "2 sites, 2 dives"]]) {
-        const box = document.querySelector(`.field-pin[aria-label="${label}"]`)?.getBoundingClientRect();
-        if (box?.width && box.height && box.x >= 0 && box.right <= innerWidth && box.y >= 0 && box.bottom <= innerHeight)
-          window.startup[id] ??= Math.round(performance.now());
-      }
-      if (!window.startup.summary) requestAnimationFrame(frame);
+
+  test("bound cache never starts a chart during verification, an online failure or an account switch", async ({ page }) => {
+    const api = await mockCloud(page);
+    await page.goto("/");
+    await expect(page.locator(gate)).toBeHidden();
+    const requests = watchTiles(page), hold = Promise.withResolvers();
+    await page.route("**/api/session", async route => { await hold.promise; await route.fallback(); });
+    try {
+      api.offline = true; // API unreachable while the browser is still online.
+      await page.reload();
+      await expect(page.locator("#cloud-status")).toContainText("Viewing the saved library");
+      await expect(page.locator(gate)).toContainText("Checking map access");
+      await expect(page.locator(canvas)).toHaveCount(0);
+      hold.resolve();
+      await expect(page.locator(gate)).toContainText("Map access unavailable");
+      await expect(page.locator(canvas)).toHaveCount(0);
+      api.offline = false;
+      api.session = { status: "denied", user: { id: "other", name: "Other" }, csrfToken: "other" };
+      await page.locator("#field-gate-retry").click();
+      await expect(page.locator(gate)).toContainText("An invitation is required");
+      await expect(page.locator(canvas)).toHaveCount(0);
+      expect(requests).toEqual([]);
+    } finally { hold.resolve(); }
+  });
+
+  test("a verified saved view stays interactive and keeps its selection while a newer library reconciles", async ({ page }) => {
+    const module = await readFile("src/field-cartography.js", "utf8");
+    await page.route("**/src/field-cartography.js", r => r.fulfill({ contentType:"text/javascript",
+      body:module.replace("return map;", "return window.chartUnderTest = map;") }));
+    const api = await mockCloud(page);
+    function add(id) {
+      const { dives, mappings, profiles } = api.backup.data;
+      dives.push({id, number:dives.length+1, mappingKey:id, site:id, location:"Fixture", contentHash:id, computer:{}, decompression:{}});
+      mappings.push({key:id, site:id, location:"Fixture", latitude:28, longitude:-14+dives.length/1000, confidence:"Exact", country:"Spain"});
+      profiles.push({diveId:id, samples:[]});
     }
-    requestAnimationFrame(frame);
+    add("saved");
+    await page.goto("/");
+    await expect(page.locator(gate)).toBeHidden();
+    const library = Promise.withResolvers();
+    await page.route("**/api/library", async r => { await library.promise; await r.fallback(); });
+    add("new");
+    api.revision = "1";
+    try {
+      await page.reload();
+      await page.getByRole("button", {name:"saved, 1 dive", exact:true}).click();
+      await page.evaluate(() => chartUnderTest.jumpTo({center:[-14.015,28.01], zoom:9}));
+      await expect(page.locator("#dive-files")).toBeDisabled();
+      library.resolve();
+      await expect(page.getByRole("button", {name:"2 sites, 2 dives", exact:true})).toHaveAccessibleDescription(/1 of 2 selected/);
+      expect(await page.evaluate(() => chartUnderTest.getZoom())).toBeCloseTo(9);
+      expect(await page.evaluate(() => chartUnderTest.getCenter().lng)).toBeCloseTo(-14.015, 4);
+      await expect(page.locator(gate)).toBeHidden();
+    } finally { library.resolve(); }
   });
-  await page.reload();
-  await page.waitForFunction(() => window.startup?.summary);
-  const times = await page.evaluate(() => ({
-    ...window.startup,
-    session: Math.round(performance.getEntriesByName(`${location.origin}/api/session`)[0].responseEnd),
-    library: Math.round(performance.getEntriesByName(`${location.origin}/api/library`)[0].responseEnd),
-  }));
-  console.log("Warm reload, ms from navigation (1200 ms delay per API):", times);
-  expect(times.cached).toBeLessThan(times.session);
-  expect(times.summary).toBeGreaterThanOrEqual(times.library);
-  expect(times.loginPlaceholder).toBeUndefined();
-});
 
-test("reconciliation keeps a selected cached dive and the user's camera", async ({ page }) => {
-  const module = await readFile("src/field-cartography.js", "utf8");
-  await page.route("**/src/field-cartography.js", route => route.fulfill({
-    contentType: "text/javascript", body: module.replace("return map;", "return window.chartUnderTest = map;"),
-  }));
-  const api = await mockCloud(page);
-  addDive(api.backup, "cached");
-  api.revision = '"r1"';
-  await page.goto("/");
-  const cached = page.getByRole("button", { name: "cached, 1 dive", exact: true });
-  await expect(cached).toBeInViewport();
-
-  const session = Promise.withResolvers(), library = Promise.withResolvers();
-  await page.route("**/api/session", async route => { await session.promise; await route.fallback(); });
-  let conditional;
-  await page.route("**/api/library", async route => {
-    conditional = route.request().headers()["if-none-match"];
-    await library.promise;
-    await route.fallback();
+  test("first visible depth reveals the chart while other depth tiles and overlays are pending; logout locks immediately", async ({ page }, info) => {
+    await mockCloud(page);
+    const first = Promise.withResolvers(), rest = Promise.withResolvers(), signedOut = Promise.withResolvers();
+    const requests = watchTiles(page);
+    const firstUrl = numericTileURL(1, { z: 1, x: 1, y: 0 });
+    const bytes = Buffer.from(numeric(-1250));
+    await page.addInitScript(() => localStorage.setItem("diveatlas-layer-landmarks", "on"));
+    await page.route("**/chart/undersea-landmarks.json", async r => { await rest.promise; await r.fallback(); });
+    await page.route("https://tiles.versatiles.org/**", r => r.fulfill({ contentType:"application/vnd.mapbox-vector-tile", body: Buffer.from(oceanTile()) }));
+    await page.route("**/ImageServer/query?*", r => r.fulfill({ contentType: "application/json", body: catalog }));
+    await page.route("**/ImageServer/exportImage?*", async r => {
+      await (r.request().url() === firstUrl ? first : rest).promise;
+      await r.fulfill({ contentType: "application/octet-stream", body: bytes });
+    });
+    await page.route("**/api/auth/logout", async r => { await signedOut.promise; await r.fallback(); });
+    try {
+      await page.goto("/");
+      await expect.poll(() => requests.includes(firstUrl)).toBe(true);
+      await expect(page.locator(gate)).toContainText("Loading the depth chart");
+      await expect(page.locator("#field-map")).toHaveAttribute("inert", "");
+      await capture(page, info, "Loading depth");
+      first.resolve();
+      await expect(page.locator(gate)).toBeHidden();
+      await capture(page, info, "First visible depths");
+      await page.locator("#field-plus").click();
+      await expect(page.locator(gate)).toBeHidden();
+      await page.locator("#field-account").click();
+      await page.locator("#sign-out").click();
+      await expect(page.locator(canvas)).toHaveCount(0);
+      rest.resolve();
+      signedOut.resolve();
+      await expect(page.locator("#account-status")).toHaveText("Not signed in");
+      await expect(page.locator(canvas)).toHaveCount(0);
+    } finally { first.resolve(); rest.resolve(); signedOut.resolve(); }
   });
-  addDive(api.backup, "new");
-  api.revision = '"r2"';
-  try {
-    await page.reload();
-    await expect(cached).toBeInViewport();
-    await expect(page.locator("#field-notice")).toBeHidden();
-    await expect(page.locator("#sign-in")).toBeHidden();
-    await expect(page.locator("#account-status")).not.toContainText("Test Diver");
-    await expect(page.locator("#owner-access")).toBeHidden();
-    await expect(page.locator("#dive-files")).toBeDisabled();
-    await cached.click();
-    await expect(cached).toHaveAccessibleDescription(/1 of 1 selected/);
-    await page.evaluate(() => chartUnderTest.jumpTo({ center: [-14.015, 28.01], zoom: 9 }));
-    session.resolve();
-    await expect.poll(() => conditional).toBe('"r1"');
-    await expect(page.locator("#dive-files")).toBeDisabled();
-    library.resolve();
-    const summary = page.getByRole("button", { name: "2 sites, 2 dives", exact: true });
-    await expect(summary).toBeInViewport();
-    await expect(summary).toHaveAccessibleDescription(/1 of 2 selected/);
-    expect(await page.evaluate(() => chartUnderTest.getZoom())).toBeCloseTo(9);
-    expect(await page.evaluate(() => chartUnderTest.getCenter().lng)).toBeCloseTo(-14.015, 4);
+
+  test("unchanged revision reuses the saved snapshot; a failed opening can be retried into a confirmed dry view", async ({page}) => {
+    const api = await mockCloud(page);
+    api.revision = '"same"';
+    await page.route("https://tiles.versatiles.org/**", r => r.fulfill({status:404, body:"not available"}));
+    await page.goto("/");
+    await expect(page.locator(gate)).toContainText("Depth chart unavailable");
+    await page.unroute("https://tiles.versatiles.org/**");
+    await page.locator("#field-gate-retry").click();
+    await expect(page.locator(gate)).toBeHidden();
+    const savedAt = () => page.evaluate(async () => {
+      const { CloudCache } = await import("/src/cloud-cache.js");
+      const cache = new CloudCache();
+      try { return (await cache.read()).cachedAt; } finally { (await cache.connection).close(); }
+    });
+    const saved = await savedAt();
+    const library = Promise.withResolvers();
+    await page.route("**/api/library", async route => {
+      expect(route.request().headers()["if-none-match"]).toBe('"same"');
+      await library.promise;
+      await route.fulfill({ status: 304, headers: { etag: '"same"', "cache-control": "no-store" } });
+    });
+    try {
+      await page.reload();
+      await expect(page.locator(gate)).toBeHidden();
+      await expect(page.locator("#dive-files")).toBeDisabled();
+    } finally { library.resolve(); }
     await expect(page.locator("#dive-files")).toBeEnabled();
-    await summary.press("Enter");
-    await expect(summary).toHaveAccessibleDescription(/2 of 2 selected/);
-    await page.locator("#field-find").click();
-    await expect(page.locator('[data-dive="new"]')).toBeChecked();
-    await expect(page.locator('[data-dive="cached"]')).toBeChecked();
-  } finally { session.resolve(); library.resolve(); }
-});
-
-test("unchanged revision does not replace the flag or rewrite the saved snapshot", async ({ page }) => {
-  const api = await mockCloud(page);
-  api.revision = '"same"';
-  addDive(api.backup, "cached");
-  await page.goto("/");
-  const pin = page.getByRole("button", { name: "cached, 1 dive", exact: true });
-  await expect(pin).toBeInViewport();
-  const savedAt = () => page.evaluate(async () => {
-    const { CloudCache } = await import("/src/cloud-cache.js");
-    const cache = new CloudCache();
-    try { return (await cache.read()).cachedAt; } finally { (await cache.connection).close(); }
-  });
-  const saved = await savedAt();
-  const gate = Promise.withResolvers();
-  await page.route("**/api/library", async route => {
-    await gate.promise;
-    expect(route.request().headers()["if-none-match"]).toBe('"same"');
-    await route.fulfill({ status: 304, headers: { etag: '"same"', "cache-control": "no-store" } });
-  });
-  try {
-    await page.reload();
-    await expect(pin).toBeInViewport();
-    await pin.evaluate(el => { window.initialPin = el; });
-    gate.resolve();
-    await expect(page.locator("#dive-files")).toBeEnabled();
-    expect(await pin.evaluate(el => window.initialPin === el)).toBe(true);
     expect(await savedAt()).toBe(saved);
-  } finally { gate.resolve(); }
+  });
+});
+
+test("offline reload draws previously saved depths without provider I/O; cache misses and local sign-out stay covered", async ({ page, context }, info) => {
+  const api = await mockCloud(page);
+  await page.route("https://tiles.versatiles.org/**", r => r.fulfill({ contentType:"application/vnd.mapbox-vector-tile", body: Buffer.from(oceanTile()) }));
+  await page.route("**/ImageServer/query?*", r => r.fulfill({ contentType:"application/json", body: catalog }));
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({ contentType:"application/octet-stream", body: Buffer.from(numeric(-1250)) }));
+  await page.goto("/");
+  await expect(page.locator(gate)).toBeHidden();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  api.offline = true;
+  await context.setOffline(true);
+  const requests = watchTiles(page);
+  await page.reload();
+  await expect(page.locator("#field-notice")).toContainText("Offline library");
+  await expect(page.locator(gate)).toBeHidden();
+  await expect(page.locator("#field-sounding")).toContainText("1,250 m");
+  expect(requests.filter(url => !url.startsWith(page.url()))).toEqual([]);
+  await page.evaluate(async () => (await import("/src/public-chart-cache.js")).publicChartCache.clear());
+  await page.reload();
+  await expect(page.locator(gate)).toContainText("No saved chart for this view");
+  await page.setViewportSize({ width:390, height:785 });
+  await capture(page, info, "Offline cache miss");
+  await expect(page.locator("#field-gate-retry")).toBeVisible();
+  await page.locator("#field-account").click();
+  await page.locator("#sign-out").click();
+  await expect(page.locator("#cloud-status")).toContainText("server sign-out is unconfirmed");
+  await page.reload();
+  await expect(page.locator(gate)).toContainText("Map unavailable offline");
+  await expect(page.locator(canvas)).toHaveCount(0);
+  expect(requests.filter(url => !url.startsWith(page.url()))).toEqual([]);
 });

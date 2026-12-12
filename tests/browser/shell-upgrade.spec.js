@@ -34,7 +34,7 @@ function v64Coast() {
 }
 
 for (const upgrade of [false, true]) {
-  test(`${upgrade ? "upgrading an installed" : "installing a cold guest"} shell keeps only the world overview`, async ({ page, context }) => {
+  test(`${upgrade ? "upgrading an installed" : "installing a cold guest"} shell keeps public assets but locks the offline guest map`, async ({ page, context }) => {
     let legacy = upgrade, offline = false;
     const requests = [];
     const server = createServer(async (req, res) => {
@@ -52,7 +52,7 @@ for (const upgrade of [false, true]) {
       await once(server, "listening");
       const origin = `http://127.0.0.1:${server.address().port}`;
       const api = await mockCloud(page);
-      api.session = { status: "unauthenticated", user: null, csrfToken: null };
+      if (!upgrade) api.session = { status: "unauthenticated", user: null, csrfToken: null };
       const coast = upgrade ? v64Coast() : null, downloads = [];
       if (upgrade) {
         await page.setViewportSize({width:320,height:280});
@@ -83,13 +83,14 @@ for (const upgrade of [false, true]) {
         })).toEqual([true, "fixture-revision", 42]);
       }
       await page.goto(origin);
-      await expect(page.locator("#field-notice")).toHaveText("Sign in with Microsoft");
+      if (!upgrade) await expect(page.locator("#field-gate-login")).toBeVisible();
       await page.waitForFunction(() => navigator.serviceWorker.controller);
       const assets = await page.evaluate(async () => {
         const [shell] = (await caches.keys()).filter(k => k.startsWith("diveatlas-shell-"));
         return (await (await caches.open(shell)).keys()).map(r => new URL(r.url).pathname);
       });
-      expect(assets.filter(p => p.startsWith("/chart/"))).toEqual(["/chart/world-land.json"]);
+      expect(assets.filter(p => p.startsWith("/chart/"))).toEqual([]);
+      if (!upgrade) expect(requests.some(p => p.startsWith("/chart/"))).toBe(false);
       expect(assets).toContain("/src/public-chart-cache.js");
       expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js", "/src/field-contour-worker.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
@@ -123,46 +124,27 @@ for (const upgrade of [false, true]) {
           return (await publicChartCache.read("public-fixture", b => b.byteLength)).value;
         })).toBeUndefined();
         expect(api.writes).toBe(0);
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+        await page.locator("#field-account").click();
+        await page.locator("#sign-out").click();
+        await expect(page.locator("#account-status")).toHaveText("Not signed in");
       }
       // Check the installed shell, not the browser's regular HTTP cache.
       const cdp = await context.newCDPSession(page);
       await cdp.send("Network.clearBrowserCache");
       offline = true;
+      api.offline = true;
       await context.setOffline(true);
-      const world = page.waitForResponse(r => r.url() === `${origin}/chart/world-land.json`);
-      await page.reload();
-      expect((await world).fromServiceWorker()).toBe(true);
-      await page.getByRole("button", { name: "Layers", exact: true }).click();
-      await expect(page.getByRole("switch", { name: "Fit to view" })).not.toBeChecked();
-      await expect(page.locator("#field-depth-window")).toHaveText("0 – 12,000 m");
-      await expect(page.getByRole("slider", { name: "Deep colour limit" })).toBeEnabled();
-      await expect(page.getByRole("slider", { name: "Shallow colour limit" })).toBeVisible();
-      await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
-      await expect(page.getByRole("switch", { name: "Undersea landmarks" })).not.toBeChecked();
-      await expect(page.getByRole("switch", { name: "Wrecks", exact: true })).not.toBeChecked();
+      expect((await page.reload()).fromServiceWorker()).toBe(true);
+      await expect(page.locator("#field-gate")).toContainText("Map unavailable offline");
+      await expect(page.locator("#field-map canvas")).toHaveCount(0);
+      await expect(page.locator("#field-layers")).toBeHidden();
       expect(requests.some(p => p.startsWith("/chart/wreck-dives/"))).toBe(false);
       expect(requests).not.toContain("/chart/undersea-landmarks.json");
       expect(requests.some(p => p.startsWith("/chart/obstructions/"))).toBe(false);
       await expect(page.locator("#field-exaggerate")).toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");
-      await expect(page.locator("#field-chart-warning")).toBeVisible();
       await expect(page.locator("#field-reticle")).toBeHidden();
-      await expect.poll(async () => {
-        const canvas = page.locator("#field-map .maplibregl-canvas");
-        const png = await canvas.screenshot();
-        return page.evaluate(async (data) => {
-          const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], { type: "image/png" }));
-          const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-          ctx.drawImage(bitmap, 0, 0);
-          const { data: pixels } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-          bitmap.close();
-          let land = 0;
-          for (let i = 0; i < pixels.length; i += 4)
-            if (pixels[i] === 238 && pixels[i + 1] === 230 && pixels[i + 2] === 205) land++;
-          return land;
-        }, png.toString("base64"));
-      }).toBeGreaterThan(1000);
     } finally {
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
