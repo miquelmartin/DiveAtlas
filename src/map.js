@@ -124,6 +124,12 @@ export function initializeMap(element, callbacks = {}) {
   });
 }
 
+export function destroyMap() {
+  map?.remove();
+  map = markerLayer = null;
+  markersByDiveId.clear();
+}
+
 export function renderMap(
   diveGroups,
   { fit = false, fitDiveIds = null, selectedDiveIds = new Set() } = {},

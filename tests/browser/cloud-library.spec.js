@@ -3,8 +3,36 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { settingsTool } from "./settings-tools.js";
 import { mockCloud, mockedUpload } from "./cloud-api.js";
+import { MicrosoftAuth } from "../../server/auth.js";
 
 const fixture = join(process.cwd(), "tests", "fixtures", "representative.uddf");
+
+test("the shared Microsoft sign-in page submits the one-year default or the shared-device opt-out", async ({ page }) => {
+  const api = await mockCloud(page);
+  api.session = { status: "unauthenticated", user: null, csrfToken: null };
+  const auth = new MicrosoftAuth({
+    origin: "https://dive.example.test", clientId: "test", clientSecret: "test", sessionSecret: Buffer.alloc(32).toString("base64url"),
+  });
+  const form = await auth.handle(new Request(`${auth.origin}/api/auth/login`));
+  await page.route("**/api/auth/login", route => route.request().method() === "GET"
+    ? route.fulfill(form)
+    : route.fulfill({ status: 204 })); // Stop at the form submission; never contact Microsoft.
+  await page.goto("/");
+  await settingsTool(page, "account");
+  await page.locator("#sign-in").click();
+  const remember = page.getByRole("checkbox", { name: /Keep me signed in.*365 days/ });
+  await expect(remember).toBeChecked();
+  await expect(page.getByText(/On a shared device.*8 hours/)).toBeVisible();
+  for (const body of ["remember=1", ""]) {
+    if (!body) await remember.uncheck();
+    const submitted = page.waitForRequest(request => request.url().endsWith("/api/auth/login") && request.method() === "POST");
+    await page.getByRole("button", { name: "Continue with Microsoft" }).click();
+    const request = await submitted;
+    expect(await request.headerValue("origin")).toBe(new URL(page.url()).origin);
+    expect(await request.headerValue("content-type")).toContain("application/x-www-form-urlencoded");
+    expect(request.postData() ?? "").toBe(body);
+  }
+});
 
 test("Settings bulk upload retains exact originals and distinguishes upload failures from parser failures", async ({ page }) => {
   const api = await mockCloud(page);
@@ -75,7 +103,7 @@ test("verified sign-in survives unavailable access without exposing cached data 
   await expect(page.locator("#sign-in")).toBeHidden();
   api.session.status = "access_unavailable";
   await page.reload();
-  await expect(page.locator("#field-notice")).toHaveText("Library access unavailable · Account");
+  await expect(page.locator("#field-gate-title")).toHaveText("Map access unavailable");
   await expect(page.locator("#dive-count")).toHaveText("—");
   await page.locator("#field-account").click();
   await expect(page.locator("#account-status")).toContainText("Test Diver - signed in");
@@ -87,7 +115,7 @@ test("verified sign-in survives unavailable access without exposing cached data 
   await expect(page.locator("#sign-in")).toBeVisible();
   await expect(page.locator("#sign-out")).toBeHidden();
   await page.getByRole("button", { name: "Close account" }).click();
-  await expect(page.locator("#field-notice")).toHaveText("Sign in with Microsoft");
+  await expect(page.locator("#field-gate-login")).toBeVisible();
   api.offline = true;
   await page.reload();
   await expect(page.locator("#workspace")).toHaveAttribute("aria-busy","false");
@@ -123,10 +151,16 @@ test("cloud changes survive reload, offline cache is read-only, and logout clear
   secondApi.revision = api.revision;
   await second.goto("/");
   await expect(second.locator("#dive-count")).toHaveText("1");
+  await second.route("https://server.arcgisonline.com/**", r => r.abort());
+  await second.locator("#field-settings").click();
+  await second.locator("#field-go-view").click();
+  await expect(second.locator("#map.leaflet-container")).toBeVisible();
   await page.locator("#sign-out").click();
   await expect(page.locator("#dive-count")).toHaveText("—");
   await expect(second.locator("#dive-count")).toHaveText("—");
   await expect(second.locator("#cloud-status")).toContainText("Account changed");
+  await expect(second.locator("#field-map canvas, #map .leaflet-tile-pane")).toHaveCount(0);
+  await expect(second.locator("#map")).toContainText("Map locked");
 });
 
 test("revision conflict retains cache and switching account never reveals prior data", async ({ page }) => {
@@ -190,7 +224,7 @@ test("owner invitations and revocation are distinct from library contents", asyn
   expect(api.writes).toBe(0);
 });
 
-test("the public overview loads during verification; site tiles wait for the library and not the owner list", async ({ page }) => {
+test("the chart waits for verified library access but not the owner list", async ({ page }) => {
   const api = await mockCloud(page);
   api.session.status = "owner";
   const session = Promise.withResolvers(), library = Promise.withResolvers(), access = Promise.withResolvers();
@@ -202,15 +236,15 @@ test("the public overview loads during verification; site tiles wait for the lib
     if (/^https:\/\/(?:gis\.ngdc\.noaa\.gov|tiles\.versatiles\.org)\//.test(r.url())) tiles.push(r.url());
   });
   try {
-    const world = page.waitForResponse(r => r.url().endsWith("/chart/world-land.json"));
     await page.goto("/");
-    expect((await world).ok()).toBe(true);
-    await expect(page.locator("#field-map .maplibregl-canvas")).toBeVisible();
+    await expect(page.locator("#field-gate-title")).toHaveText("Checking map access");
+    await expect(page.locator("#field-map canvas")).toHaveCount(0);
     await expect(page.locator("#dive-files")).toBeDisabled();
     expect(tiles).toEqual([]);
     const fetching = page.waitForRequest("**/api/library");
     session.resolve();
     await fetching;
+    await expect(page.locator("#field-map canvas")).toHaveCount(0);
     expect(tiles).toEqual([]);
     const admin = page.waitForRequest("**/api/admin/access");
     library.resolve();

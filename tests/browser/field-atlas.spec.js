@@ -81,6 +81,8 @@ async function open(page, width, height, places, sequence, options) {
     "aria-busy",
     "false",
   );
+  await page.waitForFunction(() => document.getElementById("field-gate").hidden ||
+    document.getElementById("field-stage").hasAttribute("data-map-error"));
   return api;
 }
 
@@ -586,8 +588,8 @@ test("regional land, ocean and depths use one mask below the full basemap transi
   await go(135,3.74);
   await expect.poll(()=>gpuPixel(page)).toEqual(land);
   await context.setOffline(true);
-  await expect(page.locator("#field-chart-warning")).toHaveText("Offline · world overview only");
-  await expect.poll(()=>gpuPixel(page)).toEqual(sea);
+  await expect(page.locator("#field-chart-warning")).toHaveText("Offline · saved map tiles only");
+  await expect.poll(()=>gpuPixel(page)).toEqual(land);
   expect(maskLoads).toBe(1);
 });
 
@@ -710,7 +712,9 @@ test.describe("device-resolution shoreline", () => {
 test("zoom restores the same closed contour and its label without changing the sampled tile", async ({ page }) => {
   await mockChartSources(page);
   const bytes=numeric(-5013), depths=new Float32Array(bytes,0,256*256);
-  for (let y=72;y<=73;y++) for (let x=70;x<=71;x++) depths[y*256+x]=-4993;
+  // With the fine wide-view stroke, this ring's opening is <2 CSS px at
+  // z2.51 and >4 CSS px at z3.49 (the numeric tile stays the same).
+  for (let y=72;y<=73;y++) for (let x=70;x<=71;x++) depths[y*256+x]=-4998;
   await page.route("**/ImageServer/exportImage?*",route=>route.fulfill({
     contentType:"application/octet-stream",body:Buffer.from(bytes),
   }));
@@ -734,7 +738,7 @@ test("zoom restores the same closed contour and its label without changing the s
     chartUnderTest.triggerRepaint();
   }));
   await go(3.49);
-  await expect(page.locator("#field-depth-window")).toHaveText("4,993 – 5,013 m");
+  await expect(page.locator("#field-depth-window")).toHaveText("4,998 – 5,013 m");
   const plain=Buffer.from(await frame(),"base64");
   await lines(true);
   // Beyond the ring's footprint, only its metre label can change pixels.
@@ -755,7 +759,7 @@ test("zoom restores the same closed contour and its label without changing the s
   await expect.poll(frame).toBe(readable);
 });
 
-test("ordinary and fifth contour strokes keep their CSS widths during zoom", async ({page}) => {
+test("only fifth contour strokes gain weight as the camera zooms into a local area", async ({page}) => {
   await mockChartSources(page);
   const bytes=numeric(-20), depths=new Float32Array(bytes,0,256*256);
   for (let i=0;i<depths.length;i++) depths[i]=-20-25*(i%256);
@@ -763,11 +767,14 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
     contentType:"application/octet-stream",body:Buffer.from(bytes),
   }));
   await open(page,320,240,[],[]);
-  // XYZ 3, cell x=179.7 is midway between the 4,000 m and 5,000 m lines.
-  const center=[(4+179.7/256)*45-180,
-    Math.atan(Math.sinh(Math.PI*(1-2*(3+128/256)/8)))*180/Math.PI];
   await page.evaluate(()=>{ chartUnderTest.setPixelRatio(4); });
-  for (const zoom of [2.75,3.25]) {
+  for (const [zoom, expectedIndex] of [[2.75,.625],[9,.625],[9.75,.90],[10.25,1.22],[11,1.5]]) {
+    // At higher zooms the same z9 ETOPO grid is enlarged; its 5,000 m line
+    // remains an index and its neighbour remains ordinary at every camera zoom.
+    const native = Math.min(9, Math.round(zoom)), n = 2 ** native;
+    const interval = native === 3 ? 1000 : 250, halfGap = interval / (2 * 25);
+    const x = (5000 - 20) / 25 + .5 - halfGap;
+    const center = [x/256 * 360/n, Math.atan(Math.sinh(Math.PI * 2 * .43/n))*180/Math.PI];
     await page.evaluate(v=>{ chartUnderTest.jumpTo(v); },{center,zoom});
     const layers=page.locator("#field-layers");
     if (zoom===2.75) {
@@ -802,7 +809,7 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
       }
       return peak ? sum / peak / ratio : 0;
     }
-    // Allow one framebuffer pixel for antialias coverage where adjacent spans meet.
+    // Integrate antialiased coverage across each line in CSS pixels.
     await expect.poll(async()=>{
       await setLines(false);
       const base = await row();
@@ -810,12 +817,13 @@ test("ordinary and fifth contour strokes keep their CSS widths during zoom", asy
       const ink = await row();
       const plain = Buffer.from(base.data, "base64");
       const line = Buffer.from(ink.data, "base64");
-      const ordinaryX = Math.round(base.w / 2 - 20 * 2 ** (zoom - 2) * base.ratio);
-      const indexX = Math.round(base.w / 2 + 20 * 2 ** (zoom - 2) * base.ratio);
+      const offset = halfGap * 2 ** (zoom - native + 1) * base.ratio;
+      const ordinaryX = Math.round(base.w / 2 - offset);
+      const indexX = Math.round(base.w / 2 + offset);
       const ordinary = estimate(line, plain, ordinaryX, base.ratio);
       const index = estimate(line, plain, indexX, base.ratio);
-      return Math.max(Math.abs(ordinary-.625),Math.abs(index-1.5));
-    }).toBeLessThan(.35);
+      return Math.max(Math.abs(ordinary-.625),Math.abs(index-expectedIndex));
+    }, {message: `Rendered ordinary and index widths at camera zoom ${zoom}`}).toBeLessThan(.12);
   }
 });
 
@@ -830,7 +838,7 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   // Fit one complete transect inside one z9 tile. Partial worker results from
   // another tile must not stand in for shallow, middle or deep evidence.
   await page.evaluate(() => {
-    chartUnderTest.setPixelRatio(2);
+    chartUnderTest.setPixelRatio(4);
     chartUnderTest.jumpTo({center:[256.5/512*360-180,
       Math.atan(Math.sinh(Math.PI*(1-2*255.5/512)))*180/Math.PI],zoom:9});
   });
@@ -856,7 +864,7 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   const luma = (data,x) => .2126*data[4*x] + .7152*data[4*x+1] + .0722*data[4*x+2];
   // Marching squares joins sample centres. Depth is 125 + 50*x, with
   // two CSS pixels per grid cell; sample the actual crossings, not labels.
-  const column = level => Math.round(2*(192 + ((level-125)/50+.5-128)*2));
+  const column = level => Math.round(4*(192 + ((level-125)/50+.5-128)*2));
   function stroke(plain, ink, level) {
     const at = column(level);
     const deltas = plain.map((row,i) => {
@@ -881,7 +889,7 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
     expect(changes[0]).toBeLessThan(-12);
     expect(changes[3]).toBeGreaterThan(12);
     expect(Math.sign(changes[1])).toBe(Math.sign(changes[2]));
-    // Both index strokes have a fully covered pixel at DPR 2. At these
+    // Both fine strokes have a fully covered pixel at DPR 4. At these
     // extremes the ink should be a light blend, not a solid replacement.
     for (const [level, delta, ink] of [[2500,changes[0],[33,84,97]],[10000,changes[3],[201,230,214]]]) {
       const opacity = delta/(luma(ink,0)-luma(plain[0],column(level)));
@@ -1053,6 +1061,33 @@ test("startup map credit stays usable while focused and returns focus after keyb
   await expect(credit).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(credit).toBeHidden({ timeout: 8000 });
+});
+
+test("a remembered access layer does not hold up the first depth or alter logbook selection", async ({ page }) => {
+  const release = Promise.withResolvers();
+  let pending = false;
+  await page.addInitScript(() => localStorage.setItem("diveatlas-layer-access", "on"));
+  await page.route("**/dive-facilities/*/access/97_63.json", async route => {
+    pending = true;
+    await release.promise;
+    return route.fallback();
+  });
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", route =>
+    route.fulfill({ contentType: "application/octet-stream", body: Buffer.from(numeric(-27)) }));
+  try {
+    await open(page, 960, 640, [["Logbook site", 14.242, 36.080]], [0]);
+    await expect.poll(() => pending).toBe(true);
+    await expect(page.locator("#field-sounding")).toContainText("≈27 m");
+    await expect(page.locator(".field-tile-status")).toBeEmpty();
+    await expect(page.locator(".field-facility")).toHaveCount(0);
+    await page.getByRole("button", { name: "Logbook site, 1 dive" }).click();
+  } finally { release.resolve(); }
+  const access = page.getByRole("button", { name: "Shore entry: Reqqa Point" });
+  await access.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".field-facility-details")).toContainText("Cliff entry/exit ladder");
+  await expect(page.locator("#field-explore b")).toHaveText("1");
 });
 
 test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
@@ -2045,10 +2080,6 @@ test("phone site flags select directly; only explicit Find opens full-screen sea
 test("world chart restores after context loss; changing account clears the detail, location and readout", async ({
   page,
 }) => {
-  // A permanently missing site mask stays unavailable across context restoration.
-  await page.route(/tiles\.versatiles\.org\/tiles\/osm-vector\/12\//, (route) =>
-    route.fulfill({ status: 404, body: "Tile not found" }),
-  );
   const api = await open(
     page,
     1000,
@@ -2057,7 +2088,7 @@ test("world chart restores after context loss; changing account clears the detai
     [0],
   );
   await expect(page.locator("#field-chart-status")).toContainText(
-    "Ocean bathymetry unavailable",
+    "Centre outside ocean mask",
   );
   await expect(page.locator("#field-map .maplibregl-canvas")).toBeVisible();
   await page.evaluate(() => {
@@ -2071,7 +2102,7 @@ test("world chart restores after context loss; changing account clears the detai
   await expect(page.locator("#field-chart-warning")).toBeVisible();
   await page.evaluate(() => lossUnderTest.restoreContext());
   await expect(page.locator("#field-chart-status")).toContainText(
-    "Ocean bathymetry unavailable",
+    "Centre outside ocean mask",
   );
   await page.locator("#field-area").click();
   await page.locator("#field-open-detail").click();
@@ -2085,10 +2116,9 @@ test("world chart restores after context loss; changing account clears the detai
   await expect(page.locator("#field-count")).toHaveText("No dives in view");
   await expect(page.locator("#field-detail")).toBeHidden();
   await expect(page.locator("#field-map .field-pin")).toHaveCount(0);
-  await expect(page.locator("#field-chart-status")).toContainText("Centre outside ocean mask");
-  expect(
-    await page.evaluate(() => chartUnderTest.getCenter().toArray()),
-  ).toEqual([0, 18]);
+  await expect(page.locator("#field-chart-status")).toHaveText("No centre reading yet.");
+  await expect(page.locator("#field-map canvas")).toHaveCount(0);
+  await expect(page.locator("#field-gate")).toContainText("An invitation is required");
 });
 
 test("fitting and selecting visible sites works across the date line; polar dives stay in Find", async ({
@@ -2132,10 +2162,10 @@ test("without WebGL2 the logbook, comparison and Settings remain available", asy
     };
   });
   await open(page, 390, 785);
-  await expect(page.locator("#field-chart-warning")).toContainText(
+  await expect(page.locator("#field-gate")).toContainText(
     "WebGL 2 chart unavailable",
   );
-  await expect(page.locator("#field-chart-warning")).toBeVisible();
+  await expect(page.locator("#field-gate-retry")).toBeVisible();
   await expect(page.locator("#field-area")).toBeDisabled();
   await page.locator("#field-find").click();
   await page.locator("#field-rows input").first().check();
@@ -2164,7 +2194,7 @@ test("a failed tile is not invented land or depth", async ({
   );
   await page.context().setOffline(true);
   await expect(page.locator("#field-chart-warning")).toContainText("Offline");
-  await expect(page.locator("#field-chart-warning")).toBeVisible();
+  await expect(page.locator("#field-gate-retry")).toBeVisible();
   await expect(page.locator("#field-reticle")).toBeHidden();
 });
 

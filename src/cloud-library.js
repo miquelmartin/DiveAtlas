@@ -48,6 +48,9 @@ export class CloudLibrary {
     this.backup = emptyBackup();
     this.revision = null;
     this.online = false;
+    this.offlineSnapshot = false;
+    this.verifiedPreview = false;
+    this.signingOut = false;
     this.busy = false;
     this.snapshotUserId = null;
     this.message = "";
@@ -63,6 +66,14 @@ export class CloudLibrary {
     return this.online && !this.busy && ["approved", "owner"].includes(this.session.status);
   }
 
+  get mapAccountId() {
+    if ((this.online || this.verifiedPreview) && ["approved", "owner"].includes(this.session.status) &&
+        this.session.user.id === this.snapshotUserId) return this.snapshotUserId;
+    // A speculative device preview or an unreachable API on a connected browser
+    // is not offline admission. Only a bound snapshot recovered after network loss is.
+    return this.offlineSnapshot && navigator.onLine === false ? this.snapshotUserId : null;
+  }
+
   reset(message) {
     this.epoch += 1;
     this.session = { status: "unverified", user: null, csrfToken: null };
@@ -70,6 +81,8 @@ export class CloudLibrary {
     this.revision = null;
     this.snapshotUserId = null;
     this.online = false;
+    this.offlineSnapshot = false;
+    this.verifiedPreview = false;
     this.message = message;
   }
 
@@ -143,9 +156,10 @@ export class CloudLibrary {
   }
 
   async refresh({ fromDevice = false } = {}) {
-    if (this.busy) throw new Error("Wait for the current library change to finish.");
+    if (this.busy || this.signingOut) throw new Error("Wait for the current library change to finish.");
     this.busy = true;
     this.online = false;
+    this.offlineSnapshot = false;
     this.message = "";
     this.onChange();
     const bootEpoch = this.epoch;
@@ -187,7 +201,14 @@ export class CloudLibrary {
       if (this.epoch !== epoch) return;
       const ifUnchanged = this.snapshotUserId === session.user.id && previousCache?.user.id === session.user.id &&
         previousCache.revision === this.revision ? this.revision : null;
-      const library = await this.request("/api/library", { ifUnchanged, expectedUser: session.user.id });
+      const fetching = this.request("/api/library", { ifUnchanged, expectedUser: session.user.id });
+      if (ifUnchanged !== null) {
+        // The server approved this identity and the device supplied its bound,
+        // validated viewport. Draw it while reconciling; writes still wait.
+        this.verifiedPreview = true;
+        this.onChange();
+      }
+      const library = await fetching;
       if (this.session.user?.id !== session.user.id || this.epoch !== epoch) {
         throw new Error("Account changed while loading. Refresh to verify your identity.");
       }
@@ -222,6 +243,7 @@ export class CloudLibrary {
         if (this.revision !== cached.revision || this.snapshotUserId !== cached.user.id) this.backup = cached.backup;
         this.revision = cached.revision;
         this.snapshotUserId = cached.user.id;
+        this.offlineSnapshot = navigator.onLine === false && typeof cached.revision === "string" && !!cached.revision;
         this.message = `Offline/stale cached library for ${cached.user.name}. Identity is not verified offline. Last saved ${cached.cachedAt}. ${error.message}`;
       } else {
         this.backup = emptyBackup();
@@ -230,6 +252,7 @@ export class CloudLibrary {
         this.message = `Cloud library unavailable: ${error.message}`;
       }
     } finally {
+      this.verifiedPreview = false;
       this.busy = false;
       this.onChange();
     }
@@ -329,16 +352,19 @@ export class CloudLibrary {
   }
 
   async signOut() {
+    this.signingOut = true;
     try {
-      await this.request("/api/auth/logout", { method: "POST", body: {} });
-    } catch (error) {
-      if (error.status !== 401) {
-        await this.forget("Local cache removed, but server sign-out is unconfirmed. Reconnect and sign out again.");
-        throw new Error(this.message);
-      }
+      // Capture the CSRF token for logout, but lock the map and invalidate the
+      // device binding now, rather than waiting for the server to respond.
+      const logout = this.request("/api/auth/logout", { method: "POST", body: {} })
+        .then(() => null, error => error.status === 401 ? null : error);
+      await this.forget();
+      const failure = await logout;
+      if (failure) throw new Error("Local cache removed, but server sign-out is unconfirmed. Reconnect and sign out again.", { cause: failure });
+      this.session = { status: "unauthenticated", user: null, csrfToken: null };
+    } finally {
+      this.signingOut = false;
+      this.onChange();
     }
-    await this.forget();
-    this.session = { status: "unauthenticated", user: null, csrfToken: null };
-    this.onChange();
   }
 }

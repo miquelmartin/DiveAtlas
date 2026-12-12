@@ -1,6 +1,6 @@
 import { MercatorCoordinate } from "../vendor/maplibre-gl.mjs";
 import { bathymetryGrids, depthColours } from "./field-bathymetry.js";
-import { contourLabels, mayHaveContours } from "./field-contours.js";
+import { contourLabels, indexContourWidth, mayHaveContours, ordinaryContourWidth } from "./field-contours.js";
 
 const size = 256, block = 16;
 // At most two export cells, each enlarged by at most two XYZ levels.
@@ -80,7 +80,7 @@ function programFor(gl) {
   for (const [type, source] of [
     [gl.VERTEX_SHADER, `uniform vec4 rect;
       uniform highp int pass;
-      uniform float cssScale, pixel;
+      uniform float cssScale, pixel, maxStrokeWidth;
       uniform highp sampler2D segments;
       out vec2 offset;
       flat out vec2 delta;
@@ -91,6 +91,7 @@ function programFor(gl) {
           int i = (gl_VertexID / 6) * 2, w = textureSize(segments,0).x;
           ivec2 texel = ivec2(i%w,i/w);
           vec4 ends = texelFetch(segments,texel,0), style = texelFetch(segments,texel+ivec2(1,0),0);
+          style.y = min(style.y, maxStrokeWidth);
           int v = gl_VertexID % 6;
           uv = vec2(v==1 || v>=4, v==2 || v==3 || v==5);
           float pad = (style.y * .5 + pixel) / cssScale;
@@ -110,7 +111,7 @@ function programFor(gl) {
       uniform sampler2D ink;
       uniform sampler2D sources;
       uniform highp int pass;
-      uniform float pixel, cssScale;
+      uniform float pixel, cssScale, maxStrokeWidth;
       uniform vec2 shoreMap;
       uniform int estimateSize;
       uniform vec4 labelLoops;
@@ -226,7 +227,7 @@ function programFor(gl) {
         } else if (pass == 2) {
           // Each label is confined to its own half of the two-anchor texture.
           vec2 ring = uv.x+uv.y < 1. ? labelLoops.xy : labelLoops.zw;
-          colour = texture(ink,uv) * (wet*ringOpacity(ring.x,ring.y));
+          colour = texture(ink,uv) * (wet*ringOpacity(ring.x,min(ring.y,maxStrokeWidth)));
         } else {
           colour = vec4(water(depth)*wet,wet);
         }
@@ -260,11 +261,11 @@ function texture(gl, unit, filter) {
 
 // A north-up, unpitched Mercator chart. Draw only the current XYZ level:
 // parent/child placeholders would contribute extrema outside the displayed grid.
-export function viewportDepthLayer(map, provider, band, statusChanged) {
+export function viewportDepthLayer(map, provider, band, statusChanged, initialView) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let openWater, shoreCanvas, maxTextureSize, shoreMap, estimateFrame, estimateSize;
-  let program, quad, rect, depths, colours, pass, cssScale, pixel, labelLoops, generation = 0;
+  let program, quad, rect, depths, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
   let worker, job, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fitTimer, nextFit = 0;
@@ -433,6 +434,9 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
     });
     return tile;
   }
+  function reportOpening(state) {
+    if (state && initialView(state)) initialView = null;
+  }
   return {
     id: "field-bathymetry",
     type: "custom",
@@ -450,6 +454,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       pass = gl.getUniformLocation(program, "pass");
       cssScale = gl.getUniformLocation(program, "cssScale");
       pixel = gl.getUniformLocation(program, "pixel");
+      maxStrokeWidth = gl.getUniformLocation(program, "maxStrokeWidth");
       labelLoops = gl.getUniformLocation(program, "labelLoops");
       shoreMap = gl.getUniformLocation(program, "shoreMap");
       estimateSize = gl.getUniformLocation(program, "estimateSize");
@@ -507,6 +512,20 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         }
       }
       coverage = { keys: visible, loaded: !pending && !failed };
+      let openingState;
+      if (initialView && w && h) {
+        // A sliver along the viewport edge isn't an opening view. Prefer visible
+        // water in the middle half, or the full extent once all tiles settle.
+        const range = [Infinity, -Infinity];
+        const dx = pending ? Math.floor((east-west)/4) : 0, dy = pending ? Math.floor((south-north)/4) : 0;
+        for (const { tile, x, y } of draw) {
+          const x0 = Math.max(0, west+dx-x*size), x1 = Math.min(size, east-dx-x*size);
+          const y0 = Math.max(0, north+dy-y*size), y1 = Math.min(size, south-dy-y*size);
+          if (x1 > x0 && y1 > y0) includeVisible(tile.data, x0, y0, x1, y1, range);
+          if (Number.isFinite(range[0])) break;
+        }
+        openingState = Number.isFinite(range[0]) ? "depth" : pending ? "loading" : failed ? "failed" : "no-depth";
+      }
       statusChanged(pending, failed || (band.contours && workerFailed));
       const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}:${pending}`;
       if (lastFit !== boundsKey) {
@@ -527,7 +546,10 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         }
       }
       following = band.following;
-      if (!draw.length) return;
+      if (!draw.length) {
+        reportOpening(openingState);
+        return;
+      }
 
       gl.useProgram(program);
       gl.bindVertexArray(quad);
@@ -537,6 +559,9 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
       gl.disable(gl.CULL_FACE);
       gl.uniform1f(cssScale,side/size);
       gl.uniform1f(pixel,w/gl.drawingBufferWidth);
+      // Ease in the fifth-line emphasis from camera zoom 9 to 11, even on an enlarged native grid.
+      const t = Math.max(0, Math.min(1, (zoom - 9) / 2));
+      gl.uniform1f(maxStrokeWidth, ordinaryContourWidth + (indexContourWidth - ordinaryContourWidth) * t*t*(3-2*t));
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       const resolution = Math.min(maxTextureSize, Math.max(1, Math.round(side * gl.drawingBufferWidth/w)));
@@ -602,6 +627,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged) {
         }
       }
       gl.bindVertexArray(null);
+      reportOpening(openingState);
     },
     onRemove(_, gl) {
       worker?.terminate();

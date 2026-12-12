@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
 import { serveStatic } from "../server/static.js";
+import { depthColours } from "../src/field-bathymetry.js";
 
 const view = process.argv[2] ?? "guest";
 assert.ok(["guest", "world", "Atlantic", "Monterey", "owner"].includes(view));
@@ -24,7 +25,7 @@ const server =
       const type = url.pathname.slice(5);
       await sleep(view === "world" ? 10 : delays[type]);
       const data = { dives: [], mappings: [], profiles: [], imports: [], settings: [] };
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; view !== "world" && i < 2; i++) {
         const key = `site-${i}`,
           id = `fixture-${i}`;
         const offset = (i ? 1 : -1) * (view === "Atlantic" ? 0.9 : 0.11);
@@ -63,9 +64,7 @@ const server =
         .end(
           JSON.stringify(
             type === "session"
-              ? view === "world"
-                ? { status: "unauthenticated", user: null, csrfToken: null }
-                : {
+              ? {
                     status: view === "owner" ? "owner" : "approved",
                     user: { id: "local-fixture", name: "Fixture" },
                     csrfToken: "local-only",
@@ -86,12 +85,17 @@ const server =
         );
     }
     const response = await serveStatic({ method: req.method, url: url.href }, process.cwd());
+    const probes = { "/src/field-bathymetry.js": ["decodeCatalog", "decodeOcean", "decodeBip", "paintUnresolved"], "/src/field-depth-layer.js": ["indexTile"] };
+    if (probes[url.pathname]) {
+      response.body = response.body.toString() + probes[url.pathname].map(name =>
+        `\n${name} = globalThis.navTrace?.measure("${name}", ${name}) ?? ${name};`).join("");
+    }
     res.writeHead(response.status, response.headers).end(response.body);
   });
 if (server) await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = local ? `http://127.0.0.1:${server.address().port}` : "https://dive.miquelmartin.org";
 
-function instrument({ probePixels, hashTiles }) {
+function instrument({ probePixels, hashTiles, colours }) {
   const t = (window.navTrace = {
     mark: {},
     db: [],
@@ -101,7 +105,23 @@ function instrument({ probePixels, hashTiles }) {
     long: [],
     errors: [],
     views: [],
+    decode: {},
+    measure(name, fn) {
+      return (...args) => {
+        const start = performance.now();
+        try { return fn(...args); }
+        finally {
+          const end = performance.now(), row = t.decode[name] ??= {first:start, last:end, cpu:0, count:0};
+          row.last=end; row.cpu+=end-start; row.count++;
+        }
+      };
+    },
   });
+  const ramp = new Set();
+  for (let i=1; i<colours.length; i++) for (let j=0; j<=512; j++) {
+    const rgb = colours[i].map((v,c) => Math.round(colours[i-1][c]+(v-colours[i-1][c])*j/512));
+    ramp.add((rgb[0]<<16)|(rgb[1]<<8)|rgb[2]);
+  }
   const now = () => Math.round(performance.now());
   if (hashTiles) {
     const bitmap = window.createImageBitmap.bind(window);
@@ -163,6 +183,7 @@ function instrument({ probePixels, hashTiles }) {
     }
   };
   const watch = new MutationObserver(() => {
+    if (document.getElementById("field-gate-login")?.hidden === false) once("guestGate");
     if (document.getElementById("workspace")?.getAttribute("aria-busy") === "false") once("workspace");
     const status = document.getElementById("field-chart-status")?.textContent;
     if (status?.includes("m below") || status?.includes("outside ocean")) once("readout");
@@ -190,7 +211,7 @@ function instrument({ probePixels, hashTiles }) {
             b = map.style.tileManagers[id];
           const coverage = map.getLayer(id)?.implementation?.getCoverage();
           const keys = coverage?.keys ?? new Set((b?.getVisibleCoordinates() ?? []).map(({canonical:v}) => `${v.z}/${v.x}/${v.y}`));
-          if (keys.size && !t.mark.depth && probePixels) {
+          if (keys.size && !t.mark.depth && probePixels && document.getElementById("field-gate")?.hidden !== false) {
             const gl = canvas.getContext("webgl2");
             const pixels = new Uint8Array(gl.drawingBufferWidth * 4);
             for (const y of [0.2, 0.5, 0.8]) {
@@ -204,19 +225,19 @@ function instrument({ probePixels, hashTiles }) {
                 pixels,
               );
               for (let i = 40; i < pixels.length; i += 40)
-                if (pixels[i] < 100 && pixels[i + 2] > pixels[i + 1] && pixels[i + 1] > pixels[i]) {
+                if (ramp.has((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2])) {
                   once("depth");
                   break;
                 }
               if (t.mark.depth) break;
             }
           }
-          if (
+          if (document.getElementById("field-gate")?.hidden !== false && (
             t.mark.depth ||
             (map.getSource("world") &&
               map.isSourceLoaded("world") &&
               map.style.tileManagers.world.getVisibleCoordinates().length)
-          )
+          ))
             once("useful");
           if (
             (t.mark.depth || !probePixels) &&
@@ -252,6 +273,7 @@ try {
   await ctx.addInitScript(instrument, {
     probePixels: !process.env.BENCH_NO_READPIXELS,
     hashTiles: !!process.env.BENCH_HASH,
+    colours: depthColours,
   });
   await cdp.send("Network.enable");
   if (view === "owner") {
@@ -273,11 +295,12 @@ try {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.BENCH_CPU_RATE) });
   if (process.env.BENCH_CPU) await cdp.send("Profiler.enable");
   const rows = new Map();
+  cdp.on("Network.requestWillBeSent", ({ requestId, request, timestamp, wallTime }) =>
+    rows.set(requestId, { url: request.url, timestamp, wallTime }));
   cdp.on("Network.responseReceived", ({ requestId, response: r }) =>
-    rows.set(requestId, { url: r.url, sw: r.fromServiceWorker, code: r.status }),
-  );
-  cdp.on("Network.loadingFinished", ({ requestId, encodedDataLength }) => {
-    if (rows.has(requestId)) rows.get(requestId).wire = encodedDataLength;
+    Object.assign(rows.get(requestId) ?? {}, { sw: r.fromServiceWorker, code: r.status }));
+  cdp.on("Network.loadingFinished", ({ requestId, encodedDataLength, timestamp }) => {
+    if (rows.has(requestId)) Object.assign(rows.get(requestId), {wire:encodedDataLength, end:timestamp});
   });
   for (let i = 0; i <= rounds; i++) {
     rows.clear();
@@ -289,12 +312,12 @@ try {
     else await p.reload();
     try {
       await p.waitForFunction(
-        (fitted) =>
-          navTrace.mark.full &&
+        (view) =>
+          (view === "guest" && navTrace.mark.guestGate) || (navTrace.mark.full &&
           navTrace.idleAt &&
           navTrace.mark.readout &&
-          (!fitted || document.getElementById("field-sites").textContent.includes("2 mapped sites")),
-        ["Monterey", "Atlantic", "owner"].includes(view),
+          (["guest", "world"].includes(view) || document.getElementById("field-sites").textContent.includes("2 mapped sites"))),
+        view,
         { timeout: 45000 },
       );
     } catch (e) {
@@ -306,7 +329,10 @@ try {
           errors: navTrace.errors,
           status: document.querySelector("#field-chart-status")?.textContent,
           sites: document.querySelector("#field-sites")?.textContent,
+          gate: document.querySelector("#field-gate")?.innerText,
+          decode: navTrace.decode,
         })),
+        [...rows.values()].filter(r=>/ngdc|versatiles/.test(r.url)).map(r=>[r.url.split("?")[0],r.code,r.wire]),
       );
       throw e;
     }
@@ -333,10 +359,11 @@ try {
           /\.(mjs|js)$/.test(new URL(e.name).pathname) &&
           !e.name.includes("worker"),
       );
-      const gl = document.querySelector("#field-map canvas").getContext("webgl2"),
-        gpu = gl.getExtension("WEBGL_debug_renderer_info");
+      const gl = document.querySelector("#field-map canvas")?.getContext("webgl2"),
+        gpu = gl?.getExtension("WEBGL_debug_renderer_info");
       return {
         gpu: gpu ? gl.getParameter(gpu.UNMASKED_RENDERER_WEBGL) : "unreported",
+        timeOrigin: performance.timeOrigin, decode:t.decode,
         nav: nav.type,
         sw: nav.workerStart > 0,
         html: [Math.round(nav.responseStart), Math.round(nav.responseEnd)],
@@ -374,7 +401,16 @@ try {
       provider = all.filter((r) =>
         /^https:\/\/(?:gis\.ngdc\.noaa\.gov|tiles\.versatiles\.org)\//.test(r.url),
       );
+    const sources = {};
+    for (const r of provider) {
+      const k = r.url.includes("versatiles") ? "mask" : r.url.includes("/query?") ? "catalog" : "numeric";
+      const begin = Math.round(r.wallTime*1000-summary.timeOrigin);
+      const end = Math.round(begin + (r.end-r.timestamp)*1000);
+      const row = sources[k] ??= { first:begin, last:begin, count:0 };
+      row.first=Math.min(row.first,begin); if (Number.isFinite(end)) row.last=Math.max(row.last,end); row.count++;
+    }
     assert.deepEqual(summary.errors, []);
+    if (summary.guestGate) assert.equal(provider.length, 0);
     if (i && !hard) assert.equal(summary.sw, true);
     console.log(
       JSON.stringify({
@@ -382,6 +418,7 @@ try {
         run: i,
         hard,
         ...summary,
+        sources,
         swResponses: all.filter((r) => r.sw).length,
         provider: provider.length,
         providerWire: provider.reduce((v, r) => v + (r.wire ?? 0), 0),

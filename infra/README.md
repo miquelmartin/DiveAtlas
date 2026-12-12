@@ -62,10 +62,10 @@ Create a dedicated Microsoft Entra **Web** application registration with
 `AzureADandPersonalMicrosoftAccount` supported accounts. Register exactly
 `https://dive.miquelmartin.org/api/auth/callback` as its Web redirect URI.
 The server uses authorization code + PKCE, `openid profile`, tenant-specific
-issuer and ID-token audience verification, nonce, and an eight-hour signed
-HttpOnly/Secure/SameSite=Lax application session. It does not store Microsoft
-access/refresh tokens. This differs deliberately from Elsewhere's browser MSAL
-bearer transport: the browser needs no Microsoft token persistence.
+issuer and ID-token audience verification, and nonce. A 10-minute signed
+HttpOnly/Secure/SameSite=Lax cookie binds the OAuth state, PKCE verifier,
+nonce and remember choice. The application session is separate from Microsoft
+SSO. No Microsoft password, ID token, access token or refresh token is retained.
 
 Add these Function app settings using the Azure portal or another approved
 secret-management path:
@@ -88,7 +88,8 @@ Only the configured verified tenant/object pair is the owner.
 
 To establish those IDs independently, deploy the code and configure only
 `APP_ORIGIN`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, and `SESSION_SECRET`
-initially. Leave **both** owner settings absent. Once custom HTTPS is active,
+alongside the template-provided storage settings and permissions. Leave **both**
+owner settings absent. Once custom HTTPS is active,
 open `https://dive.miquelmartin.org/api/auth/identity` in a private browser
 window and select the intended Microsoft account. Its no-store response shows
 the verified `tenantId` and `objectId` for that sign-in. This endpoint neither
@@ -98,11 +99,29 @@ displayed pair with the owner before setting it; never send cookies, codes,
 tokens or credentials. A fresh private window avoids reusing a different
 account's existing app session.
 
-Sessions are signed, not encrypted. They contain only verified account ID,
-display name and CSRF material, not library content or Microsoft tokens.
-Rotate `SESSION_SECRET` to invalidate all sessions. Rotate Microsoft app
-credentials before expiry. All API errors and identity configuration failures
-avoid logging tokens, cookies, secrets or dive contents.
+The `__Host-diveatlas` cookie is an opaque random handle (Secure, HttpOnly,
+SameSite=Lax, Path=/). It has a 365-day Max-Age by default; opting out omits
+Max-Age/Expires. Only a verified callback creates a private session blob with
+the verified account, CSRF token and absolute deadline (365 days or eight
+hours). Each use reads that record; no visit extends it, and an unreadable
+session store cannot authenticate a caller. The blob name uses HMAC-SHA-256
+with `SESSION_SECRET`, not the cookie value. Online logout deletes the record
+before expiring the cookie; a new successful sign-in on that browser retires
+its previous handle. Other browsers are unaffected. Rotate `SESSION_SECRET`
+to invalidate all handles and pending flows. Rotate Microsoft app credentials
+before expiry. Do not log tokens, cookies, secrets or dive contents.
+
+**Rollout:** No new secret, service, container, or role is needed. The existing
+managed identity must be able to create, read and delete session blobs in
+`libraries`, including for owner-ID bootstrap. Existing eight-hour JWTs are
+not accepted after deployment: users sign in once and choose their duration.
+OAuth flows started before rollout get only a short session. For an existing
+storage account, merge the two prefix-scoped lifecycle rules from `main.bicep`
+into its lifecycle policy (preserve any other rules). They delete unmodified
+block blobs under `libraries/sessions/remembered/` after 365 days and
+`libraries/sessions/short/` after one day. Code deployment alone does not
+install the rules. Cleanup can lag; authentication stops at the stored deadline
+regardless of cleanup. Do not restore deleted session blobs from backups.
 
 ## Frontend API contract
 
@@ -112,9 +131,10 @@ Every cookie-authenticated mutation requires an exact matching `Origin` and
 
 | Endpoint | Contract |
 | --- | --- |
-| `GET /api/auth/login` | Redirect to Microsoft; fixed callback, no arbitrary return URL |
+| `GET /api/auth/login` | Display the remember/shared-device choice (also used by direct links and map sign-in) |
+| `POST /api/auth/login` or `POST /api/auth/identity` | Same-origin HTML form; checked `remember=1` or unchecked/empty. Redirect to Microsoft's account picker; fixed callback, no arbitrary return URL |
 | `GET /api/auth/identity` | Show only the verified caller's tenant/object IDs after Microsoft sign-in; assigns no role |
-| `POST /api/auth/logout` | Expire local app session; `{status:"unauthenticated"}` |
+| `POST /api/auth/logout` | Revoke this browser's session and clear its cookie; `{status:"unauthenticated"}` |
 | `GET /api/session` | `{status,user,csrfToken}`; status is `unauthenticated`, `access_unavailable`, `uninvited`, `approved`, `owner` or `denied`; user is `null` or `{id,name}` |
 | `POST /api/access/redeem` | `{token}`; consume one owner-issued, seven-day invitation and return `{status:"approved"}` |
 | `GET /api/admin/access` | Owner only: `{users,invitations}`; invitation secrets are never returned |
@@ -133,7 +153,7 @@ and remove that fragment before analytics run. Tokens are random 32-byte values,
 only SHA-256 hashes are stored, and concurrent acceptance can admit exactly one
 verified identity. The registry caps unexpired invitations at 100 and accounts
 at 1,000 to bound storage and abuse. Revocation is checked on every subsequent
-protected request, even with an otherwise valid signed session. Re-admission
+protected request, even with an otherwise valid remembered session. Re-admission
 requires another invitation; neither user nor owner can change the configured
 owner through the API.
 
