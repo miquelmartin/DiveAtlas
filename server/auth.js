@@ -1,9 +1,13 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, decodeJwt, jwtVerify, SignJWT } from "jose";
 import { HttpError } from "./library.js";
+import { signInPage } from "./sign-in.js";
 
 const SESSION_COOKIE = "__Host-diveatlas";
 const FLOW_COOKIE = "__Host-diveatlas-flow";
+const REMEMBER_SECONDS = 365 * 86400;
+const SHARED_SECONDS = 8 * 3600;
+const REMEMBER_CHOICE = "remember=1";
 const authority = "https://login.microsoftonline.com/common/oauth2/v2.0";
 const microsoftKeys = createRemoteJWKSet(new URL("https://login.microsoftonline.com/common/discovery/v2.0/keys"));
 const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,7 +45,7 @@ export async function verifyMicrosoftIdentity(idToken, { clientId, nonce, keys =
 }
 
 export class MicrosoftAuth {
-  constructor({ origin, clientId, clientSecret, sessionSecret, fetchToken = fetch, verifyIdentity = verifyMicrosoftIdentity }) {
+  constructor({ origin, clientId, clientSecret, sessionSecret, loadStore, fetchToken = fetch, verifyIdentity = verifyMicrosoftIdentity }) {
     if (!origin || new URL(origin).origin !== origin || new URL(origin).protocol !== "https:" ||
         !clientId || !clientSecret || !sessionSecret || Buffer.from(sessionSecret, "base64url").length < 32) {
       throw new Error("HTTPS origin, Microsoft client credentials and a 32-byte session signing key are required");
@@ -50,34 +54,45 @@ export class MicrosoftAuth {
     this.clientId = clientId;
     this.clientSecret = clientSecret;
     this.key = Buffer.from(sessionSecret, "base64url");
+    this.loadStore = loadStore;
     this.fetchToken = fetchToken;
     this.verifyIdentity = verifyIdentity;
   }
 
-  sign(payload, purpose, seconds) {
-    return new SignJWT({ ...payload, purpose }).setProtectedHeader({ alg: "HS256" })
+  signFlow(payload) {
+    return new SignJWT({ ...payload, purpose: "oauth" }).setProtectedHeader({ alg: "HS256" })
       .setIssuer(this.origin).setAudience(this.clientId).setIssuedAt()
-      .setExpirationTime(`${seconds}s`).sign(this.key);
+      .setExpirationTime("10m").sign(this.key);
   }
 
-  async verify(token, purpose) {
+  async verifyFlow(token) {
     if (!token) return null;
     try {
       const { payload } = await jwtVerify(token, this.key, {
         algorithms: ["HS256"], issuer: this.origin, audience: this.clientId,
-        requiredClaims: ["exp", "iat"], maxTokenAge: purpose === "session" ? "8h" : "10m",
+        requiredClaims: ["exp", "iat"], maxTokenAge: "10m",
       });
-      return payload.purpose === purpose ? payload : null;
+      return payload.purpose === "oauth" ? payload : null;
     } catch (error) {
       if (error.code?.startsWith("ERR_JWT") || error.code?.startsWith("ERR_JWS") || error.code?.startsWith("ERR_JOSE")) return null;
       throw error;
     }
   }
 
+  sessionKey(token) {
+    if (!/^[rs]\.[A-Za-z0-9_-]{43}$/.test(token ?? "")) return null;
+    // A blob name is not a bearer credential; rotating the secret also invalidates lookups.
+    const digest = createHmac("sha256", this.key).update(token).digest("hex");
+    return `${token.startsWith("r.") ? "remembered" : "short"}/${digest}`;
+  }
+
   async session(request) {
-    const payload = await this.verify(cookies(request)[SESSION_COOKIE], "session");
-    return payload && typeof payload.user?.id === "string" && typeof payload.csrfToken === "string"
-      ? { user: payload.user, csrfToken: payload.csrfToken } : null;
+    const key = this.sessionKey(cookies(request)[SESSION_COOKIE]);
+    if (!key) return null;
+    const record = await this.loadStore().getSession(key);
+    return record && Number.isSafeInteger(record.expiresAt) && Date.now() < record.expiresAt &&
+      typeof record.user?.id === "string" && typeof record.csrfToken === "string"
+      ? { user: record.user, csrfToken: record.csrfToken } : null;
   }
 
   validCsrf(session, token) {
@@ -87,6 +102,7 @@ export class MicrosoftAuth {
   async handle(request) {
     const url = new URL(request.url);
     const identityPath = "/api/auth/identity";
+    const signIn = url.pathname === "/api/auth/login" || url.pathname === identityPath;
     if (url.pathname === identityPath && request.method === "GET") {
       const session = await this.session(request);
       if (session) {
@@ -101,11 +117,30 @@ export class MicrosoftAuth {
         };
       }
     }
-    if (["/api/auth/login", identityPath].includes(url.pathname) && request.method === "GET") {
+    if (signIn && request.method === "GET") {
+      return {
+        status: 200,
+        headers: {
+          ...headers, "Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "same-origin",
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+        },
+        body: signInPage,
+      };
+    }
+    if (signIn && request.method === "POST") {
+      if (request.headers.get("origin") !== this.origin) throw new HttpError(403, "csrf", "Start sign-in from DiveAtlas");
+      if (request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded") {
+        throw new HttpError(415, "invalid_signin", "Use the DiveAtlas sign-in form");
+      }
+      if (Number(request.headers.get("content-length")) > REMEMBER_CHOICE.length) {
+        throw new HttpError(400, "invalid_signin", "Invalid sign-in choice");
+      }
+      const choice = await request.text();
+      if (choice !== "" && choice !== REMEMBER_CHOICE) throw new HttpError(400, "invalid_signin", "Invalid sign-in choice");
       const verifier = random();
       const state = random();
       const nonce = random();
-      const flow = await this.sign({ verifier, state, nonce, identify: url.pathname === identityPath }, "oauth", 600);
+      const flow = await this.signFlow({ verifier, state, nonce, identify: url.pathname === identityPath, remember: choice === REMEMBER_CHOICE });
       const login = new URL(`${authority}/authorize`);
       login.search = new URLSearchParams({
         client_id: this.clientId,
@@ -119,10 +154,10 @@ export class MicrosoftAuth {
         code_challenge_method: "S256",
         prompt: "select_account",
       }).toString();
-      return { status: 302, headers: { ...headers, Location: login.href, "Set-Cookie": cookie(FLOW_COOKIE, flow, 600) } };
+      return { status: 303, headers: { ...headers, Location: login.href, "Set-Cookie": cookie(FLOW_COOKIE, flow, 600) } };
     }
     if (url.pathname === "/api/auth/callback" && request.method === "GET") {
-      const flow = await this.verify(cookies(request)[FLOW_COOKIE], "oauth");
+      const flow = await this.verifyFlow(cookies(request)[FLOW_COOKIE]);
       const code = url.searchParams.get("code");
       if (!flow || !equal(flow.state, url.searchParams.get("state")) || !code || url.searchParams.has("error")) {
         throw new HttpError(400, "invalid_signin", "Sign-in expired or was declined; start again");
@@ -148,13 +183,21 @@ export class MicrosoftAuth {
       } catch {
         throw new HttpError(401, "invalid_identity", "Microsoft identity could not be verified; start again");
       }
-      const token = await this.sign({ user, csrfToken: random() }, "session", 8 * 3600);
+      // An OAuth flow already in flight at rollout had no choice; never upgrade it.
+      const remember = flow.remember === true;
+      const seconds = remember ? REMEMBER_SECONDS : SHARED_SECONDS;
+      const token = `${remember ? "r" : "s"}.${random()}`;
+      const store = this.loadStore();
+      await store.createSession(this.sessionKey(token), { user, csrfToken: random(), expiresAt: Date.now() + seconds * 1000 });
+      const previous = this.sessionKey(cookies(request)[SESSION_COOKIE]);
+      if (previous) await store.deleteSession(previous);
       return {
         status: 302,
         headers: { ...headers, Location: flow.identify ? `${this.origin}${identityPath}` : this.origin },
         cookies: [
           { name: FLOW_COOKIE, value: "", path: "/", httpOnly: true, secure: true, sameSite: "Lax", maxAge: 0 },
-          { name: SESSION_COOKIE, value: token, path: "/", httpOnly: true, secure: true, sameSite: "Lax", maxAge: 8 * 3600 },
+          { name: SESSION_COOKIE, value: token, path: "/", httpOnly: true, secure: true, sameSite: "Lax",
+            ...(remember ? { maxAge: seconds } : {}) },
         ],
       };
     }
@@ -164,6 +207,7 @@ export class MicrosoftAuth {
       if (request.headers.get("origin") !== this.origin || !this.validCsrf(session, request.headers.get("x-csrf-token"))) {
         throw new HttpError(403, "csrf", "Refresh this page before signing out");
       }
+      await this.loadStore().deleteSession(this.sessionKey(cookies(request)[SESSION_COOKIE]));
       return {
         status: 200,
         headers: { ...headers, "Set-Cookie": cookie(SESSION_COOKIE, "", 0) },

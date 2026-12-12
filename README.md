@@ -2,6 +2,8 @@
 
 DiveAtlas is a cloud-backed, private dive log for Shearwater-style UDDF 3.2 exports at `dive.miquelmartin.org`. Sign in with Microsoft and redeem an owner-issued invitation, then access the same private library across devices. There is no self-service access request or approval queue. The browser parses imports, saves normalized records to Azure, and keeps an unencrypted IndexedDB cache for offline viewing.
 
+By default, DiveAtlas keeps this browser signed in for **365 days from Microsoft sign-in**; visiting again does not restart the clock. On a shared device, uncheck **Keep me signed in** before continuing to Microsoft for a browser session capped at eight hours. Use a private window or sign out online when finished to remove cached dives. Signing out, clearing cookies, switching browser profiles or server-side revocation can require a fresh sign-in sooner. This setting does not change Microsoft’s own sign-in policy or grant library access.
+
 ## Features
 
 - Field Atlas opens on your own mapped sites. A survey flag marks a site at the foot of its stem. Where flags overlap, a double pennant represents several sites; its number is their total **dives**, not sites. Click, tap or keyboard-activate any flag to add all its dives to your selection without leaving the map. A ring marks a flag with selected dives. Use **Find dives** to select or deselect individual records, including unmapped dives, and **Explore** to see the selected profiles and facts.
@@ -88,7 +90,7 @@ Dives, profiles, mappings, import history, and settings are saved as a validated
 
 Field Atlas opens the last library bound to this browser's cache immediately, read-only, while it contacts the server. Cached dives do not prove a Microsoft identity or grant owner access. After verification, the app fetches a new snapshot only if the revision changed; a different or denied account loses the previous view. If the network is unavailable, Account identifies the cached account and save time. Changes require a connection and approval, and no changes are queued offline. If another device changes the revision, refresh, review the latest library, then repeat your change; the app never automatically retries a stale snapshot.
 
-The cache is not encrypted. Sign out on shared devices: this removes the cloud cache and invalidates other tabs. Observed revocation, authentication loss, or account switching also removes cached data. Offline revocation cannot be detected until reconnecting. Clearing browser site data removes only the cache; **Clear all data** removes the cloud library. Private browsing may be temporary; **Request persistent storage** can reduce cache eviction.
+The cache is not encrypted. Sign out on shared devices: this removes the cloud cache and invalidates other tabs. Observed revocation, authentication loss, or account switching also removes cached data. Offline revocation cannot be detected until reconnecting. Clearing browser site data removes the cache and local sign-in cookie, not your cloud library; **Clear all data** removes the cloud library. Private browsing may be temporary; **Request persistent storage** can reduce cache eviction.
 
 Download versioned DiveAtlas backups regularly. Restore supports:
 

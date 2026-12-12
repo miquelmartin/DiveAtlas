@@ -43,6 +43,18 @@ export class BlobStore {
     }
   }
 
+  createSession(key, record) {
+    return this.write(`sessions/${key}.json`, record, "0");
+  }
+
+  async getSession(key) {
+    return (await this.read(`sessions/${key}.json`))?.value;
+  }
+
+  deleteSession(key) {
+    return this.container.getBlobClient(`sessions/${key}.json`).deleteIfExists();
+  }
+
   async getLibrary(id, knownRevision) {
     if (knownRevision) {
       let properties;

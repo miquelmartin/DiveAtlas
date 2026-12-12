@@ -11,27 +11,33 @@ import { serveStatic } from "./static.js";
 let auth;
 let api;
 let access;
+let store;
+const loadStore = () => store ??= configureStore();
 
 function configureAuth() {
   const { APP_ORIGIN, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET, SESSION_SECRET } = process.env;
   return new MicrosoftAuth({
-    origin: APP_ORIGIN, clientId: MICROSOFT_CLIENT_ID, clientSecret: MICROSOFT_CLIENT_SECRET, sessionSecret: SESSION_SECRET,
+    origin: APP_ORIGIN, clientId: MICROSOFT_CLIENT_ID, clientSecret: MICROSOFT_CLIENT_SECRET, sessionSecret: SESSION_SECRET, loadStore,
   });
 }
 
-function configureAccess() {
-  const { OWNER_TENANT_ID, OWNER_OBJECT_ID, LIBRARY_STORAGE_URL } = process.env;
-  const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!guid.test(OWNER_TENANT_ID) || !guid.test(OWNER_OBJECT_ID) || !LIBRARY_STORAGE_URL ||
-      !/^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\/?$/.test(LIBRARY_STORAGE_URL)) {
-    throw new Error("Explicit owner tenant/object IDs and library storage account URL are required");
+function configureStore() {
+  const { LIBRARY_STORAGE_URL } = process.env;
+  if (!/^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\/?$/.test(LIBRARY_STORAGE_URL)) {
+    throw new Error("A library storage account URL is required");
   }
   const credential = process.env.WEBSITE_INSTANCE_ID
     ? new ManagedIdentityCredential({ clientId: process.env.AZURE_CLIENT_ID })
     : new DefaultAzureCredential();
   const service = new BlobServiceClient(LIBRARY_STORAGE_URL, credential);
-  const store = new BlobStore(service.getContainerClient("libraries"), service);
-  return { store, ownerId: `${OWNER_TENANT_ID.toLowerCase()}:${OWNER_OBJECT_ID.toLowerCase()}` };
+  return new BlobStore(service.getContainerClient("libraries"), service);
+}
+
+function configureAccess() {
+  const { OWNER_TENANT_ID, OWNER_OBJECT_ID } = process.env;
+  const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!guid.test(OWNER_TENANT_ID) || !guid.test(OWNER_OBJECT_ID)) throw new Error("Explicit owner tenant/object IDs are required");
+  return { store: loadStore(), ownerId: `${OWNER_TENANT_ID.toLowerCase()}:${OWNER_OBJECT_ID.toLowerCase()}` };
 }
 
 app.http("diveatlas", {
