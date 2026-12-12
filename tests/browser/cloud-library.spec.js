@@ -3,8 +3,36 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { settingsTool } from "./settings-tools.js";
 import { mockCloud, mockedUpload } from "./cloud-api.js";
+import { MicrosoftAuth } from "../../server/auth.js";
 
 const fixture = join(process.cwd(), "tests", "fixtures", "representative.uddf");
+
+test("the shared Microsoft sign-in page submits the one-year default or the shared-device opt-out", async ({ page }) => {
+  const api = await mockCloud(page);
+  api.session = { status: "unauthenticated", user: null, csrfToken: null };
+  const auth = new MicrosoftAuth({
+    origin: "https://dive.example.test", clientId: "test", clientSecret: "test", sessionSecret: Buffer.alloc(32).toString("base64url"),
+  });
+  const form = await auth.handle(new Request(`${auth.origin}/api/auth/login`));
+  await page.route("**/api/auth/login", route => route.request().method() === "GET"
+    ? route.fulfill(form)
+    : route.fulfill({ status: 204 })); // Stop at the form submission; never contact Microsoft.
+  await page.goto("/");
+  await settingsTool(page, "account");
+  await page.locator("#sign-in").click();
+  const remember = page.getByRole("checkbox", { name: /Keep me signed in.*365 days/ });
+  await expect(remember).toBeChecked();
+  await expect(page.getByText(/On a shared device.*8 hours/)).toBeVisible();
+  for (const body of ["remember=1", ""]) {
+    if (!body) await remember.uncheck();
+    const submitted = page.waitForRequest(request => request.url().endsWith("/api/auth/login") && request.method() === "POST");
+    await page.getByRole("button", { name: "Continue with Microsoft" }).click();
+    const request = await submitted;
+    expect(await request.headerValue("origin")).toBe(new URL(page.url()).origin);
+    expect(await request.headerValue("content-type")).toContain("application/x-www-form-urlencoded");
+    expect(request.postData() ?? "").toBe(body);
+  }
+});
 
 test("Settings bulk upload retains exact originals and distinguishes upload failures from parser failures", async ({ page }) => {
   const api = await mockCloud(page);

@@ -7,6 +7,7 @@ export function memoryBlobStore() {
   const missing = () => Object.assign(new Error("Missing"), { statusCode: 404 });
   const store = new BlobStore({
     getBlobClient: (name) => ({
+      deleteIfExists: async () => ({ succeeded: blobs.delete(name) }),
       getProperties: async () => {
         const blob = blobs.get(name);
         if (!blob) throw missing();

@@ -36,6 +36,30 @@ resource libraryContainer 'Microsoft.Storage/storageAccounts/blobServices/contai
   properties: { publicAccess: 'None' }
 }
 
+// Runtime expiry is checked on every request; lifecycle is only garbage collection.
+resource sessionRetention 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = {
+  parent: storage
+  name: 'default'
+  properties: {
+    policy: {
+      rules: [for session in [{ kind: 'remembered', days: 365 }, { kind: 'short', days: 1 }]: {
+        name: 'expire${session.kind}sessions'
+        type: 'Lifecycle'
+        enabled: true
+        definition: {
+          filters: {
+            blobTypes: ['blockBlob']
+            prefixMatch: ['${libraryContainer.name}/sessions/${session.kind}/']
+          }
+          actions: {
+            baseBlob: { delete: { daysAfterModificationGreaterThan: session.days } }
+          }
+        }
+      }]
+    }
+  }
+}
+
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: '${functionAppName}-identity'
   location: location
