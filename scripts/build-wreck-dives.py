@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent / "chart" / "wreck-dives" / "v4-20261211"
 SUB = "42ae18be44c4fd64e4dbcb675eaaf399b733a5ddea1fecd235783b4a667f19d7"
 SG = "5399813a7b88f4503eea2954c54324d476c3db9c6c42fdac6ca91a996dca4021"
+RELEASED_CATALOGUE = "a28b168ba396c41562637036983dc9a7aea7ba0a6e6f7400824a974e89f603ef"
 SUB_URL = "https://github.com/submersion-app/site-catalogue"
 SG_URL = "https://scuba.guide/spots"
 SCAPA = dict(zip(("dresden", "coln", "karlsruhe", "brummer", "kronprinz wilhelm", "markgraf", "konig"),
@@ -540,12 +541,23 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_r
     return sorted(sites,key=lambda s:s["id"]),stats
 
 
+def encoded(obj):
+    return (json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False)+"\n").encode()
+
+
 def dump(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False)+"\n", encoding="utf-8",newline="\n")
+    path.write_bytes(encoded(obj))
 
 
 def write_candidate(directory, sites, stats, licences, extra_inputs=()):
+    catalogue = {"licence":"ODbL-1.0","licenceUrl":"https://opendatacommons.org/licenses/odbl/1-0/",
+         "attribution":"Submersion and its credited source contributors; Scuba Guide; © OpenStreetMap contributors",
+         "inputs":[{"publisher":"Submersion","release":"2026.11.18","url":SUB_URL,"sha256":SUB},
+                   {"publisher":"Scuba Guide","url":SG_URL,"sha256":SG}, *extra_inputs],
+         "sourceLicences":licences,"sites":sites}
+    if hashlib.sha256(encoded(catalogue)).hexdigest()!=RELEASED_CATALOGUE:
+        raise ValueError("Spatial output is limited to exact v11 reproduction; the source-role comparison is counts only")
     directory.mkdir(parents=True, exist_ok=False)
     tiles=defaultdict(list)
     def cell(pos,span):
@@ -563,11 +575,7 @@ def write_candidate(directory, sites, stats, licences, extra_inputs=()):
     for k,data in tiles.items(): dump(directory/f"{k}.json",data)
     dump(directory/"index.json",{"cells":{level:sorted(k.split("/")[1] for k in tiles if k.startswith(level+"/"))
                                         for level in ("points","regional","overview")}})
-    dump(directory/"wrecks.json",{"licence":"ODbL-1.0","licenceUrl":"https://opendatacommons.org/licenses/odbl/1-0/",
-         "attribution":"Submersion and its credited source contributors; Scuba Guide; © OpenStreetMap contributors",
-         "inputs":[{"publisher":"Submersion","release":"2026.11.18","url":SUB_URL,"sha256":SUB},
-                   {"publisher":"Scuba Guide","url":SG_URL,"sha256":SG}, *extra_inputs],
-         "sourceLicences":licences,"sites":sites})
+    dump(directory/"wrecks.json",catalogue)
     dump(directory/"selection.json",stats)
 
 
@@ -613,9 +621,15 @@ def main():
     parser.add_argument("open_json",type=Path)
     parser.add_argument("scuba_csv",type=Path)
     mode=parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--output", type=Path, help="New candidate directory; never overwrite a released edition")
+    mode.add_argument("--output", type=Path, help="New directory for exact reproduction of the released v11 catalogue")
     mode.add_argument("--review-only", action="store_true", help="Report register decision counts without exporting any positions or source IDs")
+    mode.add_argument("--review-source-roles", action="store_true",
+                      help="Compare source-native roles with v11, without applying the v11 overrides or exporting locations")
     args=parser.parse_args()
+    if args.review_source_roles:
+        review = runpy.run_path(str(HERE/"review-wreck-source-roles.py"))["review"]
+        print(json.dumps(review(args.open_json,args.scuba_csv),indent=2,sort_keys=True))
+        return
     if args.output and args.output.exists():
         parser.error("output already exists")
     for path,digest in ((args.open_json,SUB),(args.scuba_csv,SG)):

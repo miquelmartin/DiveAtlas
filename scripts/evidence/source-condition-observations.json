@@ -1,0 +1,31 @@
+[
+  {
+    "publisher": "Island Times",
+    "title": "JMAS Shimada Details Perils of Palau WWII Wreck Cleanup: Toxic Sludge Remains",
+    "publicationDate": "2025-12-16",
+    "reportedBy": "Shimada Masato, Japan Mine Action Service representative",
+    "scope": "individual site",
+    "subjectName": "Helmet Wreck",
+    "jurisdiction": "PW",
+    "finding": "residual hazardous material"
+  },
+  {
+    "publisher": "Island Times",
+    "title": "JMAS Shimada Details Perils of Palau WWII Wreck Cleanup: Toxic Sludge Remains",
+    "publicationDate": "2025-12-16",
+    "reportedBy": "Shimada Masato, Japan Mine Action Service representative",
+    "scope": "regional",
+    "jurisdiction": "PW",
+    "finding": "current hazard reported"
+  },
+  {
+    "publisher": "KBS News",
+    "title": "세월호 선체 육상 거치 완료",
+    "publicationDate": "2017-04-11",
+    "reportedBy": "최혜진, reporting the Ministry of Oceans and Fisheries briefing",
+    "scope": "individual site",
+    "subjectName": "세월호",
+    "jurisdiction": "KR",
+    "finding": "hull removed"
+  }
+]

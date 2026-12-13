@@ -22,11 +22,16 @@ def candidate(sub, guide, **kwargs):
 
 
 class PublicationTest(unittest.TestCase):
-    def test_article_about_a_different_ship_is_not_site_context(self):
-        match = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"review-osm-wreck-histories.py"))["matching_title"]
-        self.assertFalse(match({"ohioan"},"SS City of Rio de Janeiro"))
-        self.assertFalse(match({""},"Wreck"))
-        self.assertTrue(match({"general butler"},"General Butler (ship)"))
+    def test_reading_links_follow_publication_and_do_not_require_english(self):
+        refs = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"review-osm-wreck-histories.py"))["references"]
+        sources = [{"catalog":"scubaGuide","lineage":"osm","id":"node/1"}]
+        release = {"sites":[{"position":[1,2],"positionSource":"node/1","sources":sources},
+                            {"positionStatus":"not published","sources":[{"catalog":"scubaGuide","lineage":"osm"}]}]}
+        guide = [feature(1,wikipedia="de:Ein Schiff",**{"wikipedia:fr":"Un navire"}),
+                 feature(2,wikipedia="en:Another ship",wikidata="Q123")]
+        self.assertEqual(refs(guide,release),{"node/1":["https://de.wikipedia.org/wiki/Ein_Schiff",
+                                                        "https://fr.wikipedia.org/wiki/Un_navire"]})
+        self.assertEqual(refs([feature(1)],release),{})
 
     def test_service_era_access_and_heritage_do_not_veto_a_site_observation(self):
         vessel = dict(feature(1, access="private", heritage="1", **{"wreck:cargo":"ballast"}),
