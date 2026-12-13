@@ -36,8 +36,8 @@ def needs_review(notes):
         re.search(r"\b(?:ammun\w*|muniti\w*|ux[ob]|armed|armament|arms|weapons?|guns?|"
                   r"bombs?|shells|warheads?|torpedoes|artillery|missiles?|explosives?|"
                   r"naval mines?|minefield|depth charges?|nuclear|toxic|contaminated|hazardous|dangerous goods|"
-                  r"chemical cargo|oil spill|pollution|pipeline|submarine cable|"
-                  r"(?:military|war) (?:supplies|cargo|equipment)|(?:bombing|gunnery|practice|firing) (?:range|target)|"
+                  r"oil spill|pollution|pipeline|submarine cable|"
+                  r"(?:bombing|gunnery|practice|firing) (?:range|target)|"
                   r"(?:target (?:ship|practice)|used as (?:a |an )?target)|"
                   r"withheld|redacted|suppressed|disproved|wreck (?:was |has been )?(?:raised|removed))\b",notes,re.I))
 
@@ -72,11 +72,14 @@ def register_accounts(identities):
                 continue
             # Use only identity, casualty and survey attributes. No archive
             # geometry, location estimates or register eligibility overrides.
-            notes = " ".join(r[k] for k in ("name","type","cargo","circumstances_of_loss","surveying_details","general_comments","markers"))
+            notes = " ".join((B["historical_review_text"](r["circumstances_of_loss"]),
+                              *(B["historical_review_text"](r[k]) for k in ("type","surveying_details","general_comments","markers"))))
             if (key in matches or len(identities[key])!=1 or not r["circumstances_of_loss"] or not r["surveying_details"]
                     or not r["type"] or B["NONWRECK"].fullmatch(r["type"]) or not r["wreck_category"] or r["obstruction_category"]
                     or r["last_sensor"] not in UK["SENSORS"] and r["original_sensor"] not in UK["SENSORS"]
-                    or UK["UNRESOLVED"].search(notes) or B["UNCERTAIN"].search(notes) or needs_review(notes)):
+                    or UK["site_notices"](r) or UK["UNRESOLVED"].search(notes+" "+r["circumstances_of_loss"])
+                    or UK["SITE_CAUTION"].search(notes) or B["UNCERTAIN"].search(notes+" "+r["circumstances_of_loss"])
+                    or B["WITHHOLDING"].search(r["circumstances_of_loss"]) or needs_review(notes)):
                 matches[key] = None
             else:
                 matches[key] = UK["ITEM"]+"?f=pjson"
@@ -119,7 +122,7 @@ def review(snapshot):
                 continue
             revision, = page["revisions"]
             notes = revision["slots"]["main"]["content"].replace("_"," ")
-            if needs_review(notes):
+            if B["WITHHOLDING"].search(notes) or needs_review(B["historical_review_text"](notes)):
                 conflicts.add(page["title"])
             elif historical_context(notes):
                 articles[page["title"]] = (props.get("wikibase_item",""),revision["revid"])

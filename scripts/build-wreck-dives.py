@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+import runpy
 import subprocess
 import unicodedata
 from collections import Counter, defaultdict
@@ -29,7 +30,7 @@ NEAR = 300  # metres; flag materially different observations, never average them
 SENSITIVE = re.compile(r"\b(?:ammunition|munitions?|ordnance|uxo|explosives?|unexploded|warheads?|"
                        r"weapons? dump|bombs|torpedoes|torpedos|missiles|minefield|depth charges?|"
                        r"(?:naval|military|submarine|missile)[ -](?:base|facility|installation|range)|"
-                       r"firing[ -]range|chemical weapons?|radioactive|radiation|hazardous cargo|"
+                       r"firing[ -]range|chemical weapons?|radioactive|radiation|"
                        r"subsea (?:power|communications?)|pipeline|submarine cable)\b", re.I)
 WITHHOLDING = re.compile(r"\b(?:(?:positions?|locations?|coordinates?)\s+(?:(?:is|are|was|were|has been|have been) )?"
                          r"(?:withheld|redacted|suppressed|not (?:published|republished|disclosed))|"
@@ -131,6 +132,19 @@ def source_point(r):
     return [x,y] if -180 <= x < 180 and -85 < y < 85 and (x or y) else None
 
 
+def historical_review_text(text):
+    """Ignore historical manifest descriptions, not warnings about the wreck."""
+    parts = re.split(r"(?<=[.!?;])\s+|\n+",text)
+    manifest = re.compile(r"(?:^\s*\|?\s*(?:ship[ _])?cargo\s*[=:]|\b(?:cargo of|"
+                          r"(?:was |had been )?(?:carrying(?!\s+(?:out|on)\b)|laden with|loaded with)|carried a (?:load|cargo) of)\b)",re.I)
+    site = re.compile(r"\b(?:today|currently|still|remain(?:s|ing)? (?:on|in|aboard|at)|"
+                      r"visible|observed|found|seen|present|aboard the wreck|on (?:the )?(?:wreck|seabed)|"
+                      r"(?:(?:the )?wreck|divers?|survey\w*) (?:contains?|found|reports?|confirmed)|"
+                      r"contaminat\w*|leak\w*|withheld|restricted|exclusion|clearance)\b",re.I)
+    return " ".join(part if not (m:=manifest.search(part)) or site.search(part)
+                    else part[:m.start()] for part in parts)
+
+
 def source_concern(r,tags):
     # Names, cargo manifests, nicknames and past service are not site warnings.
     warnings = {v.strip().casefold().replace("_"," ") for field in (tags.get("hazard",""),r.get("hazards",""))
@@ -203,7 +217,9 @@ def identify(r, sub, tags, published_ids):
         aliases.add(fleet)
     register = r.get("kind") == "register"
     decision = r.get("status", "")
-    text = " ".join([name, desc, r.get("hazards",""), reason, *(str(v) for v in tags.values())])
+    # Read location/status evidence, not the values of arbitrary OSM tags.
+    text = " ".join((name, desc, r.get("hazards",""), reason,
+                     *(tags.get(k,"") for k in ("description","note","fixme","wreck:location","location_status","position_status"))))
     access = tags.get("access", "")
     veto = ""
     if (re.match(r"(business|facility|name of a business|french sports-facility)", reason)
@@ -265,7 +281,7 @@ def identify(r, sub, tags, published_ids):
                 access=access, ref=ref, types=r.get("types",[]) if sub else [r["kind"]])
 
 
-def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_reviews=()):
+def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_reviews=(), register_notices=None):
     points, published_ids, public_refs = geometry
     histories = histories or {}
     reviews = match_site_reviews(scuba,site_reviews)
@@ -290,6 +306,14 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_r
         if r["kind"] == "wreck":
             rows.append(identify(r, False, json.loads(r["tags_json"]), published_ids))
     for row in rows:
+        notices = (register_notices or {}).get(row["key"],set()) if row["ref"]["lineage"]=="ukho" else set()
+        if "publisher position withholding" in notices:
+            row["holds"].add("publisher position withholding")
+        if "survey reports hazardous material" in notices:
+            row["holds"].add("DiveAtlas safety screen")
+            row["concern"] = "The primary survey reports hazardous material at the site."
+        row["survey_review"] = next((s for s in ("related register survey needs review","survey material needs interpretation")
+                                     if s in notices),None)
         if review := reviews.get(row["oid"]):
             row["concern"] = f"{review['finding']} ({review['citation']})"
             row["holds"].add("site-specific hazard under review" if review["status"]=="under review" else "DiveAtlas safety screen")
@@ -363,6 +387,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_r
     for g in first.values():
         holds = {why for r in g for why in r["holds"]}
         protected = bool(holds)
+        survey_review = any(r["survey_review"] for r in g)
         register_context = next((surveys[r["key"]].get("evidence") for r in g
                                  if r["ref"]["lineage"]=="ukho" and r["key"] in surveys),None)
         for r in g:
@@ -370,7 +395,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_r
             r["holds"] |= holds
             key = (r["ref"]["catalog"],r["key"])
             r["pos"] = None
-            if protected or r["non_site_point"] or r["veto"] or r["uncertain"]:
+            if protected or survey_review or r["non_site_point"] or r["veto"] or r["uncertain"]:
                 continue
             # Geometry must come from the actual feature, never the guide, a
             # namesake, or a register area's centre. Reviews add evidence only.
@@ -431,6 +456,8 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_r
         pts = [r["pos"] for r in g if r["pos"]]
         if any(r["protected"] for r in g):
             status = "not published"
+        elif survey_review := next((r["survey_review"] for r in g if r["survey_review"]),None):
+            status = survey_review
         elif not pts:
             status = ("source point is not a wreck site" if all(r["non_site_point"] for r in g) else
                       "position not established" if any(r["uncertain"] for r in g) else
@@ -476,7 +503,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_r
                         if offset: ref["guideOffsetKm"] = float(offset[1])
                 if known: ref.update({k:known[k] for k in ("id","url","website","listing","guide","guideOffsetKm",
                                                  "statement","precisionDegrees","evidence","nationalRegisterId","surveyEvidence",
-                                                 "positionMethod","recordedCargo","vesselType","casualtyEvidence") if k in known and k not in ref})
+                                                 "positionMethod","vesselType","casualtyEvidence") if k in known and k not in ref})
             if ref not in refs: refs.append(ref)
         record["sources"] = refs
         record["typeSource"] = classification["key"] if pinned else classification["ref"]["catalog"]
@@ -566,13 +593,30 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("open_json",type=Path)
     parser.add_argument("scuba_csv",type=Path)
-    parser.add_argument("--output", type=Path, required=True, help="New candidate directory; never overwrite a released edition")
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path, help="New candidate directory; never overwrite a released edition")
+    mode.add_argument("--review-only", action="store_true", help="Report register decision counts without exporting any positions or source IDs")
     args=parser.parse_args()
-    if args.output.exists():
+    if args.output and args.output.exists():
         parser.error("output already exists")
     for path,digest in ((args.open_json,SUB),(args.scuba_csv,SG)):
         if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
             parser.error(f"{path.name}: release changed; review before publishing")
+    # Keep notices private, including when there are two reports for one casualty.
+    register = runpy.run_path(str(HERE/"reconcile-wreck-register.py"))
+    verified,notices = register["reconcile"](args.open_json.read_bytes(),set())
+    if args.review_only:
+        print(json.dumps(verified["allRegisterDecisions"],indent=2))
+        return
+    primaryfile = ROOT.parent/"sources"/"ukho-site-evidence-v10-20261213.json"
+    primarydata = primaryfile.read_bytes().replace(b"\r\n",b"\n")
+    primarydigest = hashlib.sha256(primarydata).hexdigest()
+    if primarydigest != "a8870cd14bcef24c60f39ab7a1133d6d81eac9c482a6a091c2df7f5b1f293b0f":
+        raise ValueError("Primary register evidence changed; review the new projection")
+    primary = json.loads(primarydata)
+    if verified["records"]!=primary["records"] or verified["allRegisterDecisions"]!=primary["allRegisterDecisions"]:
+        parser.error("Spatial export held: the new register decisions have not been independently reviewed. "
+                     "Use --review-only for nonspatial counts. No candidate was written.")
     sub=json.loads(args.open_json.read_bytes())
     geometry = published_geometry(*screened_editions())
     surveyfile = ROOT.parent/"sources"/"survey-attributes-20261213.json"
@@ -581,12 +625,6 @@ def main():
     if digest != "661595bfea9e7b96a8b6a9ca26092e3448377a80c40f6cf3032a342d28edc5ab":
         raise ValueError("Survey attributes changed; review the new projection")
     emodnet = json.loads(data)
-    primaryfile = ROOT.parent/"sources"/"ukho-site-evidence-v10-20261213.json"
-    primarydata = primaryfile.read_bytes().replace(b"\r\n",b"\n")
-    primarydigest = hashlib.sha256(primarydata).hexdigest()
-    if primarydigest != "a8870cd14bcef24c60f39ab7a1133d6d81eac9c482a6a091c2df7f5b1f293b0f":
-        raise ValueError("Primary register evidence changed; review the new projection")
-    primary = json.loads(primarydata)
     surveys = {k:{**v,"evidence":primary["source"]+"?f=pjson"} for k,v in primary["records"].items()}
     for k in surveys.keys() & emodnet["records"].keys():
         surveys[k]["alsoReportedBy"] = emodnet["source"]
@@ -608,7 +646,8 @@ def main():
         raise ValueError("OSM historical evidence changed; review the new projection")
     histories = json.loads(data)
     reviews = json.loads((HERE/"wreck-site-reviews.json").read_bytes())
-    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts,histories=histories["records"],site_reviews=reviews)
+    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts,histories=histories["records"],
+                         site_reviews=reviews,register_notices=notices)
     write_candidate(args.output,sites,stats,sub["metadata"]["sources"],[*extra_inputs(),{
         "publisher":emodnet["attribution"],"licence":emodnet["licence"],"sha256":digest,"url":"../sources/"+surveyfile.name},{
         "publisher":primary["attribution"],"licence":primary["licence"],"sha256":primarydigest,"url":"../sources/"+primaryfile.name},{

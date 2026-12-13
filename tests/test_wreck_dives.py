@@ -114,7 +114,8 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(len([s for s in sites if s.get("position")]),2)
 
     def test_wreck_observation_and_context_do_not_depend_on_any_cargo_class(self):
-        for tags in ({},{"wreck:cargo":"unknown"},{"wreck:cargo":"pottery"},{"wreck:cargo":"coal"}):
+        for tags in ({},{"wreck:cargo":""},{"wreck:cargo":"pottery"},{"wreck:cargo":"coal; ammunition"},
+                     {"wreck:cargo":"position withheld; on land","wreck:cargo:planned":"report area centroid"}):
             with self.subTest(tags=tags):
                 row = feature(1,**tags)
                 site, = candidate([],[row],histories={"node/1":"https://example.invalid/history"})[0]
@@ -157,7 +158,17 @@ class PublicationTest(unittest.TestCase):
                         depth_method="found by multi-beam",surveying_details="Hull surveyed",cargo="grain",
                         circumstances_of_loss="",general_comments="",markers="",position_method="GPS",
                         horizontal_datum="WGD 2",latitude="2 30 N",longitude="1 30 E")
-        self.assertEqual(evaluate(row,[register])[1]["hullDetection"],"found by multi-beam")
+        expected = evaluate(row,[register])
+        self.assertEqual(expected[1]["hullDetection"],"found by multi-beam")
+        no_manifest = {k:v for k,v in register.items() if k != "cargo"}
+        for manifest in ({},{"cargo":""},{"cargo":"glassware"},{"cargo":"grain, military supplies"},
+                         {"cargo":"ammunition, position withheld, centroid"}):
+            with self.subTest(manifest=manifest):
+                source = {**no_manifest,**manifest}
+                self.assertEqual(evaluate(row,[source]),expected)
+                self.assertEqual(evaluate(row,[dict(source,general_comments="Position withheld")]),
+                                 ("publisher position withholding",None))
+                self.assertIsNone(evaluate(row,[dict(source,surveying_details="Divers found live ordnance on the wreck.")])[1])
         self.assertIsNotNone(evaluate(dict(row,name="Radiation"),[dict(register,name="RADIATION")])[1])
         for change in (dict(last_sensor="",depth_method=""),dict(type="buoy"),dict(limits="area"),
                        dict(longitude="1 20 E"),dict(horizontal_datum="unknown"),dict(date_sunk="1910"),
@@ -171,6 +182,31 @@ class PublicationTest(unittest.TestCase):
         for change in (dict(surveying_details=later+negative),dict(general_comments="Position withheld"),
                        dict(surveying_details=negative.replace("1990","2021")+later)):
             self.assertIsNone(evaluate(row,[dict(found,**change)])[1])
+
+    def test_same_casualty_notices_precede_alternate_geometry(self):
+        u = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))
+        row = dict(wreck_id="a",date_sunk="19000201",flag="XX",surveying_details="",markers="",
+                   general_comments="",circumstances_of_loss="Was carrying coal.")
+        other = dict(row,wreck_id="b",surveying_details="Divers found live ordnance at the site. Position withheld.")
+        notices = set(u["other_notices"](row,[row,other]))
+        self.assertEqual(notices,{"publisher position withholding","survey reports hazardous material"})
+        self.assertEqual(set(u["other_notices"](row,[dict(other,date_sunk="19000930")])),
+                         {"related register survey needs review"})
+        self.assertEqual(set(u["other_notices"](row,[dict(other,flag="YY")])),set())
+        raw = dict(name="Fixture",country_code="XX",types=["wreck"],source="ukho",trust="verified",
+                   source_ref="https://example.invalid/register",id="private-record")
+        with patch.dict(catalogue.__globals__,source_point=lambda r:self.fail("read protected geometry")):
+            site, = catalogue({"sites":[raw]},[],geometry=({}, {}, {}),surveys={raw["id"]:{"surveyEvidence":"diver sighting"}},
+                              contexts={},register_notices={raw["id"]:notices})[0]
+        self.assertEqual(site["publicationHolds"],["DiveAtlas safety screen","publisher position withholding"])
+        self.assertNotRegex(json.dumps(site),"private-record|example.invalid")
+
+    def test_voyage_description_is_not_a_post_loss_survey(self):
+        review = build["historical_review_text"]
+        self.assertNotIn("ammunition",review("The wreck was carrying ammunition when it sank."))
+        for observation in ("Divers found a cargo of ammunition.", "A survey found material still present.",
+                            "Carrying out a pipeline survey."):
+            self.assertEqual(review(observation),observation)
 
 
 if __name__ == "__main__":

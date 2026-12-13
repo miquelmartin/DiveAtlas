@@ -1,7 +1,7 @@
 """Reconcile the pinned open catalogue against UKHO's original register.
 
-The archive is processed in memory. Emit only evidence for accepted points and
-aggregate decisions. Never export the register's coordinates or survey narratives.
+The archive is processed in memory. The builder compares accepted evidence
+against its reviewed projection; the standalone command exports only counts.
 """
 import argparse
 import csv
@@ -22,16 +22,45 @@ DIGEST = "9d02a418f08582dbd9eabd0b8821ec8a877649dfeb9c8a93f514491a01fa04cf"
 COMPARISON = "c97dd211cd60cd7ccc5a5e92b8f8c20e479a7f0ef0d17c2c757d1ef1cd096bf2"
 SENSORS = {"acoustic sensor","diver sighting","video sensor"}
 DETECTION = {"found by multi-beam","found by side scan sonar","found by echo-sounder","found by diver"}
-CARGO = set("coal|grain|timber|iron ore|cement|slate|wheat|salt|bricks|ballast|in ballast|ballast only|barley|"
-            "oats|flour|stone|wood|lumber|rice|sugar|sand|clay|maize|empty|ore|minerals|fish|foodstuffs: solid|"
-            "coke|construction materials|wood: unprocessed and products|clay products|metal: concentrate and products|"
-            "ferrous elements and ores: unrefined and refined|natural fibres and materials in general: unprocessed and products".split("|"))
-UNRESOLVED = re.compile(r"\b(?:ux[ob]|ammun\w*|muniti\w*|explosives?|ordnance|armament|weapons?|warheads?|"
+SITE_CAUTION = re.compile(r"\b(?:ux[ob]|ammun\w*|muniti\w*|explosives?|ordnance|armament|weapons?|warheads?|"
                         r"depth charges?|minefield|dump(?:ing)? ground|unexploded|toxic|radioactive|chemical|"
-                        r"military (?:base|facility)|pipeline|cables?|firing range|"
-                        r"(?:cargo|carrying|loaded with) (?:bombs?|shells?|mines?|torpedoes)|bombs|torpedoes|"
-                        r"not (?:located|found|detected|a wreck)|disproved|(?:wreck|hull) (?:has been |was )?(?:removed|raised)|"
+                        r"military (?:base|facility)|pipeline|cables?|firing range|bombs|torpedoes)\b",re.I)
+UNRESOLVED = re.compile(r"\b(?:not (?:located|found|detected|a wreck)|disproved|(?:wreck|hull) (?:has been |was )?(?:removed|raised)|"
                         r"reported area|search area|centre of (?:an? |the )?area|centroid)\b",re.I)
+
+def site_notices(r):
+    history = "\n".join((r["surveying_details"],r["general_comments"],r["markers"]))
+    notices = set()
+    if B["WITHHOLDING"].search(history+"\n"+r["circumstances_of_loss"]):
+        notices.add("publisher position withholding")
+    # These are observations at the site, not descriptions of the voyage.
+    # Geological shell and a hull's shell plating are not ammunition.
+    sediment = r"(?:sand|mud|gravel|chalk|rock|clay|shingle|silt|pebbles?|stones?)"
+    neutral = rf"\b(?:broken|sea|marine) shells?\b|\bshell (?:plating|plates?|expansion|grit)\b|" \
+              rf"\b{sediment}[\s,/&+-]+(?:(?:and|with|some|fine|broken) )*shells?\b|" \
+              rf"\bshells?[\s,/&+-]+(?:and )?{sediment}\b|" \
+              r"\b(?:empty|spent) shell (?:cases?|casings?)\b|\btorpedo (?:tubes?|boats?|hatch|hits?|damage|explosion)\b|" \
+              r"\b(?:bomb|shell) (?:explosion )?damage\b|\b(?:hit|struck|damaged) by (?:a |the )?torpedo\b|" \
+              r"\bdispersed by gunpowder\b|\bphosphor bronze\b|\b(?:protection|protected \w+|preservation) ordinance\b"
+    notes = re.sub(neutral," ",B["historical_review_text"](history),flags=re.I)
+    # Past clearance work is not evidence that material is still present.
+    # Keep an unresolved survey observation separate from an affirmative finding.
+    material = r"(?:ammo|ammunition|cordite|projectiles?|ordnance|warheads?|white phosphorus)"
+    for clause in re.split(r"[;\n]|\.(?!\d)",notes):
+        if not re.search(r"\b(?:ammo|ammunition|ordnance|cordite|gunpowder|ordinance|bombs?|shells?|torpedo(?:es)?|"
+                         r"live rounds?|detonators?|projectiles?|warheads?|white phosphorus|radioactive|ux[ob]|"
+                         r"explosives|munitions?|minefield|depth charges?|unexploded|"
+                         r"(?:hazardous|dangerous) (?:material|substances?)|(?:bomb|mine|ordnance) disposal|"
+                         r"disposal (?:unit|team|operation))\b",clause,re.I):
+            continue
+        if (not re.search(r"\b(?:removed|cleared|recovered|disposed|no|not)\b",clause,re.I)
+                and re.search(rf"\b(?:live|unexploded)\s+(?:[\w-]+\s+){{0,2}}(?:shells?|rounds?|ordnance|munitions?|bombs?|torpedoes)\b|"
+                              rf"\b{material}\b[^.;\n]{{0,65}}\b(?:found|seen|present|remains?)\b|"
+                              rf"\b(?:found|observed|identified)\b[^.;\n]{{0,65}}\b{material}\b",clause,re.I)):
+            notices.add("survey reports hazardous material")
+        else:
+            notices.add("survey material needs interpretation")
+    return notices
 
 
 def degrees(value):
@@ -73,13 +102,46 @@ def reviewed_survey(r):
     return history,False
 
 
-def evaluate(catalog, matches):
+def identity_matches(catalog, matches):
     # The archive contains a few duplicate keys. Resolve only by matching the
     # original vessel identity and site semantics, not by proximity.
     year = re.search(r"\blost (\d{4})\b",catalog.get("description",""),re.I)
     vessel = catalog.get("description","").split(",")[0].strip().casefold()
-    matches = [r for r in matches if r["name"].strip().casefold()==catalog["name"].strip().casefold()
-               and vessel and r["type"].strip().casefold()==vessel and (not year or r["date_sunk"][:4]==year[1])]
+    return [r for r in matches if r["name"].strip().casefold()==catalog["name"].strip().casefold()
+            and vessel and r["type"].strip().casefold()==vessel and (not year or r["date_sunk"][:4]==year[1])]
+
+
+def casualty_key(name,year,vessel):
+    name = B["norm"](name)
+    if name and not B["GENERIC"].fullmatch(name) and vessel and re.fullmatch(r"(?:1[4-9]|20)\d{2}",year):
+        return name,year,vessel.casefold()
+
+
+def other_notices(row, reports):
+    for other in reports:
+        if other["wreck_id"] == row["wreck_id"] or (row["flag"] and other["flag"] and row["flag"] != other["flag"]):
+            continue
+        warnings = site_notices(other)
+        notes = survey_text(other["surveying_details"],other)
+        if not warnings and (SITE_CAUTION.search(notes) or B["SENSITIVE"].search(notes)):
+            yield "related register survey needs review"
+        if warnings:
+            if row["date_sunk"] == other["date_sunk"]:
+                yield from warnings
+            else:
+                # The year and class agree, but a different reported date is
+                # not enough to assign another casualty's warning as fact.
+                yield "related register survey needs review"
+
+
+def survey_text(survey,row):
+    notes = "\n".join((survey,row["general_comments"],row["markers"]))
+    # A cable may be a distance or part of the wreck's own anchors.
+    return re.sub(r"\b\d+(?:[.,]\d+)? cables? (?=[NESW]{1,3} of\b)|\banchors?,? with cable\b"," ",notes,flags=re.I)
+
+
+def evaluate(catalog, rows):
+    matches = identity_matches(catalog,rows)
     if len(matches)!=1:
         return "identity needs review",None
     r, = matches
@@ -92,30 +154,19 @@ def evaluate(catalog, matches):
     measured = next((v.strip() for v in r["depth_method"].split(",") if v.strip() in DETECTION),None)
     if not (sensor or measured):
         return "no direct hull detection in structured fields",None
+    notices = site_notices(r)
+    for reason in ("publisher position withholding","survey reports hazardous material","survey material needs interpretation"):
+        if reason in notices:
+            return reason,None
     survey,redetected = reviewed_survey(r)
-    notes = " ".join([survey,*(r[k] for k in ("cargo","type","circumstances_of_loss","general_comments","markers"))])
-    # A cable can be a unit of distance or part of the wreck's own anchors.
-    # Strip only those phrases; another infrastructure reference still counts.
-    notes = re.sub(r"\b\d+(?:[.,]\d+)? cables? (?=[NESW]{1,3} of\b)|\banchors?,? with cable\b", " ",notes,flags=re.I)
-    identification = notes+" "+r["name"]
-    if (UNRESOLVED.search(notes) or B["WITHHOLDING"].search(identification) or B["SENSITIVE"].search(notes)
+    notes = survey_text(survey,r)
+    identification = " ".join((notes,r["name"],r["type"],r["circumstances_of_loss"]))
+    cautions = " ".join((B["historical_review_text"](notes),r["type"],B["historical_review_text"](r["circumstances_of_loss"])))
+    if (UNRESOLVED.search(identification) or B["WITHHOLDING"].search(identification)
+            or SITE_CAUTION.search(cautions) or B["SENSITIVE"].search(cautions)
+            or B["source_concern"]({"description":r["circumstances_of_loss"]},{})
             or B["UNCERTAIN"].search(identification) or re.search(r"\b(?:withheld|redacted|suppressed|not for publication)\b",identification,re.I)):
         return "survey narrative needs individual review",None
-    cargo = {s.strip() for s in r["cargo"].casefold().split(",")} - {""}
-    fishing = (r["type"].casefold() in {"fishing vessel","trawler","stern trawler","beam trawler"} and
-               re.search(r"\b(?:fishing (?:grounds|trip|gear|nets?)|while fishing|catch of|trawling|fish hold)\b",notes,re.I))
-    passenger = re.search(r"\b(?:on (?:a |her )?passenger (?:voyage|service)|carrying \d+ passengers)\b",
-                          r["circumstances_of_loss"],re.I)
-    # A positively identified, measured fishing hull need not have a cargo
-    # manifest. Require evidence in the primary survey, not just its class.
-    measured_fishing_hull = (r["type"] in {"fishing vessel","trawler","beam trawler","stern trawler"}
-                             and r["last_sensor"] in SENSORS and measured
-                             and all(re.fullmatch(r"\d+(?:\.\d+)?",r.get(k,"")) and float(r[k])>0
-                                     for k in ("sonar_length","sonar_width"))
-                             and re.search(r"\b(?:identified as|identification confirmed|positively identified)\b",
-                                           r["surveying_details"],re.I))
-    if not (cargo and cargo<=CARGO or not cargo and (fishing or passenger or measured_fishing_hull)):
-        return "cargo or site context needs review",None
     if B["NONWRECK"].fullmatch(r["type"]) or not r["type"]:
         return "vessel identity not established",None
     if not r["position_method"].strip() or r["horizontal_datum"]!="WGD 2" or not r["surveying_details"].strip():
@@ -128,7 +179,6 @@ def evaluate(catalog, matches):
     result = {"surveyEvidence":sensor or measured,"vesselType":r["type"],"positionMethod":r["position_method"]}
     if measured: result["hullDetection"] = measured
     if redetected: result["redetectedAfterSearch"] = True
-    if cargo: result["recordedCargo"] = r["cargo"]
     if re.search(r"\b(?:possibly|probably|presumed|identity (?:unknown|uncertain|unconfirmed))\b",identification,re.I):
         result["uncertainIdentification"] = True
     return "matched observed hull", result
@@ -142,16 +192,30 @@ def reconcile(snapshot, previously_lost):
         data = resp.read()
     if hashlib.sha256(data).hexdigest()!=DIGEST:
         raise ValueError("UKHO archive changed; review the new release")
-    grouped = defaultdict(list)
+    grouped,related = defaultdict(list),defaultdict(list)
+    wanted = {casualty_key(r["name"],m[1],r["description"].split(",")[0]) for r in records.values()
+              if (m:=re.search(r"\blost (\d{4})\b",r.get("description",""),re.I))} - {None}
     with zipfile.ZipFile(io.BytesIO(data)) as archive, archive.open("Wrecks.txt") as f:
         csv.field_size_limit(2**30)
         reader = csv.DictReader(io.TextIOWrapper(f,encoding="utf-8-sig",newline=""),delimiter="\t")
         for r in reader:
             key = "ukho_"+r["wreck_id"]
             if key in records: grouped[key].append(r)
-    admitted,counts,prior = {},Counter(),Counter()
+            casualty = casualty_key(r["name"],r["date_sunk"][:4],r["type"])
+            if casualty in wanted: related[casualty].append(r)
+    admitted,counts,prior,notices = {},Counter(),Counter(),{}
     for key,catalog in records.items():
-        decision,ref = evaluate(catalog,grouped[key])
+        matches = grouped[key]
+        decision,ref = evaluate(catalog,matches)
+        matched = identity_matches(catalog,matches)
+        warnings = set().union(*(site_notices(row) for row in matched))
+        for row in matched:
+            casualty = casualty_key(row["name"],row["date_sunk"][:4],row["type"])
+            warnings.update(other_notices(row,related.get(casualty,())))
+        if warnings:
+            notices[key] = warnings
+            if ref:
+                decision,ref = "related register survey needs review",None
         counts[decision]+=1
         if key in previously_lost: prior[decision]+=1
         if ref:
@@ -161,7 +225,7 @@ def reconcile(snapshot, previously_lost):
     return {"licence":"OGL-UK-3.0","attribution":"Contains UK Hydrographic Office information licensed under the Open Government Licence v3.0.",
             "source":ITEM,"archiveSha256":DIGEST,"submersionSha256":B["SUB"],
             "comparisonEdition":COMPARISON,"formerRegisterPinDecisions":dict(sorted(prior.items())),
-            "allRegisterDecisions":dict(sorted(counts.items())),"records":dict(sorted(admitted.items()))}
+            "allRegisterDecisions":dict(sorted(counts.items())),"records":dict(sorted(admitted.items()))},notices
 
 
 if __name__=="__main__":
@@ -177,7 +241,10 @@ if __name__=="__main__":
     old = {s["id"] for s in json.loads((B["ROOT"]/"wrecks.json").read_bytes())["sites"] if s.get("position")}
     current = {s["id"] for s in json.loads(baseline)["sites"] if s.get("position")}
     prior = {k for k in old-current if k.startswith("ukho_")}
-    result = reconcile(args.snapshot.read_bytes(),prior)
+    result,_ = reconcile(args.snapshot.read_bytes(),prior)
+    # A register ID is itself a locator. During this edition review, export
+    # aggregate decisions, not a lookup list for newly eligible records.
+    result.pop("records")
     with args.output.open("x",encoding="utf-8",newline="\n") as out:
         out.write(json.dumps(result,ensure_ascii=False,separators=(",",":"))+"\n")
     print(result["allRegisterDecisions"],result["formerRegisterPinDecisions"])
