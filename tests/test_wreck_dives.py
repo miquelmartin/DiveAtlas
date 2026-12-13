@@ -1,4 +1,3 @@
-import hashlib
 import json
 import runpy
 import unittest
@@ -18,7 +17,9 @@ def feature(i, **tags):
 
 
 def candidate(sub, guide, **kwargs):
-    return catalogue({"sites":sub}, guide, geometry=({}, {}, {}),surveys={},contexts={},**kwargs)
+    options = dict(observe_register=lambda k:("no direct hull detection in structured fields",None),
+                   observations=[],register_notices={},wikidata_sites=set(),wikidata_points=set(),inventory_sites={})
+    return catalogue({"sites":sub}, guide, **(options|kwargs))
 
 
 class PublicationTest(unittest.TestCase):
@@ -39,7 +40,7 @@ class PublicationTest(unittest.TestCase):
                       status="excluded",reason="access=private in OpenStreetMap")
         twin = dict(source="osm",source_ref=vessel["osm_url"],id="osm_node_1",name=vessel["name"],
                     types=["artificial_reef","wreck"],country_code="XX",trust="verified",lon=1.1351,lat=2.1251)
-        sites, _ = candidate([twin],[vessel],histories={"node/1":"https://example.invalid/history"})
+        sites, _ = candidate([twin],[vessel])
         site, = sites
         self.assertEqual(site["positionSource"],"node/1")
         self.assertEqual(site["position"],[vessel["lon"],vessel["lat"]])
@@ -66,7 +67,7 @@ class PublicationTest(unittest.TestCase):
     def test_names_history_and_generic_warnings_are_not_site_hazards(self):
         row = dict(feature(1,hazard="yes",description="Also known as Depth Charge Wreck",
                            **{"wreck:cargo":"torpedoes","note":"No unexploded ordnance remains."}),name="Radiation")
-        vessel, = candidate([],[row],histories={"node/1":"https://example.invalid/history"})[0]
+        vessel, = candidate([],[row])[0]
         self.assertIn("position",vessel)
         self.assertNotIn("publicationHolds",vessel)
         tank = feature(2,military="tank")
@@ -84,30 +85,30 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(site["publicationHolds"],["DiveAtlas safety screen"])
             self.assertTrue(site["siteConcernEvidence"])
         row = feature(1)
-        review = dict(name=row["name"],country="XX",shape="node",citation="Independent inspection",
-                      finding="Residual concern is being assessed.",status="under review")
+        review = dict(subjectName=row["name"],jurisdiction="XX",scope="individual site",publisher="Archive",
+                      title="Survey",reportedBy="Survey team",publicationDate="2025-01-01",
+                      finding="condition under investigation")
         other = dict(feature(2),name=row["name"],iso2="YY")
-        sites,_ = candidate([],[row,other],histories={"node/2":"https://example.invalid/history"},site_reviews=[review])
+        sites,_ = candidate([],[row,other],observations=[review])
         by_country = {s["country"]:s for s in sites}
         self.assertEqual(by_country["XX"]["publicationHolds"],["site-specific hazard under review"])
         self.assertNotIn("position",by_country["XX"])
         self.assertIn("position",by_country["YY"])
-        with self.assertRaisesRegex(ValueError,"ambiguous"):
-            candidate([],[row,dict(other,iso2="XX")],site_reviews=[review])
+        ambiguous,_ = candidate([],[row,dict(other,iso2="XX")],observations=[review])
+        self.assertTrue(all(r["publicationHolds"]==["source condition identity unresolved"] for r in ambiguous))
 
     def test_marker_or_report_area_is_not_a_site_even_if_reviewed(self):
         for row in [feature(1, **{"seamark:type":"mooring_buoy"}),feature(1, **{"scuba_diving:entry_point":"yes"}),
-                    dict(feature(1),osm_url="https://www.openstreetmap.org/way/1"),
-                    dict(feature(1),description="report area centroid")]:
+                    dict(feature(1),osm_url="https://www.openstreetmap.org/way/1",osm_type="way"),
+                    dict(feature(1),reason="report area")]:
             with self.subTest(row=row):
-                oid = row["osm_url"].split(".org/")[1]
-                sites,_=catalogue({"sites":[]},[row],geometry=({}, {}, {}),surveys={},contexts={oid:{"publication":"site"}})
+                sites,_=candidate([],[row])
                 self.assertNotIn("position",sites[0])
 
     def test_usable_point_survives_an_uncertain_identity_not_a_withdrawn_location(self):
         row = dict(feature(2, **{"wreck:cargo":"coal"}),description="Uncertain identity")
-        other = dict(feature(3, **{"wreck:cargo":"coal"}),description="Wreck withdrawn")
-        result,_ = candidate([],[row,other],histories={f"node/{i}":"https://example.invalid/history" for i in (2,3)})
+        other = dict(feature(3, **{"wreck:cargo":"coal"}),location_status="withdrawn")
+        result,_ = candidate([],[row,other])
         by_name = {s["name"]:s for s in result}
         self.assertIn("identityNote",by_name[row["name"]])
         self.assertIn("position",by_name[row["name"]])
@@ -116,7 +117,7 @@ class PublicationTest(unittest.TestCase):
     def test_unrelated_nearby_hulls_do_not_merge_on_name_and_distance(self):
         rows = [dict(feature(i, **{"wreck:cargo":"coal"}),name="Common Name") for i in [3,4]]
         rows[1]["lon"] = rows[0]["lon"]+.0001
-        sites,_ = candidate([],rows,histories={f"node/{i}":"https://example.invalid/history" for i in (3,4)})
+        sites,_ = candidate([],rows)
         self.assertEqual(len([s for s in sites if s.get("position")]),2)
 
     def test_wreck_observation_and_context_do_not_depend_on_any_cargo_class(self):
@@ -124,15 +125,13 @@ class PublicationTest(unittest.TestCase):
                      {"wreck:cargo":"position withheld; on land","wreck:cargo:planned":"report area centroid"}):
             with self.subTest(tags=tags):
                 row = feature(1,**tags)
-                site, = candidate([],[row],histories={"node/1":"https://example.invalid/history"})[0]
+                site, = candidate([],[row])[0]
                 self.assertEqual(site["position"],[row["lon"],row["lat"]])
-                unresolved, = candidate([],[row])[0]
-                self.assertEqual(unresolved["positionStatus"],"independent site context unresolved")
                 assessed, = candidate([],[feature(1,**tags,**{"scuba_diving:dangers:explosives":"no"})])[0]
-                self.assertNotIn("position",assessed)
+                self.assertEqual(assessed["position"],site["position"])
         for changes,reason in [(dict(lat=float("nan")),"invalid source coordinate"),
                                (dict(description="coordinates withheld; unexploded munitions"),"not published")]:
-            sites,stats = candidate([],[dict(feature(1),**changes)],histories={"node/1":"https://example.invalid/history"})
+            sites,stats = candidate([],[dict(feature(1),**changes)])
             site, = sites
             self.assertNotIn("position",site)
             self.assertEqual(site["positionStatus"],reason)
@@ -141,18 +140,16 @@ class PublicationTest(unittest.TestCase):
         row = dict(feature(1),reason="on land (inland, not in a mapped lake)",status="excluded")
         twin = dict(source="osm",source_ref=row["osm_url"],name=row["name"],id="osm_node_1",types=["wreck"],
                     trust="verified",country_code="XX",lat=1,lon=2)
-        site, = candidate([twin],[row],histories={"node/1":"https://example.invalid/history"})[0]
+        site, = candidate([twin],[row])[0]
         self.assertEqual(site["positionStatus"],"source point is not a wreck site")
 
     def test_previously_mapped_register_report_is_not_a_survey(self):
         row = dict(id="ukho_1", source="ukho",name="Fixture",country_code="XX",types=["wreck"],lon=3.25,lat=4.5,
                    kind="register",trust="verified",source_ref="https://example.invalid/register")
-        key = ("submersion",row["id"])
-        geom = ({key:[1.125,2.125]}, {key:"old-pin"}, {key:{"id":row["id"],"surveyEvidence":"archived report"}})
-        result,_ = catalogue({"sites":[row]},[],geometry=geom,surveys={},contexts={})
+        result,_ = candidate([row],[])
         self.assertNotIn("position",result[0])
-        self.assertEqual(result[0]["positionStatus"],"register position not verified for publication")
-        result,_ = catalogue({"sites":[row]},[],geometry=geom,surveys={row["id"]:{"surveyEvidence":"diver sighting"}},contexts={})
+        self.assertEqual(result[0]["positionStatus"],"no direct hull detection in structured fields")
+        result,_ = candidate([row],[],observe_register=lambda k:("matched observed hull",{"surveyEvidence":"diver sighting"}))
         self.assertEqual(result[0]["position"],[row["lon"],row["lat"]])
 
     def test_primary_register_requires_a_matching_site_not_just_a_fix_or_historical_report(self):
@@ -177,17 +174,29 @@ class PublicationTest(unittest.TestCase):
                 self.assertIsNone(evaluate(row,[dict(source,surveying_details="Divers found live ordnance on the wreck.")])[1])
         self.assertIsNotNone(evaluate(dict(row,name="Radiation"),[dict(register,name="RADIATION")])[1])
         for change in (dict(last_sensor="",depth_method=""),dict(type="buoy"),dict(limits="area"),
-                       dict(longitude="1 20 E"),dict(horizontal_datum="unknown"),dict(date_sunk="1910"),
+                       dict(longitude="1 20 E"),dict(horizontal_datum="unknown"),
                        dict(surveying_details="Not located"),dict(general_comments="Position withheld")):
             with self.subTest(change=change):
                 self.assertIsNone(evaluate(row,[dict(register,**change)])[1])
         negative = "1.1.1990 Not found."
-        later = " 2.1.2020 Wreck located by survey."
+        later = " 2.1.2020 Relevé du navire."
         found = dict(register,last_detection_year="20200102",surveying_details=negative+later)
         self.assertTrue(evaluate(row,[found])[1]["redetectedAfterSearch"])
         for change in (dict(surveying_details=later+negative),dict(general_comments="Position withheld"),
                        dict(surveying_details=negative.replace("1990","2021")+later)):
             self.assertIsNone(evaluate(row,[dict(found,**change)])[1])
+
+    def test_confirmed_fix_does_not_resolve_a_mixed_survey_condition(self):
+        u = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))
+        row = dict(surveying_details="2.1.2020 Survey complete.",general_comments="",markers="",
+                   circumstances_of_loss="Was carrying ammunition.",last_sensor="acoustic sensor",last_detection_year="20200102")
+        statements = [("",set()),("Divers found live ordnance.",{"survey reports hazardous material"}),
+                      ("The hold still contains ammunition.",{"survey reports hazardous material"}),
+                      ("Possibly ammunition; disposition not recorded.",{"survey material needs interpretation"})]
+        for text,expected in statements:
+            report = dict(row,surveying_details=row["surveying_details"]+" "+text)
+            self.assertTrue(u["current_survey"](report)[0])
+            self.assertEqual(u["site_notices"](report),expected)
 
     def test_same_casualty_notices_precede_alternate_geometry(self):
         u = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))
@@ -202,8 +211,8 @@ class PublicationTest(unittest.TestCase):
         raw = dict(name="Fixture",country_code="XX",types=["wreck"],source="ukho",trust="verified",
                    source_ref="https://example.invalid/register",id="private-record")
         with patch.dict(catalogue.__globals__,source_point=lambda r:self.fail("read protected geometry")):
-            site, = catalogue({"sites":[raw]},[],geometry=({}, {}, {}),surveys={raw["id"]:{"surveyEvidence":"diver sighting"}},
-                              contexts={},register_notices={raw["id"]:notices})[0]
+            site, = candidate([raw],[],observe_register=lambda k:self.fail("read protected survey"),
+                              register_notices={raw["id"]:notices})[0]
         self.assertEqual(site["publicationHolds"],["DiveAtlas safety screen","publisher position withholding"])
         self.assertNotRegex(json.dumps(site),"private-record|example.invalid")
 
@@ -214,23 +223,54 @@ class PublicationTest(unittest.TestCase):
                             "Carrying out a pipeline survey."):
             self.assertEqual(review(observation),observation)
 
-    def test_partial_edition_does_not_publish_pending_or_non_site_observations(self):
-        observations = {"accepted":{"surveyEvidence":"acoustic sensor"},"open":{},"land":{}}
-        verified = {"allRegisterDecisions":{"matched observed hull":3},"records":observations}
-        review = {"observedEvidenceSha256":hashlib.sha256(json.dumps(observations,sort_keys=True,separators=(",",":")).encode()).hexdigest(),
-                  "pendingIndividualReviews":1,"notSitePoints":1}
-        primary = {**verified,"records":{"accepted":observations["accepted"]},"spatialReview":review,"source":"https://example.invalid"}
-        common = dict(name="Fixture",country_code="XX",types=["wreck"],source="ukho",trust="verified",
-                      source_ref="https://example.invalid/register",lon=1.5,lat=2.5)
-        sub = {"sites":[dict(common,id=k,water="land" if k=="land" else "ocean") for k in observations]}
-        notices = {}
-        surveys = build["reviewed_register"](verified,primary,notices,sub)
-        sites,_ = catalogue(sub,[],geometry=({}, {}, {}),surveys=surveys,contexts={},register_notices=notices)
-        self.assertEqual({s["id"] for s in sites if "position" in s},{"accepted"})
-        self.assertEqual({s["positionStatus"] for s in sites if "position" not in s},
-                         {"individual site review pending","source point is not a wreck site"})
-        with self.assertRaisesRegex(ValueError,"Unaccounted"):
-            build["reviewed_register"](verified,{**primary,"spatialReview":{**review,"pendingIndividualReviews":0}}, {},sub)
+    def test_history_is_not_a_site_decision(self):
+        row = dict(feature(1),description="The search area contained a buoy; another wreck was raised.")
+        site, = candidate([],[row])[0]
+        self.assertEqual(site["position"],[row["lon"],row["lat"]])
+        row = dict(row,description="The site contains live ordnance that has not been cleared.")
+        with patch.dict(catalogue.__globals__,source_point=lambda r:self.fail("read protected observation")):
+            site, = candidate([],[row])[0]
+        self.assertNotIn("position",site)
+
+    def test_explicit_survey_condition_cannot_escape_through_an_alternate_name_or_listing(self):
+        notice = dict(feature(1),reason="coordinates withheld")
+        aliases = dict(feature(2,alt_name=notice["name"]),name="Alias")
+        alternate = dict(feature(3),name="Alternate",duplicate_of="listing:osm:node/2")
+        with patch.dict(catalogue.__globals__,source_point=lambda r:self.fail("read protected geometry")):
+            sites,_ = candidate([],[alternate,aliases,notice])
+        self.assertEqual(len(sites),3)
+        self.assertFalse(any("position" in s for s in sites))
+        self.assertNotIn("node/",json.dumps(sites))
+
+    def test_optional_full_loss_date_can_reconcile_independent_feature_reports(self):
+        a = dict(feature(1,**{"wreck:date_sunk":"1928-06-07"}),name="SS Fixture")
+        b = dict(feature(2,wikidata="Q123",**{"wreck:date_sunk":"7 June 1928"}),name="Wreck of Fixture")
+        site, = candidate([],[a,b])[0]
+        self.assertEqual(site["positionSource"],"node/2")
+        self.assertIn("positionNote",site)
+        separate,_ = candidate([],[a,dict(b,tags_json=json.dumps({"historic":"wreck","wreck:date_sunk":"1929-06-07"}))])
+        self.assertEqual(len(separate),2)
+
+    def test_primary_point_scope_without_history_and_no_substitute_for_a_withdrawn_statement(self):
+        raw = dict(source="wikidata",id="wikidata_Q123",name="Fixture",country_code="XX",trust="verified",
+                   source_ref="https://example.invalid/entity",lat=1,lon=2)
+        accepted, = candidate([raw],[],wikidata_sites={"Q123"},wikidata_points={"Q123"})[0]
+        self.assertEqual(accepted["position"],[2,1])
+        self.assertEqual(accepted["types"],["wreck"])
+        with patch.dict(catalogue.__globals__,source_point=lambda r:self.fail("read obsolete statement")):
+            uncertain, = candidate([raw],[],wikidata_sites={"Q123"})[0]
+        self.assertNotIn("position",uncertain)
+
+    def test_inventory_identity_is_not_enough_when_the_attributed_fix_disagrees(self):
+        row = dict(source="nms_ie",id="inventory-row",name="Fixture",country_code="XX",trust="verified",
+                   kind="register",types=["wreck"],source_ref="https://example.invalid/inventory",lat=1,lon=2)
+        def result(coords):
+            return candidate([row],[],inventory_sites={row["id"]:(coords,"approximate inventory centre")})[0][0]
+        self.assertEqual(result(("2.0","1.0"))["position"],[2,1])
+        self.assertEqual(result(("2.1","1.0"))["positionStatus"],"catalogue and observed position disagree")
+        mapped = dict(row,source="research",kind="site",position_from="map")
+        approx, = candidate([mapped],[])[0]
+        self.assertIn("read from publisher map",approx["sources"][0]["featureRole"])
 
 
 if __name__ == "__main__":

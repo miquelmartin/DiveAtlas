@@ -367,8 +367,8 @@ def compare_placements(sub,baseline,external_condition=lambda r:False):
             "additional":len(eligible-old),"formerWithoutRole":len(old-eligible)}
 
 
-def review(snapshot, guide_file):
-    observation_bytes = SOURCE_NOTICE.read_bytes().replace(b"\r\n",b"\n")
+def review(snapshot, guide_file, conditions=SOURCE_NOTICE):
+    observation_bytes = conditions.read_bytes().replace(b"\r\n",b"\n")
     observations = json.loads(observation_bytes)
     token = token_function()
     subjects = {claim[0] for o in observations if (claim:=observation_claim(o,token))}

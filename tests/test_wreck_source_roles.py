@@ -120,8 +120,8 @@ class SourceRoles(unittest.TestCase):
     def test_revised_review_cannot_write_spatial_artifacts(self):
         build = A["B"]
         with patch.object(Path,"mkdir",side_effect=AssertionError("created output before validation")):
-            with self.assertRaisesRegex(ValueError,"exact v11 reproduction"):
-                build["write_candidate"](Path("unwritten"),[],{},[])
+            with self.assertRaisesRegex(ValueError,"verified edition"):
+                build["write_candidate"](Path("unwritten"),{"sites":[]},{})
 
     def test_inventory_placement_role_is_not_inferred_from_reef_name_or_loss_history(self):
         base = dict(id="placement",source="fwc",types=["wreck"],lat=1,lon=2,name="Ship Reef")
