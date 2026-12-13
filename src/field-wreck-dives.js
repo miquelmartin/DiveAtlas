@@ -2,8 +2,9 @@ import { Popup } from "../vendor/maplibre-gl.mjs";
 import { sharedCache } from "./field-bathymetry.js";
 import { loadChartJson, visibleTiles } from "./field-chart-tiles.js";
 import { groupWrecks, wreckSymbolWidth } from "./field-wreck-groups.js";
+import { WRECK_EDITION } from "./config.js";
 
-const root = new URL("../chart/wreck-dives/v4-20261211/", import.meta.url);
+const root = new URL(`../chart/wreck-dives/${WRECK_EDITION}/`, import.meta.url);
 const id = "wreck-dives";
 const layers = ["wreck-dive-pin", "wreck-dive-name", "wreck-group-count"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });
@@ -100,11 +101,19 @@ function wreckDetails(p, standalone = true) {
   }
   const note = document.createElement("div");
   note.textContent = "Approximate published wreck position. Not an entry point or evidence of access or dive suitability.";
-  if (p.sources.some(s => s.lineage === "osm" && p.sources.some(r => r.catalog === "scubaGuide" && r.url === s.url)))
+  if (p.sources.some(s => s.catalog === "submersion" && s.lineage === "osm" && p.sources.some(r => r.catalog === "scubaGuide" && r.url === s.url)))
     note.append(" Both catalogues reference the same OpenStreetMap object.");
+  for (const text of [p.identityNote,p.positionNote]) if (text) note.append(" ",text);
   const classification = document.createElement("div");
   classification.textContent = `Type: ${p.types.map(t => t.replaceAll("_", " ")).join(", ")}`;
   node.append(note, classification);
+  if (p.accessNote) {
+    const text = document.createElement("div");
+    text.append("Scheduled monument. ",p.accessNote," ");
+    const a = document.createElement("a");
+    a.href = p.accessReference; a.textContent = "Harbour permit conditions"; a.target = "_blank"; a.rel = "noreferrer";
+    text.append(a); node.append(text);
+  }
   if (p.sourceAccess?.length) {
     const access = document.createElement("div");
     access.textContent = `Source access tags (not current permission): ${p.sourceAccess.join(", ")}.`;
@@ -114,8 +123,11 @@ function wreckDetails(p, standalone = true) {
     const line = document.createElement("div"), publisher = ref.catalog === "scubaGuide" ? "Scuba Guide" : "Submersion";
     line.textContent = `${publisher} · ${ref.id}${ref.kind === "register" ? " · register" : ""}${ref.id === p.positionSource ? " (plotted position)" : ""} `;
     if (ref.decision === "excluded") line.append(`Not listed as a dive: ${ref.decisionReason || "publisher decision"}. `);
+    if (ref.featureRole) line.append(`Feature: ${ref.featureRole}. `);
+    if (ref.statusMentions?.length) line.append(`Source notes: ${ref.statusMentions.join(", ")}. `);
+    if (ref.surveyEvidence) line.append(`Register observation: ${ref.surveyEvidence}. `);
     for (const [href, label] of [[ref.url, "Source"], [ref.guide, "Researched guide"],
-      [ref.listing, "Dive listing"], [ref.website, "Dive reference"]]) {
+      [ref.listing, "Dive listing"], [ref.website, "Dive reference"], [ref.evidence, "Supporting record"]]) {
       if (!href?.startsWith("https://")) continue;
       const a = document.createElement("a");
       a.href = href; a.textContent = label; a.rel = "noreferrer"; a.target = "_blank";
@@ -213,7 +225,8 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
       try {
         const data = await load("index", controller.signal);
         if (controller.signal.aborted) return;
-        index = data; available = new Set(data.tiles);
+        available = new Set(Object.entries(data.cells).flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`)));
+        index = data;
       } catch (error) {
         if (!controller.signal.aborted) { console.warn("Wreck dive index:", error.message); failure(true); }
         return;

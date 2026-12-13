@@ -5,7 +5,8 @@ import { expect, test } from "@playwright/test";
 import { serveStatic } from "../../server/static.js";
 import { mockCloud } from "./cloud-api.js";
 
-const release = "/chart/wreck-dives/v4-20261211/";
+const release = "/chart/wreck-dives/v11-20261213/";
+const previous = "/chart/wreck-dives/v4-20261211/";
 const retired = "/chart/wreck-dives/v3-20261210/";
 const oldWorker = `
   self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v66")
@@ -53,7 +54,7 @@ for (const upgrade of [false, true]) {
         await page.goto(`${origin}/chart/README.md`);
         const old = {};
         for (const key of ["index","points/194_126","regional/19_12"])
-          old[key] = JSON.parse(await readFile(`.${release}${key}.json`,"utf8"));
+          old[key] = JSON.parse(await readFile(`.${previous}${key}.json`,"utf8"));
         await page.evaluate(async ({root,old,entry}) => {
           await navigator.serviceWorker.register("/sw.js");
           await navigator.serviceWorker.ready;
@@ -66,13 +67,12 @@ for (const upgrade of [false, true]) {
             await publicChartCache.write(`${location.origin}${root}${k}.json`,
               new TextEncoder().encode(JSON.stringify(rows)).buffer, 0, Date.now());
           }
-        }, {root:release,old,entry:{ user:api.session.user, backup:api.backup, revision:api.revision, cachedAt:new Date().toISOString() }});
+        }, {root:previous,old,entry:{ user:api.session.user, backup:api.backup, revision:api.revision, cachedAt:new Date().toISOString() }});
         await page.waitForFunction(() => !!navigator.serviceWorker.controller);
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
         await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v66"))).toBe(false);
-        // Warm v4 details remain usable on upgrade. Old sampled regional data
-        // cannot give honest counts, so it must not masquerade as the new tier.
+        // A previous edition's index and details cannot represent this edition.
         api.offline = true;
         await context.setOffline(true);
         await page.goto(origin);
@@ -81,7 +81,8 @@ for (const upgrade of [false, true]) {
         await expect(page.locator("#field-chart-warning")).toContainText("Some wrecks unavailable");
         expect(await pins(page)).toEqual([]);
         await go(page, gozo, 13);
-        await contains(page, "3 mapped wrecks");
+        await expect(page.locator("#field-chart-warning")).toContainText("Some wrecks unavailable");
+        expect(await pins(page)).toEqual([]);
         expect(await page.evaluate(() => !!chartUnderTest.getSource("obstructions"))).toBe(false);
         expect(transfers).toEqual([]);
         api.offline = false;
@@ -112,6 +113,22 @@ for (const upgrade of [false, true]) {
         expect(transfers.reduce((sum, t) => sum + t.bytes, 0)).toBeLessThan(70 * 1024);
       }
       await page.keyboard.press("Escape");
+      if (!upgrade) {
+        const fleet = sites.filter(s => s.accessReference);
+        await go(page,[-3.167,58.885],13);
+        await contains(page,...fleet.map(s=>s.name));
+        const target = fleet.find(s=>s.name==="SMS Markgraf");
+        const xy = await page.evaluate(pos => {
+          const {x,y} = chartUnderTest.project(pos); return {x,y};
+        },target.position);
+        await page.locator("#field-map .maplibregl-canvas").click({position:xy});
+        const details = page.locator(".field-wreck-details");
+        await expect(details).toContainText("same OpenStreetMap object");
+        await expect(details).toContainText("source loss date disagrees");
+        await expect(details).toContainText("Separate owner permission required");
+        await expect(details.getByRole("link",{name:"Harbour permit conditions"})).toHaveAttribute("href",target.accessReference);
+        await page.getByRole("button",{name:"Close popup"}).click();
+      }
       await go(page, gozo, 6);
       await expect.poll(() => transfers.some(t => t.key.startsWith("groups-v1/z8/"))).toBe(true);
       await go(page, gozo, 15);

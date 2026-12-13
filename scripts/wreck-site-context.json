@@ -1,0 +1,128 @@
+[
+  {
+    "objects":["node/663869619","node/663869622","node/663869624","node/663869626","node/663869628","node/663869630","node/663869632"],
+    "publication":"site",
+    "evidence":"https://blog.historicenvironment.scot/2018/10/scapa-flow-survey/",
+    "history":"https://www.iwm.org.uk/history/first-world-war/armistice/scuttling-of-the-german-fleet-1919",
+    "context":"Scheduled visitor wrecks of the interned fleet. Additional dive-marker and report-area observations do not supply hull positions."
+  },
+  {
+    "objects":["node/579671114"],"publication":"site",
+    "evidence":"https://www.stateoftheenvironment.detsi.qld.gov.au/2020/heritage/historic/historic-shipwrecks-aircraft-wrecks",
+    "context":"Yongala, protected passenger steamer lost in 1911."
+  },
+  {
+    "objects":["node/663869445"],"publication":"site",
+    "evidence":"https://underwaterscience.indiana.edu/research/florida-keys/uss-spiegel-grove.html",
+    "context":"Spiegel Grove, former naval transport prepared for an artificial reef project."
+  },
+  {
+    "objects":["node/4158241401"],"publication":"site",
+    "evidence":"https://maltadives.com/sites/p29-cirkewwa/en",
+    "context":"P29, decommissioned patrol vessel prepared for the artificial reef programme."
+  },
+  {
+    "objects":["node/271196065"],"publication":"site",
+    "alsoReports":["ukho_43142"],
+    "evidence":"https://scuba.guide/site/hurghada-rosalie-moller",
+    "context":"Rosalie Moller, coal cargo vessel lost in wartime."
+  },
+  {
+    "objects":["node/340378903"],"publication":"site",
+    "alsoReports":["ukho_58291"],
+    "observationNote":"The register and dive-guide reports differ from the mapped wreck feature. They are not additional pins.",
+    "evidence":"https://scuba.guide/site/phuket-king-cruiser-wreck",
+    "context":"King Cruiser, passenger ferry wreck; plot the hull feature, not the guide marker."
+  },
+  {
+    "objects":["node/663869877"],"publication":"site",
+    "alsoReports":["osm_node_4329102691"],
+    "observationNote":"A separate dive-site marker is not a second hull or the source of this position.",
+    "evidence":"https://divecodex.com/sites/cedar-pride",
+    "context":"Cleaned freighter deliberately sunk as a reef. A separate dive-spot node is not a hull observation."
+  },
+  {
+    "objects":["node/10805354741","node/2171779322"],"publication":"site",
+    "evidence":"https://www.nps.gov/isro/learn/historyculture/ss-congdon.htm",
+    "identity":"chester-congdon-1918",
+    "context":"Separated remains of one Isle Royale bulk freighter, not two losses. Observations differ."
+  },
+  {
+    "objects":["relation/5555966"],"alsoReports":["wikidata_Q14213880"],
+    "pointStatement":{"id":"wikidata_Q14213880","statement":"Q14213880$19a1d13d-43e6-2ab9-70d2-c9ee85246f0d","precisionDegrees":0.0000277778,"position":[18.4307,-34.171717],"url":"https://www.wikidata.org/wiki/Special:EntityData/Q14213880.json?revision=2508158400"},
+    "evidence":"https://en.wikivoyage.org/w/index.php?oldid=5429960#Position",
+    "observationNote":"The CC0 point identifies the wreck offshore, not the shore entry. The OSM footprint spells the same vessel Clan Stewart; its centre was not used.",
+    "context":"Coal steamer; the wreck and its access from shore are described separately. The Wikidata statement has no citation of its own."
+  },
+  {
+    "objects":["node/4930733364"],"publication":"site",
+    "evidence":"https://www.monumentos.gob.cl/monumentos/monumentos-historicos/restos-de-la-barca-ambassador",
+    "observationNote":"The Chilean heritage register identifies the beached clipper remains. Its account places beaching around 1926, not the 1899 date in the map source.",
+    "context":"Preserved tea clipper hull, not a submerged dive site or the register's separate steamship."
+  },
+  {
+    "objects":["node/9852481680"],"publication":"site",
+    "evidence":"https://www.leserpent.nl/le-serpent",
+    "observationNote":"The guide reference is 11.4 km from the mapped wreck. Only the attributed hull feature is plotted.",
+    "context":"The project documents the concrete vessel's placement and subsequent discovery by divers, separately from the intended drop site."
+  },
+  {
+    "objects":["node/12144903081"],"publication":"site",
+    "evidence":"https://ericwiberg.com/2015/04/mv-willaurie-dutch-in-1966-then-uk-then-nassau-1980-now-a-diving-wreck-since-1988",
+    "observationNote":"The guide reference is 17.3 km from the mapped wreck. The pin uses only the attributed mailboat feature.",
+    "context":"Bahamian inter-island mailboat lost in 1988, documented by maritime historian Eric Wiberg."
+  },
+  {
+    "objects":["node/5021578905"],"publication":"site",
+    "evidence":"https://www.visitcyprus.com/discover-cyprus/sports-training/sports-diving/ms-zenobia-shipwreck/",
+    "observationNote":"The pin uses the OSM wreck feature. The Wikidata observation is about 1.1 km away and the tourism authority's site reference is about 0.6 km away; these are not additional hulls or an averaged position.",
+    "context":"The Cyprus tourism authority documents the roll-on/roll-off ferry lost in 1980. The dive directory and the open catalogue reference the same OSM node."
+  },
+  {
+    "objects":["node/6563011236"],"publication":"site","alsoReports":["node/2171748489","osm_node_2171748489"],
+    "evidence":"https://www.nps.gov/isro/learn/historyculture/ss-america.htm",
+    "observationNote":"The National Park Service identifies the 1928 passenger steamer at North Gap. Another report of the same vessel lies about 40 km away and is not a second hull.",
+    "context":"The North Gap wreck has an NRHP identity and a surviving midsection and stern. Use that wreck feature, not the distant observation."
+  },
+  {
+    "objects":["node/2171748489"],"publication":"not the hull position",
+    "evidence":"https://www.nps.gov/isro/learn/historyculture/ss-america.htm",
+    "context":"The source identifies the correct 1928 passenger steamer but its point is not at North Gap."
+  },
+  {
+    "objects":["node/3740075175"],"publication":"site",
+    "evidence":"https://fi.wikipedia.org/w/index.php?oldid=23920948",
+    "context":"The Finnish casualty account identifies the steamer lost to flooding in December 1939. It records a return visit, recovery work and underwater photographs of the wreck."
+  },
+  {
+    "objects":["node/6077645941"],"publication":"site",
+    "evidence":"https://www.estonia1994.ee/en/preliminary-assessment",
+    "context":"The investigation authorities repeatedly surveyed the passenger ferry. Its access restriction is independent of its identification."
+  },
+  {
+    "objects":["node/2452316961"],"publication":"site",
+    "evidence":"https://www.canada.ca/en/parks-canada/news/2017/06/the_sinking_of_thessvalencia.html",
+    "observationNote":"Parks Canada dates the passenger steamer's loss to January 1906, not April as in the OSM loss-date tag.",
+    "context":"Parks Canada documents the grounding and breakup of the passenger steamer."
+  },
+  {
+    "objects":["node/2452320367"],"publication":"site",
+    "evidence":"https://en.wikipedia.org/wiki/SS_Columbia_(1880)",
+    "context":"Named wreck feature of the coastal passenger liner lost in collision on its July 1907 voyage."
+  },
+  {
+    "objects":["node/1968584884"],"publication":"site",
+    "evidence":"https://www.seenotretter.de/magazin/vor-60-jahren-dramatischer-einsatz-der-seenotretter-fuer-25-seeleute-vor-amrum",
+    "context":"The rescuers' account identifies the freighter stranded off Amrum in 1964."
+  },
+  {
+    "objects":["node/5645513332"],"publication":"site",
+    "evidence":"https://www.elazaharadelosatunes.es/cultura/patrimonio/el-vapor-gladiator",
+    "context":"Local heritage account identifies the steamship beached at Zahara after striking rocks in December 1893."
+  },
+  {
+    "objects":["node/8094045392"],"publication":"removed",
+    "evidence":"https://www.koreatimes.co.kr/southkorea/law-crime/20170409/sewol-moved-to-land-after-1089-days",
+    "context":"The ferry was brought ashore in 2017. Its 2014 sinking site no longer has the hull."
+  }
+]

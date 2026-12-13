@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { WRECK_EDITION } from "../src/config.js";
+
+// Run from the revision being released. Never log locations or individual review cases.
+const origin = new URL(process.argv[2] ?? "https://dive.miquelmartin.org").origin;
+const root = `chart/wreck-dives/${WRECK_EDITION}`;
+const checked = async path => {
+  const expected = (await readFile(new URL(`../${path}`, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
+  const res = await fetch(new URL(path, `${origin}/`), { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw Error(`${path}: HTTP ${res.status}`);
+  const actual = (await res.text()).replaceAll("\r\n", "\n");
+  if (actual !== expected) throw Error(`${path}: differs from release checkout`);
+  return actual;
+};
+for (const path of ["index.html","src/config.js","src/field-wreck-dives.js","sw.js",`${root}/credits.html`]) await checked(path);
+const catalogue = await checked(`${root}/wrecks.json`);
+const {sites} = JSON.parse(catalogue);
+const {pins,records} = JSON.parse(await checked(`${root}/selection.json`));
+const {cells} = JSON.parse(await checked(`${root}/index.json`));
+const expectedIds = new Set(sites.filter(s=>s.position).map(s=>s.id));
+assert.equal(sites.length,records);
+assert.equal(expectedIds.size,pins);
+const tiles = [
+  ...cells.points.map(cell=>({path:`points/${cell}`,z:0})),
+  ...[2,4,6,8].flatMap(z=>cells[z<=4 ? "overview" : "regional"].map(cell=>({path:`groups-v1/z${z}/${cell}`,z}))),
+];
+const detail = new Set(), groups = {2:0,4:0,6:0,8:0}, fleet = [];
+for (let i=0;i<tiles.length;i+=6) {
+  await Promise.all(tiles.slice(i,i+6).map(async ({path,z}) => {
+    const rows = JSON.parse(await checked(`${root}/${path}.json`));
+    if (z) groups[z] += rows.reduce((n,r)=>n+(r.count ?? 1),0);
+    else for (const r of rows) {
+      if (!expectedIds.has(r.id) || detail.has(r.id)) throw Error("Unexpected or duplicate detail member");
+      detail.add(r.id);
+      if (r.accessReference) fleet.push(r.name);
+    }
+  }));
+}
+assert.equal(detail.size,pins);
+assert.ok(Object.values(groups).every(n=>n===pins));
+assert.deepEqual(fleet.sort(),["SMS Brummer","SMS Cöln","SMS Dresden","SMS Karlsruhe","SMS Kronprinz Wilhelm","SMS König","SMS Markgraf"].sort());
+console.log(JSON.stringify({origin,edition:WRECK_EDITION,records,pins,detailTiles:cells.points.length,groups,fleet,
+  catalogueSha256:createHash("sha256").update(catalogue).digest("hex")},null,2));
