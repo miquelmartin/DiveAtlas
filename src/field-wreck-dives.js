@@ -3,7 +3,7 @@ import { sharedCache } from "./field-bathymetry.js";
 import { loadChartJson, visibleTiles } from "./field-chart-tiles.js";
 import { groupWrecks, wreckSymbolWidth } from "./field-wreck-groups.js";
 
-const root = new URL("../chart/wreck-dives/v7-20261213/", import.meta.url);
+const root = new URL("../chart/wreck-dives/v8-20261213/", import.meta.url);
 const id = "wreck-dives";
 const layers = ["wreck-dive-pin", "wreck-dive-name", "wreck-group-count"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });

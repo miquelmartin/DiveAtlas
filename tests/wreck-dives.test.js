@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
 import { groupWrecks } from "../src/field-wreck-groups.js";
 
-const root = "chart/wreck-dives/v7-20261213";
+const root = "chart/wreck-dives/v8-20261213";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
 const tileKeys = async () => Object.entries((await json("index")).cells)
   .flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`));
@@ -68,6 +68,22 @@ it("keeps access, service and wartime loss separate from site evidence worldwide
   expect(mapped.find(s=>s.name==="Rosalie Moller")).toMatchObject({country:"EG",reportedLossYears:[1941]});
   expect(mapped.find(s=>s.name==="Spiegel Grove")).toMatchObject({country:"US"});
   expect(mapped.find(s=>s.name==="P29 - Patrol Boat")).toMatchObject({country:"MT"});
+  const zenobia = sites.filter(s=>/zenobia/i.test(s.name));
+  expect(zenobia).toHaveLength(1);
+  expect(zenobia[0]).toMatchObject({country:"CY",positionSource:"node/5021578905",reportedLossYears:[1980],
+    positionStatus:"approximate",positionNote:expect.stringContaining("1.1 km"),
+    sources:expect.arrayContaining([expect.objectContaining({id:"wikidata_Q2603065"}),
+      expect.objectContaining({id:"node/5021578905",evidence:expect.stringContaining("visitcyprus.com")})])});
+  const clan = sites.filter(s=>/^((SS )?Clan St(uart|ewart))$/i.test(s.name));
+  expect(clan).toHaveLength(1);
+  expect(clan[0]).toMatchObject({country:"ZA", positionSource:"wikidata_Q14213880",
+    sources:expect.arrayContaining([expect.objectContaining({id:"relation/5555966",featureRole:"not a wreck-site point"}),
+      expect.objectContaining({id:"wikidata_Q14213880",statement:expect.any(String)})])});
+  for (const [name,country] of [["Le Serpent","NL"],["Ambassador","CL"],["M/V Willaurie","BS"]])
+    expect(mapped.filter(s=>s.name===name && s.country===country)).toEqual([expect.objectContaining({positionNote:expect.any(String)})]);
+  expect(sites.filter(s=>/thistlegorm/i.test(s.name)).map(s=>[s.country,s.positionStatus]).sort())
+    .toEqual([["EG","not published"],["GB","source point is not a wreck site"]]);
+  expect(sites.find(s=>s.name==="Ferry Sewol")).toMatchObject({positionStatus:"position not established"});
   for (const s of mapped.filter(s=>s.positionSource.startsWith("ukho_"))) {
     const ref = s.sources.find(r=>r.id===s.positionSource);
     if (!ref.surveyEvidence || !ref.positionMethod) throw Error(`Missing hull observation for ${s.id}`);

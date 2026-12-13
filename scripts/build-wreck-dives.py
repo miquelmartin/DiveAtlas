@@ -220,15 +220,17 @@ def identify(r, sub, tags, published_ids):
                 identity_note=identity_note, url=url,
                 feature_role=feature_role,
                 veto=veto, holds=holds, uncertain=uncertain, non_site_point=non_site_point,
-                access=access, ref=ref, types=r["types"] if sub else [r["kind"]])
+                access=access, ref=ref, types=r.get("types",[]) if sub else [r["kind"]])
 
 
 def catalogue(sub, scuba, *, geometry, surveys, contexts):
     points, published_ids, public_refs = geometry
     sg = {r["osm_url"]:r for r in scuba}
+    documented = {other:oid for oid,ctx in contexts.items() for other in ctx.get("alsoReports",[])}
+    statements = {s["id"]:s for ctx in contexts.values() if (s := ctx.get("pointStatement"))}
     rows = []
     for r in sub["sites"]:
-        if "wreck" in r.get("types", []):
+        if "wreck" in r.get("types", []) or r["id"] in statements and r["source"]=="wikidata":
             twin = sg.get(r["source_ref"], {})
             row = identify(r, True, json.loads(twin.get("tags_json","{}")), published_ids)
             if twin and twin["kind"] != "wreck":
@@ -245,6 +247,13 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
     for row in rows:
         if row["oid"] and row["feature_role"] != "wreck feature node":
             row["non_site_point"] = True
+        if contexts.get(row["oid"],{}).get("publication")=="removed":
+            row["uncertain"] = True
+            row["ref"].setdefault("statusMentions",[]).append("hull removed")
+        # A safety finding about this particular casualty, not the separate
+        # land record or a rule about wartime merchant ships generally.
+        if row["cc"]=="EG" and norm(row["name"])=="thistlegorm":
+            row["holds"].add("DiveAtlas safety screen")
     stats = {"inputWreckRows":dict(Counter(r["ref"]["catalog"] for r in rows)),
              "registerRows":sum(r["ref"].get("kind") == "register" for r in rows), "excludedRows":Counter(),
              "positionStatus":Counter(), "publicationHolds":Counter()}
@@ -259,7 +268,6 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
     def union(a,b):
         parent[find(b)] = find(a)
     ids, by_oid = {}, {}
-    documented = {other:oid for oid,ctx in contexts.items() for other in ctx.get("alsoReports",[])}
     for i,r in enumerate(rows):
         if r["oid"]:
             by_oid[r["oid"]] = i
@@ -317,13 +325,14 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
             raw,ref,tags = r["raw"],r["ref"],r["tags"]
             checked = contexts.get(r["oid"],{})
             survey = surveys.get(r["key"])
-            if ref["lineage"] == "ukho" and not (survey or public_refs.get(key,{}).get("surveyEvidence")):
+            if ref["lineage"] == "ukho" and not survey:
                 # Numeric precision (including a previously published pin) is
                 # not evidence that anyone observed a hull in a reported area.
                 r["register_only"] = True
                 continue
             if survey:
-                ref.update(survey,evidence="https://emodnet.ec.europa.eu/geonetwork/srv/api/records/108ef240-fa6e-4b83-8569-09b509e2959d")
+                ref.update(survey)
+                r["identity_note"] |= bool(survey.get("uncertainIdentification"))
             if checked.get("evidence"):
                 ref["evidence"] = checked["evidence"]
             cargo = tags.get("wreck:cargo","").strip().casefold()
@@ -331,9 +340,20 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
                                      "porcelain","fish","seafood","ballast","sand"}
             reef = ref["lineage"] in {"fwc","noaa_reefs"} and re.search(
                 r"\b(?:ship|vessel|barge|tug|tanker|boat|freighter)\b",raw.get("description","").split(",")[0],re.I)
-            if key in points:
+            if st := statements.get(r["key"]):
+                if ref["lineage"]!="wikidata" or r["key"] not in documented or source_point(raw)!=st["position"]:
+                    raise ValueError("Reviewed coordinate statement differs from the pinned observation")
+                r["pos"] = source_point(raw)
+                ref.update(statement=st["statement"],precisionDegrees=st["precisionDegrees"],
+                           evidence=contexts[documented[r["key"]]]["evidence"])
+                r["url"] = st["url"]
+            elif survey:
+                # The primary register was compared to this exact snapshot,
+                # not to a potentially stale point in a previous edition.
+                r["pos"] = source_point(raw)
+            elif key in points:
                 r["pos"] = points[key]
-            elif survey or reef or r["feature_role"] == "wreck feature node" and (checked.get("publication")=="site" or benign_cargo):
+            elif reef or r["feature_role"] == "wreck feature node" and (checked.get("publication")=="site" or benign_cargo):
                 r["pos"] = source_point(raw)
     def primary_order(r):
         return (r["feature_role"] != "wreck feature node", r["sub"], r["raw"].get("status") != "listed", r["key"])
@@ -345,7 +365,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
             continue
         ordered = sorted(g,key=primary_order)
         p = next((r for r in ordered if r["pos"]), ordered[0])
-        classification = min(g,key=lambda r:(not r["sub"],r["ref"].get("kind")=="register",r is not p,r["key"]))
+        classification = min((r for r in g if r["types"]),key=lambda r:(not r["sub"],r["ref"].get("kind")=="register",r is not p,r["key"]))
         status = "approximate"
         pts = [r["pos"] for r in g if r["pos"]]
         if any(r["protected"] for r in g):
@@ -353,7 +373,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
         elif not pts:
             status = ("source point is not a wreck site" if all(r["non_site_point"] for r in g) else
                       "position not established" if any(r["uncertain"] for r in g) else
-                      "no corroborated hull observation" if any(r.get("register_only") for r in g) else
+                      "register position not verified for publication" if any(r.get("register_only") for r in g) else
                       "site observation pending review" if any(r["feature_role"]=="wreck feature node" for r in g) else
                       "no screened site position")
         pinned = status == "approximate"
@@ -367,7 +387,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
             record["identityNote"] = "Source identification or loss details are uncertain; the pin represents the observed wreck."
         if pinned and any(distance(p["pos"],q)>NEAR for q in pts):
             record["positionNote"] = "Published observations disagree. Only the attributed wreck-site observation is plotted."
-        if pinned and (note := contexts.get(p["oid"],{}).get("observationNote")):
+        if pinned and (note := contexts.get(p["oid"] or documented.get(p["key"]),{}).get("observationNote")):
             record["positionNote"] = note
         if p["cc"]:
             record["country"] = p["cc"]
@@ -391,7 +411,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
                         if offset: ref["guideOffsetKm"] = float(offset[1])
                 if known: ref.update({k:known[k] for k in ("id","url","website","listing","guide","guideOffsetKm",
                                                  "statement","precisionDegrees","evidence","nationalRegisterId","surveyEvidence",
-                                                 "positionMethod","recordedCargo","vesselType","casualtyEvidence") if k in known})
+                                                 "positionMethod","recordedCargo","vesselType","casualtyEvidence") if k in known and k not in ref})
             if ref not in refs: refs.append(ref)
         record["sources"] = refs
         record["typeSource"] = classification["key"] if pinned else classification["ref"]["catalog"]
@@ -493,7 +513,16 @@ def main():
     digest = hashlib.sha256(data).hexdigest()
     if digest != "661595bfea9e7b96a8b6a9ca26092e3448377a80c40f6cf3032a342d28edc5ab":
         raise ValueError("Survey attributes changed; review the new projection")
-    surveys = json.loads(data)
+    emodnet = json.loads(data)
+    primaryfile = ROOT.parent/"sources"/"ukho-site-evidence-20261213.json"
+    primarydata = primaryfile.read_bytes().replace(b"\r\n",b"\n")
+    primarydigest = hashlib.sha256(primarydata).hexdigest()
+    if primarydigest != "e56bae4adebc2cf4438a861a2e0c8f9c6d12b2187d115a4a913d086c811a4cf6":
+        raise ValueError("Primary register evidence changed; review the new projection")
+    primary = json.loads(primarydata)
+    surveys = {k:{**v,"evidence":primary["source"]+"?f=pjson"} for k,v in primary["records"].items()}
+    for k in surveys.keys() & emodnet["records"].keys():
+        surveys[k]["alsoReportedBy"] = emodnet["source"]
     context = json.loads((HERE/"wreck-site-context.json").read_bytes())
     contexts = {}
     for entry in context:
@@ -505,9 +534,10 @@ def main():
         guide = list(csv.DictReader(line for line in f if not line.startswith("#")))
     if not set(contexts) <= {r["osm_type"]+"/"+r["osm_id"] for r in guide}:
         raise ValueError("Reviewed feature is absent from the pinned extract")
-    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys["records"],contexts=contexts)
+    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts)
     write_candidate(args.output,sites,stats,sub["metadata"]["sources"],[*extra_inputs(),{
-        "publisher":surveys["attribution"],"licence":surveys["licence"],"sha256":digest,"url":"../sources/"+surveyfile.name}])
+        "publisher":emodnet["attribution"],"licence":emodnet["licence"],"sha256":digest,"url":"../sources/"+surveyfile.name},{
+        "publisher":primary["attribution"],"licence":primary["licence"],"sha256":primarydigest,"url":"../sources/"+primaryfile.name}])
     subprocess.run(["node",str(HERE/"build-wreck-groups.mjs"),str(args.output)],check=True)
     (args.output/"credits.html").write_text((HERE/"wreck-credits.html").read_text(encoding="utf-8"),
                                            encoding="utf-8",newline="\n")

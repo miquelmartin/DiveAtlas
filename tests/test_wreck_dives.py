@@ -74,15 +74,38 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(len([s for s in sites if s.get("position")]),2)
 
     def test_previously_mapped_register_report_is_not_a_survey(self):
-        row = dict(id="ukho_1", source="ukho",name="Fixture",country_code="XX",types=["wreck"],
+        row = dict(id="ukho_1", source="ukho",name="Fixture",country_code="XX",types=["wreck"],lon=3.25,lat=4.5,
                    kind="register",trust="verified",source_ref="https://example.invalid/register")
         key = ("submersion",row["id"])
-        geom = ({key:[1.125,2.125]}, {key:"old-pin"}, {key:{"id":row["id"]}})
+        geom = ({key:[1.125,2.125]}, {key:"old-pin"}, {key:{"id":row["id"],"surveyEvidence":"archived report"}})
         result,_ = catalogue({"sites":[row]},[],geometry=geom,surveys={},contexts={})
         self.assertNotIn("position",result[0])
-        self.assertEqual(result[0]["positionStatus"],"no corroborated hull observation")
+        self.assertEqual(result[0]["positionStatus"],"register position not verified for publication")
         result,_ = catalogue({"sites":[row]},[],geometry=geom,surveys={row["id"]:{"surveyEvidence":"diver sighting"}},contexts={})
-        self.assertEqual(result[0]["position"],[1.125,2.125])
+        self.assertEqual(result[0]["position"],[row["lon"],row["lat"]])
+
+    def test_primary_register_requires_a_matching_site_not_just_a_fix_or_historical_report(self):
+        evaluate = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))["evaluate"]
+        row = dict(name="Fixture",description="steam ship, lost 1900",lon=1.5,lat=2.5)
+        register = dict(name="FIXTURE",type="steam ship",date_sunk="19000201",status="Live",limits="",
+                        water_level_effect="always under water/submerged",wreck_category="non-dangerous wreck",
+                        obstruction_category="",last_sensor="acoustic sensor",original_sensor="Reported Sinking",
+                        depth_method="found by multi-beam",surveying_details="Hull surveyed",cargo="grain",
+                        circumstances_of_loss="",general_comments="",markers="",position_method="GPS",
+                        horizontal_datum="WGD 2",latitude="2 30 N",longitude="1 30 E")
+        self.assertEqual(evaluate(row,[register])[1]["hullDetection"],"found by multi-beam")
+        for change in (dict(last_sensor="",depth_method=""),dict(type="buoy"),dict(limits="area"),
+                       dict(longitude="1 20 E"),dict(horizontal_datum="unknown"),dict(date_sunk="1910"),
+                       dict(surveying_details="Not located"),dict(general_comments="Position withheld")):
+            with self.subTest(change=change):
+                self.assertIsNone(evaluate(row,[dict(register,**change)])[1])
+        negative = "1.1.1990 Not found."
+        later = " 2.1.2020 Wreck located by survey."
+        found = dict(register,last_detection_year="20200102",surveying_details=negative+later)
+        self.assertTrue(evaluate(row,[found])[1]["redetectedAfterSearch"])
+        for change in (dict(surveying_details=later+negative),dict(general_comments="Position withheld"),
+                       dict(surveying_details=negative.replace("1990","2021")+later)):
+            self.assertIsNone(evaluate(row,[dict(found,**change)])[1])
 
 
 if __name__ == "__main__":
