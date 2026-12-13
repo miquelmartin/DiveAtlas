@@ -1,3 +1,4 @@
+import hashlib
 import json
 import runpy
 import unittest
@@ -207,6 +208,24 @@ class PublicationTest(unittest.TestCase):
         for observation in ("Divers found a cargo of ammunition.", "A survey found material still present.",
                             "Carrying out a pipeline survey."):
             self.assertEqual(review(observation),observation)
+
+    def test_partial_edition_does_not_publish_pending_or_non_site_observations(self):
+        observations = {"accepted":{"surveyEvidence":"acoustic sensor"},"open":{},"land":{}}
+        verified = {"allRegisterDecisions":{"matched observed hull":3},"records":observations}
+        review = {"observedEvidenceSha256":hashlib.sha256(json.dumps(observations,sort_keys=True,separators=(",",":")).encode()).hexdigest(),
+                  "pendingIndividualReviews":1,"notSitePoints":1}
+        primary = {**verified,"records":{"accepted":observations["accepted"]},"spatialReview":review,"source":"https://example.invalid"}
+        common = dict(name="Fixture",country_code="XX",types=["wreck"],source="ukho",trust="verified",
+                      source_ref="https://example.invalid/register",lon=1.5,lat=2.5)
+        sub = {"sites":[dict(common,id=k,water="land" if k=="land" else "ocean") for k in observations]}
+        notices = {}
+        surveys = build["reviewed_register"](verified,primary,notices,sub)
+        sites,_ = catalogue(sub,[],geometry=({}, {}, {}),surveys=surveys,contexts={},register_notices=notices)
+        self.assertEqual({s["id"] for s in sites if "position" in s},{"accepted"})
+        self.assertEqual({s["positionStatus"] for s in sites if "position" not in s},
+                         {"individual site review pending","source point is not a wreck site"})
+        with self.assertRaisesRegex(ValueError,"Unaccounted"):
+            build["reviewed_register"](verified,{**primary,"spatialReview":{**review,"pendingIndividualReviews":0}}, {},sub)
 
 
 if __name__ == "__main__":

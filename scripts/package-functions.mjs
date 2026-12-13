@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { WRECK_EDITION } from "../src/config.js";
 
 const output = resolve("dist-functions");
 await mkdir(output, { recursive: false });
@@ -15,7 +16,10 @@ for (const file of ["backup.js", "config.js", "db.js", "utils.js"]) {
   await cp(resolve("src", file), resolve(output, "src", file));
 }
 await mkdir(resolve(output, "public"));
-for (const name of ["index.html", "styles.css", "field-atlas.css", "sw.js", "manifest.webmanifest", "PRIVACY.md", "src", "chart/world-land.json", "chart/undersea-landmarks.json", "chart/wreck-dives", "chart/dive-facilities", "chart/README.md", "chart/BATHYMETRY.md", "vendor", "icons", "images", "samples"]) {
+const wrecks = "chart/wreck-dives";
+const evidence = ["ukho-site-evidence", "survey-attributes", "osm-wreck-histories"]
+  .map(name => `${wrecks}/sources/${name}-${WRECK_EDITION}.json`);
+for (const name of ["index.html", "styles.css", "field-atlas.css", "sw.js", "manifest.webmanifest", "PRIVACY.md", "src", "chart/world-land.json", "chart/undersea-landmarks.json", `${wrecks}/${WRECK_EDITION}`, ...evidence, `${wrecks}/sources/ukho-register-review-v11-counts-20261213.json`, "chart/dive-facilities", "chart/README.md", "chart/BATHYMETRY.md", "vendor", "icons", "images", "samples"]) {
   await cp(name, resolve(output, "public", name), { recursive: true });
 }
 const manifestPath = resolve(output, "package.json");

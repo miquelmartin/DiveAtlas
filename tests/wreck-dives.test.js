@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
 import { groupWrecks } from "../src/field-wreck-groups.js";
 
-const root = "chart/wreck-dives/v10-20261213";
+const root = "chart/wreck-dives/v11-20261213";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
 const tileKeys = async () => Object.entries((await json("index")).cells)
   .flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`));
@@ -98,7 +98,8 @@ it("keeps access, service and wartime loss separate from site evidence worldwide
 
 it("keeps a false name match, a documented concern, and a pending assessment distinct", () => {
   const record = name => sites.find(s=>s.name===name);
-  expect(record("Radiation")).toMatchObject({positionStatus:"register position not verified for publication"});
+  for (const name of ["Radiation","British Commerce","Corinthia (stern section)"])
+    expect(sites.filter(s=>s.name===name && s.position)).toHaveLength(1);
   expect(record("Radiation")).not.toHaveProperty("publicationHolds");
   expect(record("Nordvard")).toMatchObject({publicationHolds:["site-specific hazard under review"]});
   expect(record("Helmet Wreck").siteConcernEvidence).toEqual([expect.stringContaining("hazardous residue")]);

@@ -312,7 +312,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_r
         if "survey reports hazardous material" in notices:
             row["holds"].add("DiveAtlas safety screen")
             row["concern"] = "The primary survey reports hazardous material at the site."
-        row["survey_review"] = next((s for s in ("related register survey needs review","survey material needs interpretation")
+        row["survey_review"] = next((s for s in ("individual site review pending","related register survey needs review","survey material needs interpretation")
                                      if s in notices),None)
         if review := reviews.get(row["oid"]):
             row["concern"] = f"{review['finding']} ({review['citation']})"
@@ -582,11 +582,30 @@ def screened_editions():
 
 
 def extra_inputs():
-    return [{"publisher":publisher,"licence":licence,"sha256":digest,"url":f"../sources/{path.name}"}
-            for (path,digest),(publisher,licence) in zip(SCREENED_EDITIONS[1:], (
+    # Give the archival digest, not a bulk download of superseded observations.
+    return [{"publisher":publisher,"licence":licence,"sha256":digest}
+            for (_,digest),(publisher,licence) in zip(SCREENED_EDITIONS[1:], (
                 ("Wikidata contributors","CC0-1.0"),
                 ("Submersion, Scuba Guide, UKHO, OpenStreetMap contributors; survey metadata: EMODnet / AND-International",
                  "ODbL-1.0; UKHO: OGL-3.0; EMODnet attributes: CC-BY-4.0")))]
+
+
+def reviewed_register(verified,primary,notices,sub):
+    observed = verified["records"]
+    fingerprint = hashlib.sha256(json.dumps(observed,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    review = primary["spatialReview"]
+    if (verified["allRegisterDecisions"] != primary["allRegisterDecisions"]
+            or fingerprint != review["observedEvidenceSha256"]
+            or any(observed.get(k) != v for k,v in primary["records"].items())):
+        raise ValueError("Register reconciliation differs from the reviewed edition")
+    omitted = observed.keys() - primary["records"].keys()
+    non_sites = {r["id"] for r in sub["sites"] if r["id"] in omitted and identify(r,True,{}, {})["non_site_point"]}
+    pending = omitted - non_sites
+    if review["pendingIndividualReviews"] != len(pending) or review["notSitePoints"] != len(non_sites):
+        raise ValueError("Unaccounted individual publication review")
+    for k in pending:
+        notices.setdefault(k,set()).add("individual site review pending")
+    return {k:{**v,"evidence":primary["source"]+"?f=pjson"} for k,v in primary["records"].items()}
 
 
 def main():
@@ -608,25 +627,24 @@ def main():
     if args.review_only:
         print(json.dumps(verified["allRegisterDecisions"],indent=2))
         return
-    primaryfile = ROOT.parent/"sources"/"ukho-site-evidence-v10-20261213.json"
+    primaryfile = ROOT.parent/"sources"/"ukho-site-evidence-v11-20261213.json"
     primarydata = primaryfile.read_bytes().replace(b"\r\n",b"\n")
     primarydigest = hashlib.sha256(primarydata).hexdigest()
-    if primarydigest != "a8870cd14bcef24c60f39ab7a1133d6d81eac9c482a6a091c2df7f5b1f293b0f":
+    if primarydigest != "59e0da7ebcbc23a3cf044c180e3917506e595ccaf41a5cf93ffbfec163557e86":
         raise ValueError("Primary register evidence changed; review the new projection")
     primary = json.loads(primarydata)
-    if verified["records"]!=primary["records"] or verified["allRegisterDecisions"]!=primary["allRegisterDecisions"]:
-        parser.error("Spatial export held: the new register decisions have not been independently reviewed. "
-                     "Use --review-only for nonspatial counts. No candidate was written.")
     sub=json.loads(args.open_json.read_bytes())
+    surveys = reviewed_register(verified,primary,notices,sub)
     geometry = published_geometry(*screened_editions())
-    surveyfile = ROOT.parent/"sources"/"survey-attributes-20261213.json"
+    surveyfile = ROOT.parent/"sources"/"survey-attributes-v11-20261213.json"
     data = surveyfile.read_bytes().replace(b"\r\n",b"\n")
     digest = hashlib.sha256(data).hexdigest()
-    if digest != "661595bfea9e7b96a8b6a9ca26092e3448377a80c40f6cf3032a342d28edc5ab":
+    if digest != "82231154db45709671964e72104f959c215986f90b09411102a7fcca0e555359":
         raise ValueError("Survey attributes changed; review the new projection")
     emodnet = json.loads(data)
-    surveys = {k:{**v,"evidence":primary["source"]+"?f=pjson"} for k,v in primary["records"].items()}
-    for k in surveys.keys() & emodnet["records"].keys():
+    if not emodnet["records"].keys() <= surveys.keys():
+        raise ValueError("Secondary survey references an unapproved primary observation")
+    for k in emodnet["records"]:
         surveys[k]["alsoReportedBy"] = emodnet["source"]
     context = json.loads((HERE/"wreck-site-context.json").read_bytes())
     contexts = {}
@@ -639,15 +657,20 @@ def main():
         guide = list(csv.DictReader(line for line in f if not line.startswith("#")))
     if not set(contexts) <= {r["osm_type"]+"/"+r["osm_id"] for r in guide}:
         raise ValueError("Reviewed feature is absent from the pinned extract")
-    historyfile = ROOT.parent/"sources"/"osm-wreck-histories-20261213.json"
+    historyfile = ROOT.parent/"sources"/"osm-wreck-histories-v11-20261213.json"
     data = historyfile.read_bytes().replace(b"\r\n",b"\n")
     historydigest = hashlib.sha256(data).hexdigest()
-    if historydigest!="41e8ce423f26de5dda2df3396e48d7311c694cb1205e2b543cd9e78104ce2d48":
+    if historydigest!="fa858f1ffc15ee078bc5f05f4090437585e09778eb95d92d8cf96e068ae1b606":
         raise ValueError("OSM historical evidence changed; review the new projection")
     histories = json.loads(data)
     reviews = json.loads((HERE/"wreck-site-reviews.json").read_bytes())
     sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts,histories=histories["records"],
                          site_reviews=reviews,register_notices=notices)
+    public_ids = {ref["id"] for site in sites if "position" in site for ref in site["sources"]}
+    if not (surveys.keys() | histories["records"].keys()) <= public_ids:
+        raise ValueError("A publication evidence file would identify an unmapped site")
+    if stats["positionStatus"]["individual site review pending"] != primary["spatialReview"]["pendingIndividualReviews"]:
+        raise ValueError("An individual review did not remain nonspatial")
     write_candidate(args.output,sites,stats,sub["metadata"]["sources"],[*extra_inputs(),{
         "publisher":emodnet["attribution"],"licence":emodnet["licence"],"sha256":digest,"url":"../sources/"+surveyfile.name},{
         "publisher":primary["attribution"],"licence":primary["licence"],"sha256":primarydigest,"url":"../sources/"+primaryfile.name},{
