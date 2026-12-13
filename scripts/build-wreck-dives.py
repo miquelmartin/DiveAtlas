@@ -131,6 +131,49 @@ def source_point(r):
     return [x,y] if -180 <= x < 180 and -85 < y < 85 and (x or y) else None
 
 
+def source_concern(r,tags):
+    # Names, cargo manifests, nicknames and past service are not site warnings.
+    warnings = {v.strip().casefold().replace("_"," ") for field in (tags.get("hazard",""),r.get("hazards",""))
+                for v in field.split(";")}
+    if warnings & {"radiation","radioactive","radioactive material"}:
+        return "Source explicitly reports a radiological site hazard."
+    if (warnings & {"explosives","unexploded ordnance","ordnance","uxo","minefield"}
+            or tags.get("scuba_diving:dangers:explosives","").casefold() in {"yes","present","confirmed"}):
+        return "Source explicitly reports an explosive site hazard."
+    if (tags.get("landuse")=="military" or tags.get("military") in {
+            "base","naval_base","airfield","barracks","range","danger_area","training_area","nuclear_explosion_site"}):
+        return "Source classifies the feature as a military installation or range."
+    if (tags.get("man_made") in {"pipeline","submarine_cable","offshore_platform"}
+            or tags.get("seamark:type") in {"pipeline","cable_submarine"}):
+        return "Source classifies the feature as infrastructure, not a historical wreck."
+    warning = r"(?:(?:unexploded|live) (?:ordnance|munitions?|ammunition|bombs?)|uxo|radioactive (?:material|contamination))"
+    for text in (r.get("hazards",""),r.get("description",""),tags.get("note",""),tags.get("description","")):
+        for clause in re.split(r"[.;\n]",text):
+            if re.fullmatch(rf"(?:(?:the (?:wreck|site) (?:still )?contains|site hazard:) )?{warning}"
+                            rf"(?: (?:is present|present|remains?|confirmed|has been found))?"
+                            rf"(?: (?:aboard|on (?:board|site|the wreck)|at the site))?",clause.strip(),re.I):
+                return "Source explicitly reports hazardous material at the site."
+    return None
+
+
+def match_site_reviews(guide,reviews):
+    # Resolve a bibliographic assessment to one object in the pinned edition.
+    # Fail on namesakes; never publish the object ID, URL or a spatial key.
+    matched = {}
+    for review in reviews:
+        rows = [r for r in guide if r["kind"]=="wreck" and r["name"]==review["name"]
+                and r["iso2"]==review["country"] and r["osm_type"]==review["shape"]]
+        if len(rows)!=1:
+            raise ValueError(f"Unmatched or ambiguous casualty assessment: {review['name']}")
+        if not review["citation"] or not review["finding"] or EMBEDDED.search(review["finding"]+" "+review["citation"]):
+            raise ValueError(f"Expected nonspatial evidence and citation for {review['name']}")
+        oid = rows[0]["osm_type"]+"/"+rows[0]["osm_id"]
+        if oid in matched or review["status"] not in {"documented","under review"}:
+            raise ValueError("Invalid casualty assessment")
+        matched[oid] = review
+    return matched
+
+
 def identify(r, sub, tags, published_ids):
     name = clean_name(r["name"])
     cc = (r.get("country_code") if sub else r["iso2"]) or ""
@@ -169,6 +212,7 @@ def identify(r, sub, tags, published_ids):
         or re.search(r"\b(?:aircraft wreck|airplane|aeroplane|helicopter|plane wreck|bomber wreck)\b",name,re.I)
         or tags.get("wreck:type","").lower() in {"aircraft","airplane","plane","helicopter","drone","train","tractor","van",
                                                  "vehicle","motor_vehicle","freightcar","motorbike","digger","car","steam hoist"}
+        or tags.get("military")=="tank"
         or tags.get("man_made") in {"pipeline","pier","mooring","offshore_platform"}
         or tags.get("seamark:type") in {"pipeline","cable_submarine","obstruction"}
         or (source in {"noaa_reefs", "fwc"} and not re.search(r"\b(?:ship|vessel|barge|tug|tanker|boat|freighter)\b", role+" "+name,re.I))):
@@ -181,10 +225,8 @@ def identify(r, sub, tags, published_ids):
                        for k in ("position_status","location_status")}
     if WITHHOLDING.search(text) or (position_status | {decision}) & {"withheld","suppressed","redacted","not published"}:
         holds.add("publisher position withholding")
-    if (SENSITIVE.search(text) or tags.get("landuse") == "military"
-            or tags.get("military", "") not in {"","no","wreck","historic"}
-            or tags.get("scuba_diving:dangers:explosives","no") not in {"","no"}
-            or tags.get("hazard") not in {None,"no",""}):
+    concern = source_concern(r,tags)
+    if concern:
         holds.add("DiveAtlas safety screen")
     uncertain = bool(UNCERTAIN.search(text) or (position_status | {decision}) & {"withdrawn"}
                      or "unknown" in position_status
@@ -219,13 +261,14 @@ def identify(r, sub, tags, published_ids):
     return dict(raw=r, tags=tags, sub=sub, key=key, oid=oid, qid=qid, name=name, cc=cc, aliases=aliases, year=year, fleet=fleet,
                 identity_note=identity_note, url=url,
                 feature_role=feature_role,
-                veto=veto, holds=holds, uncertain=uncertain, non_site_point=non_site_point,
+                veto=veto, holds=holds, concern=concern, uncertain=uncertain, non_site_point=non_site_point,
                 access=access, ref=ref, types=r.get("types",[]) if sub else [r["kind"]])
 
 
-def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None):
+def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None, site_reviews=()):
     points, published_ids, public_refs = geometry
     histories = histories or {}
+    reviews = match_site_reviews(scuba,site_reviews)
     sg = {r["osm_url"]:r for r in scuba}
     documented = {other:oid for oid,ctx in contexts.items() for other in ctx.get("alsoReports",[])}
     statements = {s["id"]:s for ctx in contexts.values() if (s := ctx.get("pointStatement"))}
@@ -239,6 +282,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None):
                 if twin["kind"]!="wreck" and twin.get("status") == "excluded" and decision["veto"] == "non_wreck_or_unsubstantiated_reef":
                     row["veto"] = "publisher_nonwreck"
                 row["holds"].update(decision["holds"])
+                row["concern"] = row["concern"] or decision["concern"]
                 row["uncertain"] |= decision["uncertain"]
                 row["non_site_point"] |= decision["non_site_point"]
             rows.append(row)
@@ -246,6 +290,9 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None):
         if r["kind"] == "wreck":
             rows.append(identify(r, False, json.loads(r["tags_json"]), published_ids))
     for row in rows:
+        if review := reviews.get(row["oid"]):
+            row["concern"] = f"{review['finding']} ({review['citation']})"
+            row["holds"].add("site-specific hazard under review" if review["status"]=="under review" else "DiveAtlas safety screen")
         if row["oid"] and row["feature_role"] != "wreck feature node":
             row["non_site_point"] = True
         if contexts.get(row["oid"],{}).get("publication")=="not the hull position":
@@ -397,6 +444,9 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None):
         if holds:
             record["publicationHolds"] = holds
             stats["publicationHolds"].update(holds)
+            concerns = sorted({r["concern"] for r in g if r["concern"]})
+            if concerns:
+                record["siteConcernEvidence"] = concerns
         if pinned and (any(r["identity_note"] or r["uncertain"] for r in g)
                        or len({r["year"] for r in g if r["year"]})>1 or len({r["qid"] for r in g if r["qid"]})>1):
             record["identityNote"] = "Source identification or loss details are uncertain; the pin represents the observed wreck."
@@ -531,10 +581,10 @@ def main():
     if digest != "661595bfea9e7b96a8b6a9ca26092e3448377a80c40f6cf3032a342d28edc5ab":
         raise ValueError("Survey attributes changed; review the new projection")
     emodnet = json.loads(data)
-    primaryfile = ROOT.parent/"sources"/"ukho-site-evidence-20261213.json"
+    primaryfile = ROOT.parent/"sources"/"ukho-site-evidence-v10-20261213.json"
     primarydata = primaryfile.read_bytes().replace(b"\r\n",b"\n")
     primarydigest = hashlib.sha256(primarydata).hexdigest()
-    if primarydigest != "e56bae4adebc2cf4438a861a2e0c8f9c6d12b2187d115a4a913d086c811a4cf6":
+    if primarydigest != "a8870cd14bcef24c60f39ab7a1133d6d81eac9c482a6a091c2df7f5b1f293b0f":
         raise ValueError("Primary register evidence changed; review the new projection")
     primary = json.loads(primarydata)
     surveys = {k:{**v,"evidence":primary["source"]+"?f=pjson"} for k,v in primary["records"].items()}
@@ -557,7 +607,8 @@ def main():
     if historydigest!="41e8ce423f26de5dda2df3396e48d7311c694cb1205e2b543cd9e78104ce2d48":
         raise ValueError("OSM historical evidence changed; review the new projection")
     histories = json.loads(data)
-    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts,histories=histories["records"])
+    reviews = json.loads((HERE/"wreck-site-reviews.json").read_bytes())
+    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts,histories=histories["records"],site_reviews=reviews)
     write_candidate(args.output,sites,stats,sub["metadata"]["sources"],[*extra_inputs(),{
         "publisher":emodnet["attribution"],"licence":emodnet["licence"],"sha256":digest,"url":"../sources/"+surveyfile.name},{
         "publisher":primary["attribution"],"licence":primary["licence"],"sha256":primarydigest,"url":"../sources/"+primaryfile.name},{

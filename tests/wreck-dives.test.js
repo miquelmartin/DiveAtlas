@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
 import { groupWrecks } from "../src/field-wreck-groups.js";
 
-const root = "chart/wreck-dives/v9-20261213";
+const root = "chart/wreck-dives/v10-20261213";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
 const tileKeys = async () => Object.entries((await json("index")).cells)
   .flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`));
@@ -54,7 +54,7 @@ it("includes register-only wrecks and keeps catalogue-only records nonspatial", 
   expect(fleet.find(s=>s.name==="SMS Markgraf").identityNote).toContain("1919");
   expect(new Set(fleet.map(s=>s.position.join(","))).size).toBe(7);
   const allowed = new Set(["id","name","country","types","positionStatus","typeSource","sources",
-    "sourceAccess","reportedLossYears","history","accessReference","accessNote","publicationHolds"]);
+    "sourceAccess","reportedLossYears","history","accessReference","accessNote","publicationHolds","siteConcernEvidence"]);
   const refKeys = new Set(["catalog","lineage","trust","kind","decision","decisionReason","statusMentions"]);
   for (const s of sites.filter(s => !s.position)) {
     if (!/^record-\d+$/.test(s.id) || !Object.keys(s).every(k => allowed.has(k)) ||
@@ -93,6 +93,18 @@ it("keeps access, service and wartime loss separate from site evidence worldwide
   for (const s of mapped.filter(s=>s.positionSource.startsWith("ukho_"))) {
     const ref = s.sources.find(r=>r.id===s.positionSource);
     if (!ref.surveyEvidence || !ref.positionMethod) throw Error(`Missing hull observation for ${s.id}`);
+  }
+});
+
+it("keeps a false name match, a documented concern, and a pending assessment distinct", () => {
+  const record = name => sites.find(s=>s.name===name);
+  expect(record("Radiation")).toMatchObject({positionStatus:"register position not verified for publication"});
+  expect(record("Radiation")).not.toHaveProperty("publicationHolds");
+  expect(record("Nordvard")).toMatchObject({publicationHolds:["site-specific hazard under review"]});
+  expect(record("Helmet Wreck").siteConcernEvidence).toEqual([expect.stringContaining("hazardous residue")]);
+  for (const name of ["UC-30","Kursk"]) {
+    expect(record(name).publicationHolds).toEqual(["DiveAtlas safety screen","publisher position withholding"]);
+    expect(record(name)).not.toHaveProperty("position");
   }
 });
 

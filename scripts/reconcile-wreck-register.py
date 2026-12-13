@@ -93,12 +93,13 @@ def evaluate(catalog, matches):
     if not (sensor or measured):
         return "no direct hull detection in structured fields",None
     survey,redetected = reviewed_survey(r)
-    notes = " ".join([survey,*(r[k] for k in ("cargo","type","name","circumstances_of_loss","general_comments","markers"))])
+    notes = " ".join([survey,*(r[k] for k in ("cargo","type","circumstances_of_loss","general_comments","markers"))])
     # A cable can be a unit of distance or part of the wreck's own anchors.
     # Strip only those phrases; another infrastructure reference still counts.
     notes = re.sub(r"\b\d+(?:[.,]\d+)? cables? (?=[NESW]{1,3} of\b)|\banchors?,? with cable\b", " ",notes,flags=re.I)
-    if (UNRESOLVED.search(notes) or B["WITHHOLDING"].search(notes) or B["SENSITIVE"].search(notes)
-            or B["UNCERTAIN"].search(notes) or re.search(r"\b(?:withheld|redacted|suppressed|not for publication)\b",notes,re.I)):
+    identification = notes+" "+r["name"]
+    if (UNRESOLVED.search(notes) or B["WITHHOLDING"].search(identification) or B["SENSITIVE"].search(notes)
+            or B["UNCERTAIN"].search(identification) or re.search(r"\b(?:withheld|redacted|suppressed|not for publication)\b",identification,re.I)):
         return "survey narrative needs individual review",None
     cargo = {s.strip() for s in r["cargo"].casefold().split(",")} - {""}
     fishing = (r["type"].casefold() in {"fishing vessel","trawler","stern trawler","beam trawler"} and
@@ -128,7 +129,7 @@ def evaluate(catalog, matches):
     if measured: result["hullDetection"] = measured
     if redetected: result["redetectedAfterSearch"] = True
     if cargo: result["recordedCargo"] = r["cargo"]
-    if re.search(r"\b(?:possibly|probably|presumed|identity (?:unknown|uncertain|unconfirmed))\b",notes,re.I):
+    if re.search(r"\b(?:possibly|probably|presumed|identity (?:unknown|uncertain|unconfirmed))\b",identification,re.I):
         result["uncertainIdentification"] = True
     return "matched observed hull", result
 

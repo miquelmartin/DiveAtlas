@@ -10,7 +10,8 @@ catalogue = build["catalogue"]
 
 
 def feature(i, **tags):
-    return {"osm_url":f"https://www.openstreetmap.org/node/{i}", "name":f"Fixture {i}", "kind":"wreck",
+    return {"osm_url":f"https://www.openstreetmap.org/node/{i}", "osm_type":"node", "osm_id":str(i),
+            "name":f"Fixture {i}", "kind":"wreck",
             "iso2":"XX", "status":"listed", "osm_version":1, "tags_json":json.dumps({"historic":"wreck",**tags}),
             "lon":1.125+i/100, "lat":2.125}
 
@@ -45,6 +46,7 @@ class PublicationTest(unittest.TestCase):
 
     def test_explicit_withholding_and_actual_hazards_precede_geometry(self):
         for value in [dict(reason="position not republished"),dict(description="unexploded ordnance"),
+                      dict(hazards="radiation"),dict(description="Live ordnance remains aboard."),
                       dict(tags_json='{"historic":"wreck","military":"naval_base"}'),
                       dict(tags_json='{"historic":"wreck","scuba_diving:dangers:explosives":"yes"}')]:
             with self.subTest(value=value), patch.dict(catalogue.__globals__,source_point=lambda r:self.fail("read withheld point")):
@@ -54,6 +56,38 @@ class PublicationTest(unittest.TestCase):
                 site, = candidate([twin],[row])[0]
                 self.assertEqual(site["positionStatus"],"not published")
                 self.assertNotRegex(json.dumps(site),r"private-object|node/|osmVersion|openstreetmap\.org")
+
+    def test_names_history_and_generic_warnings_are_not_site_hazards(self):
+        row = dict(feature(1,hazard="yes",description="Also known as Depth Charge Wreck",
+                           **{"wreck:cargo":"torpedoes","note":"No unexploded ordnance remains."}),name="Radiation")
+        vessel, = candidate([],[row],histories={"node/1":"https://example.invalid/history"})[0]
+        self.assertIn("position",vessel)
+        self.assertNotIn("publicationHolds",vessel)
+        tank = feature(2,military="tank")
+        sites,stats = candidate([],[tank])
+        self.assertEqual(sites,[])
+        self.assertEqual(stats["excludedRows"],{"non_wreck_or_unsubstantiated_reef":1})
+        area = dict(feature(3,hazard="yes"),osm_url="https://www.openstreetmap.org/way/3",osm_type="way")
+        nonspatial, = candidate([],[area])[0]
+        self.assertEqual(nonspatial["positionStatus"],"source point is not a wreck site")
+        self.assertNotIn("publicationHolds",nonspatial)
+
+    def test_specific_source_warnings_and_cited_assessments_precede_site_positions(self):
+        for warning in ("radiation","explosives"):
+            site, = candidate([],[feature(1,hazard=warning)])[0]
+            self.assertEqual(site["publicationHolds"],["DiveAtlas safety screen"])
+            self.assertTrue(site["siteConcernEvidence"])
+        row = feature(1)
+        review = dict(name=row["name"],country="XX",shape="node",citation="Independent inspection",
+                      finding="Residual concern is being assessed.",status="under review")
+        other = dict(feature(2),name=row["name"],iso2="YY")
+        sites,_ = candidate([],[row,other],histories={"node/2":"https://example.invalid/history"},site_reviews=[review])
+        by_country = {s["country"]:s for s in sites}
+        self.assertEqual(by_country["XX"]["publicationHolds"],["site-specific hazard under review"])
+        self.assertNotIn("position",by_country["XX"])
+        self.assertIn("position",by_country["YY"])
+        with self.assertRaisesRegex(ValueError,"ambiguous"):
+            candidate([],[row,dict(other,iso2="XX")],site_reviews=[review])
 
     def test_marker_or_report_area_is_not_a_site_even_if_reviewed(self):
         for row in [feature(1, **{"seamark:type":"mooring_buoy"}),feature(1, **{"scuba_diving:entry_point":"yes"}),
@@ -124,6 +158,7 @@ class PublicationTest(unittest.TestCase):
                         circumstances_of_loss="",general_comments="",markers="",position_method="GPS",
                         horizontal_datum="WGD 2",latitude="2 30 N",longitude="1 30 E")
         self.assertEqual(evaluate(row,[register])[1]["hullDetection"],"found by multi-beam")
+        self.assertIsNotNone(evaluate(dict(row,name="Radiation"),[dict(register,name="RADIATION")])[1])
         for change in (dict(last_sensor="",depth_method=""),dict(type="buoy"),dict(limits="area"),
                        dict(longitude="1 20 E"),dict(horizontal_datum="unknown"),dict(date_sunk="1910"),
                        dict(surveying_details="Not located"),dict(general_comments="Position withheld")):

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Helmet Wreck", "country": "PW", "shape": "node", "status": "documented",
+    "finding": "The clearance operation finished; its team reported hazardous residue afterwards. This is not a claim that the removed charges remain.",
+    "citation": "Japan Mine Action Service representative, post-clearance interview, Island Times, 16 December 2025"
+  },
+  {
+    "name": "UC-30", "country": "DK", "shape": "node", "status": "documented",
+    "finding": "Contamination from explosive material was measured at the wreck, independently of its historical cargo manifest.",
+    "citation": "Vuerstaek et al., Communications Earth & Environment 7:867 (2026)"
+  },
+  {
+    "name": "Nordvard", "country": "NO", "shape": "way", "status": "under review",
+    "finding": "Authorities requested an assessment of an ordnance concern. The present contents have not been established.",
+    "citation": "Norwegian Parliament, written answer 15:1972, 20 March 2026; NRK, follow-up on the assessment, 23 October 2026"
+  }
+]
