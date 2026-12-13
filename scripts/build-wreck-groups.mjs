@@ -1,14 +1,17 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 
-// Add new immutable URLs; do not rewrite the v4 index or detail tiles that
-// installed clients already have. Only published point tiles are inputs.
-const root = new URL("../chart/wreck-dives/v4-20261211/", import.meta.url);
+// Only point tiles in a new catalogue candidate are inputs.
+if (!process.argv[2]) throw Error("Usage: node scripts/build-wreck-groups.mjs <candidate-directory>");
+const root = pathToFileURL(resolve(process.argv[2]) + sep);
 const read = async key => JSON.parse(await readFile(new URL(`${key}.json`, root)));
-const {tiles} = await read("index");
-const pins = (await Promise.all(tiles.filter(k => k.startsWith("points/")).map(read))).flat();
+const {cells} = await read("index");
+const pins = (await Promise.all(cells.points.map(cell => read(`points/${cell}`)))).flat();
 pins.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 if (new Set(pins.map(s => s.id)).size !== pins.length) throw Error("Duplicate mapped wreck ID");
 
+await mkdir(new URL("groups-v1/",root)); // Never rewrite a published summary URL.
 for (const upperZoom of [2, 4, 6, 8]) {
   const span = upperZoom <= 4 ? 60 : 10, byTile = new Map();
   // Each summary cell is at most 16 CSS pixels wide AND tall at the

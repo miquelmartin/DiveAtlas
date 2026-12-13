@@ -3,8 +3,10 @@ import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
 import { groupWrecks } from "../src/field-wreck-groups.js";
 
-const root = "chart/wreck-dives/v4-20261211";
+const root = "chart/wreck-dives/v7-20261213";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
+const tileKeys = async () => Object.entries((await json("index")).cells)
+  .flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`));
 const { sites } = await json("wrecks");
 
 it.each([
@@ -36,9 +38,9 @@ it("reconciles an explicit cross-ID listing without folding nearby different wre
     expect(new Set(matches.map(s => s.position.join(","))).size).toBe(names.length);
   }
   expect(sites.find(s => s.name === "St. Michael")).toMatchObject({ types: ["wreck"], typeSource: "ukho_38020" });
-  const disputed = sites.filter(s => /cedar pride|chester a\. congdon|king cruiser/i.test(s.name));
-  expect(disputed.length).toBeGreaterThan(0);
-  expect(disputed.every(s => !s.position && s.positionStatus.includes("conflict"))).toBe(true);
+  const disputed = sites.filter(s => /cedar pride|chester a\. congdon|king cruiser/i.test(s.name) && s.position);
+  expect(disputed).toHaveLength(3);
+  expect(disputed.every(s => s.positionSource && s.positionNote)).toBe(true);
 });
 
 it("includes register-only wrecks and keeps catalogue-only records nonspatial", () => {
@@ -47,9 +49,12 @@ it("includes register-only wrecks and keeps catalogue-only records nonspatial", 
   const fleet = sites.filter(s => s.accessReference);
   expect(fleet.map(s => s.name).sort()).toEqual(
     ["SMS Dresden","SMS Cöln","SMS Karlsruhe","SMS Brummer","SMS Kronprinz Wilhelm","SMS Markgraf","SMS König"].sort());
-  expect(fleet.every(s => !s.position && s.positionStatus === "not published")).toBe(true);
+  expect(fleet.every(s => s.position && s.positionStatus === "approximate")).toBe(true);
+  expect(fleet.find(s=>s.name==="SMS Karlsruhe")).toMatchObject({positionSource:"node/663869619"});
+  expect(fleet.find(s=>s.name==="SMS Markgraf").identityNote).toContain("1919");
+  expect(new Set(fleet.map(s=>s.position.join(","))).size).toBe(7);
   const allowed = new Set(["id","name","country","types","positionStatus","typeSource","sources",
-    "sourceAccess","reportedLossYears","history","accessReference","accessNote"]);
+    "sourceAccess","reportedLossYears","history","accessReference","accessNote","publicationHolds"]);
   const refKeys = new Set(["catalog","lineage","trust","kind","decision","decisionReason","statusMentions"]);
   for (const s of sites.filter(s => !s.position)) {
     if (!/^record-\d+$/.test(s.id) || !Object.keys(s).every(k => allowed.has(k)) ||
@@ -57,8 +62,20 @@ it("includes register-only wrecks and keeps catalogue-only records nonspatial", 
   }
 });
 
+it("keeps access, service and wartime loss separate from site evidence worldwide", () => {
+  const mapped = sites.filter(s=>s.position);
+  expect(mapped.find(s=>s.name==="SS Yongala")).toMatchObject({country:"AU",sourceAccess:["permit"]});
+  expect(mapped.find(s=>s.name==="Rosalie Moller")).toMatchObject({country:"EG",reportedLossYears:[1941]});
+  expect(mapped.find(s=>s.name==="Spiegel Grove")).toMatchObject({country:"US"});
+  expect(mapped.find(s=>s.name==="P29 - Patrol Boat")).toMatchObject({country:"MT"});
+  for (const s of mapped.filter(s=>s.positionSource.startsWith("ukho_"))) {
+    const ref = s.sources.find(r=>r.id===s.positionSource);
+    if (!ref.surveyEvidence || !ref.positionMethod) throw Error(`Missing hull observation for ${s.id}`);
+  }
+});
+
 it("preserves every unique pin in its geographic summary cell at every tier", async () => {
-  const {tiles} = await json("index"), mapped = sites.filter(s => s.position);
+  const tiles = await tileKeys(), mapped = sites.filter(s => s.position);
   for (const z of [2,4,6,8]) {
     const span = z <= 4 ? 60 : 10, n = 2 ** (z+5), cells = new Map(), expectedTiles = new Set();
     const cell = ([lon,lat]) => [Math.floor((lon+180)/360*n),Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)*n/2)].join(",");
@@ -92,7 +109,7 @@ it("groups across the date line once, splits on zoom and keeps coincident member
 });
 
 it("ships the full ODbL adaptation only as a download; detail tiles partition it exactly", async () => {
-  const { tiles } = await json("index");
+  const tiles = await tileKeys();
   const detail = [], overview = [];
   for (const tile of tiles) {
     const part = await json(tile), [group, cell] = tile.split("/");

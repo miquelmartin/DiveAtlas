@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+import subprocess
 import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -19,24 +20,31 @@ SCAPA = dict(zip(("dresden", "coln", "karlsruhe", "brummer", "kronprinz wilhelm"
                  ("Dresden", "Cöln", "Karlsruhe", "Brummer", "Kronprinz Wilhelm", "Markgraf", "König")))
 PERMIT = "https://www.orkneyharbours.com/documents/dive-permit-request"
 HISTORY = "https://scapaflowwrecks.com/wrecks/"
-NEAR = 300  # metres, for corroborating an alias; never average source positions
-SENSITIVE = re.compile(r"\b(?:ammun\w*|muniti\w*|ordnance|uxo|explosive\w*|bomb\w*|weapons?|torped\w*|"
-                       r"missile\w*|war\s*graves?|memorial|armed|guns?|gunboat|cannon\w*|artillery|mine(?:s|layer|sweeper)?|"
-                       r"military|naval|navy|warship|submarine|u[\s-]?boot|u[\s-]?\d+|destroyer|frigate|cruiser|"
-                       r"corvette|battleship|escort vessel|landing craft|patrol boat|troopship|man o' war|"
-                       r"air force|army|coast guard|chemical|toxic|radioactive|poison|fighter|bomber|"
-                       r"restricted|protected|closed|unexploded|hazardous cargo|depth charges?|"
-                       r"hms|sms|uss|usns|usaf|rfa|raf|hm[a-z]{1,5}|ijn|kriegsmarine|subsea|pipeline|cables?)\b", re.I)
-UNCERTAIN = re.compile(r"\b(?:possibly|probably|alleged|reputed|presumed|uncertain|unverified|unlocated|"
-                       r"doubtful|withdrawn|disproved|removed|raised|salvaged|centroid|unknown position|position approximate|"
-                       r"position unreliable|position not confirmed|foul ground|entry point|on land)\b", re.I)
+SCREENED_EDITIONS = (
+    (ROOT / "wrecks.json", "c04db224d488c369e16f7914a4e0ff1e454a6e2341649979dd46eb1faef84e76"),
+    (ROOT.parent / "sources" / "wikidata-great-lakes-20261211.json", "a47f20cf786280db8bebf781bfc4017fe5ffcd2484bab793f5a386dfa38edc6b"),
+    (ROOT.parent / "sources" / "catalogue-site-observations-20261211.json", "3ff1b9fdeb6124c7de889489930ad9cc6d6f0c9ef2c575b9bb1486e29edad2a7"),
+)
+NEAR = 300  # metres; flag materially different observations, never average them
+SENSITIVE = re.compile(r"\b(?:ammunition|munitions?|ordnance|uxo|explosives?|unexploded|warheads?|"
+                       r"weapons? dump|bombs|torpedoes|torpedos|missiles|minefield|depth charges?|"
+                       r"(?:naval|military|submarine|missile)[ -](?:base|facility|installation|range)|"
+                       r"firing[ -]range|chemical weapons?|radioactive|radiation|hazardous cargo|"
+                       r"subsea (?:power|communications?)|pipeline|submarine cable)\b", re.I)
+WITHHOLDING = re.compile(r"\b(?:(?:positions?|locations?|coordinates?)\s+(?:(?:is|are|was|were|has been|have been) )?"
+                         r"(?:withheld|redacted|suppressed|not (?:published|republished|disclosed))|"
+                         r"(?:redacted|withheld|suppressed) (?:positions?|locations?|coordinates?))\b", re.I)
+UNCERTAIN = re.compile(r"\b(?:unlocated|withdrawn|disproved|(?:fully|entirely|completely) (?:salvaged|removed|raised)|"
+                       r"(?:wreck|hull|vessel|ship|wreckage) (?:was |has been )?(?:removed|raised)|"
+                       r"(?:unknown|unreliable|unconfirmed) position|(?:position|location) (?:is )?"
+                       r"(?:unknown|uncertain|unreliable|unconfirmed|unverified|doubtful|not confirmed)|foul ground)\b", re.I)
+UNCERTAIN_CLASS = re.compile(r"\b(?:(?:possible|possibly|probable|probably|alleged|reputed|presumed|uncertain|"
+                             r"unverified|doubtful) (?:a |an )?(?:vessel |ship)?wreck|"
+                             r"(?:vessel |ship |wreck )?type (?:is )?(?:uncertain|unknown|unconfirmed))\b", re.I)
+NON_SITE = re.compile(r"\b(?:centroid|report(?:ed)? area|search area|entry point|on land)\b", re.I)
 NONWRECK = re.compile(r"^(?:platform|structure|cables/chains/.*|buoy|drill vessel/rig|float/floating structure|"
                       r"light|lighthouse|caisson|mulberry unit|cement/concrete|explosives/.*|concrete|metal structure|"
                       r"structural steel|bombardon|aircraft|airplane|aeroplane|helicopter|anchor|obstruction)$", re.I)
-CIVIL = re.compile(r"\b(?:motor fishing vessel|fishing (?:vessel|boat)|steam trawler|trawler|"
-                   r"sailing (?:vessel|ship)|schooner|barque|brigantine|yacht|barge|dredger|ferry|"
-                   r"bulk carrier|container ship|cargo ship|passenger liner|merchant vessel|freighter|pleasure craft|beam trawler|"
-                   r"sailboat|coaster|roll on-roll off|ketch|cabin cruiser|tug(?:boat)?)\b", re.I)
 GENERIC = re.compile(r"^(?:wreck|ship|boat|barge|unknown|unnamed|unidentified|wrak|wrack|epave|wreckage|vessel)(?: \d+)?$")
 EMBEDDED = re.compile(r"https?://|[°′″]|[-+]?\d{1,3}[.,]\d{3,}|\d+[.,]\d+.*\d+[.,]\d+|[nsew]\s*\d{3,}|\b\d{5,}\b|"
                       r"\b(?:lat(?:itude)?|lon(?:gitude)?|utm|grid ref)\b|\d\s*['\"].*\d", re.I)
@@ -49,11 +57,6 @@ def norm(name):
     return {"countesse of erne": "countess of erne"}.get(key, key)
 
 
-def reviewed():
-    return {(cc, norm(name)) for line in (HERE / "wreck-dive-identities.txt").read_text(encoding="utf-8").splitlines()
-            if line and not line.startswith("#") for cc, *names in [[s.strip() for s in line.split("|")]] for name in names}
-
-
 def distance(a, b):
     lon, lat = map(math.radians, a)
     x, y = map(math.radians, b)
@@ -61,13 +64,38 @@ def distance(a, b):
                         math.cos(lat)*math.cos(y)*math.sin((x-lon)/2)**2)))
 
 
-def point(r):
-    try:
-        x, y = float(r["lon"]), float(r["lat"])
-    except (ValueError, KeyError, TypeError):
-        return None
-    if -180 <= x < 180 and -85 < y < 85 and (x or y) and not (round(x, 2) == x and round(y, 2) == y):
-        return [x, y]
+def published_geometry(*editions):
+    """Only site observations from a reviewed, compatible publication enter the join."""
+    if any(edition["licence"] not in {"ODbL-1.0","CC0-1.0"} for edition in editions):
+        raise ValueError("Incompatible geometry partition licence")
+    points, identities, refs, site_ids = {}, {}, {}, set()
+    for site in (site for edition in editions for site in edition["sites"]):
+        if "position" not in site:
+            continue
+        x, y = site["position"]
+        if (site["positionStatus"] != "approximate" or not (x or y)
+                or not all(type(v) in {int,float} and math.isfinite(v) for v in (x,y))
+                or not (-180 <= x < 180 and -85 < y < 85)):
+            raise ValueError("Invalid published position")
+        if not site["id"] or site["id"] in site_ids:
+            raise ValueError("Duplicate or missing published site identity")
+        site_ids.add(site["id"])
+        primary = []
+        for ref in site["sources"]:
+            if not ref.get("id"):
+                continue
+            key = (ref["catalog"], ref["id"])
+            if ref["catalog"] not in {"submersion","scubaGuide"}:
+                raise ValueError("Unrecognised geometry source catalogue")
+            if identities.setdefault(key, site["id"]) != site["id"]:
+                raise ValueError("Conflicting published identity")
+            refs[key] = ref
+            if ref["id"] == site["positionSource"]:
+                primary.append(key)
+        if len(primary) != 1 or primary[0] in points:
+            raise ValueError("Missing or ambiguous position provenance")
+        points[primary[0]] = [x, y]
+    return points, identities, refs
 
 
 def clean_name(name):
@@ -83,13 +111,35 @@ def nonspatial_name(name):
     return clean_name(name)
 
 
-def identify(r, sub, tags, approved):
+def osm_role(shape,tags):
+    seamark = tags.get("seamark:type","")
+    if (re.search("buoy|beacon|mooring",seamark,re.I) or tags.get("man_made") in {"mooring","buoy"}
+            or tags.get("scuba_diving:entry_point") == "yes"):
+        return "marker or entry"
+    if shape != "node":
+        return "non-node; not a published site point"
+    if tags.get("historic") == "wreck" or seamark == "wreck":
+        return "wreck feature node"
+    return "ambiguous role"
+
+
+def source_point(r):
+    try:
+        x,y = float(r["lon"]),float(r["lat"])
+    except (ValueError,TypeError,KeyError):
+        return None
+    return [x,y] if -180 <= x < 180 and -85 < y < 85 and (x or y) else None
+
+
+def identify(r, sub, tags, published_ids):
     name = clean_name(r["name"])
     cc = (r.get("country_code") if sub else r["iso2"]) or ""
     url = r["source_ref"] if sub else r["osm_url"]
     oid = url.removeprefix("https://www.openstreetmap.org/") if url.startswith("https://www.openstreetmap.org/") else ""
     source = r["source"] if sub else "osm"
     key = r["id"] if sub else oid
+    catalog = "submersion" if sub else "scubaGuide"
+    screened_identity = (catalog,key) in published_ids
     desc = r.get("description", "")
     reason = r.get("reason", "").casefold()
     role = desc.split(",")[0]
@@ -101,24 +151,24 @@ def identify(r, sub, tags, approved):
     if not re.fullmatch(r"Q[1-9]\d*", qid):
         qid = ""
     fleet_name = norm(name).removeprefix("sms ")
-    possible_fleet = cc == "GB" and fleet_name in SCAPA
     context = " ".join((r.get("region", ""), desc, r.get("duplicate_of",""), tags.get("description","")))
-    fleet = fleet_name if possible_fleet and re.search(r"scapa|orkney|orkaden", context, re.I) else ""
+    fleet = (fleet_name if cc == "GB" and fleet_name in SCAPA
+             and re.search(r"scapa|orkney|orkaden", context, re.I)
+             and (norm(name).startswith("sms ") or year == 1919 or re.search(r"high seas fleet|hochseeflotte",context,re.I))
+             else "")
     if fleet:
         aliases.add(fleet)
     register = r.get("kind") == "register"
     decision = r.get("status", "")
-    # "King Cruiser" is the published name of the Thai passenger ferry, not its vessel class.
-    text = " ".join([name, desc, r.get("hazards",""), *(str(v) for v in tags.values())])
-    if cc == "TH" and norm(name) == "king cruiser":
-        text = re.sub(r"king[ _-]+cruiser", "King ferry", text, flags=re.I)
+    text = " ".join([name, desc, r.get("hazards",""), reason, *(str(v) for v in tags.values())])
     access = tags.get("access", "")
     veto = ""
     if (re.match(r"(business|facility|name of a business|french sports-facility)", reason)
-        or NONWRECK.fullmatch(role) and not (role.casefold()=="drill vessel/rig" and (cc,norm(name)) in approved)
+        or NONWRECK.fullmatch(role) and not (role.casefold()=="drill vessel/rig" and screened_identity)
         or re.search(r"\b(?:not a wreck|disproved|duplicate in error|erroneous identification)\b", desc, re.I)
         or re.search(r"\b(?:aircraft wreck|airplane|aeroplane|helicopter|plane wreck|bomber wreck)\b",name,re.I)
-        or tags.get("wreck:type","").lower() in {"aircraft","airplane","plane","helicopter","drone","train","tractor","van"}
+        or tags.get("wreck:type","").lower() in {"aircraft","airplane","plane","helicopter","drone","train","tractor","van",
+                                                 "vehicle","motor_vehicle","freightcar","motorbike","digger","car","steam hoist"}
         or tags.get("man_made") in {"pipeline","pier","mooring","offshore_platform"}
         or tags.get("seamark:type") in {"pipeline","cable_submarine","obstruction"}
         or (source in {"noaa_reefs", "fwc"} and not re.search(r"\b(?:ship|vessel|barge|tug|tanker|boat|freighter)\b", role+" "+name,re.I))):
@@ -126,23 +176,29 @@ def identify(r, sub, tags, approved):
     if (not sub and not (tags.get("historic") == "wreck" or tags.get("seamark:type") == "wreck"
                          or decision in {"listed","duplicate"})):
         veto = "unsubstantiated_feature"
-    withheld = bool(possible_fleet or (cc=="GB" and norm(name).removeprefix("hms ") in {"royal oak","vanguard","hampshire"})
-                    or SENSITIVE.search(text) or "war grave" in reason or "protected" in reason
-                    or "position not republished" in reason or "protected" in tags.get("seamark:wreck:category","")
-                    or reason.startswith("access=") or (access and access not in {"yes","permissive","unknown"}) or tags.get("military"))
-    uncertain = bool(UNCERTAIN.search(text) or not aliases or name == "Unnamed wreck" or
-                     re.fullmatch(r"[A-Z]{1,4}[- ]?\d+", name) or
-                     r.get("position_from") == "map" or source == "fknms" or r.get("water") == "land" or r.get("water_type") == "land" or reason.startswith("on land") or
-                     tags.get("scuba_diving:entry_point") == "yes" or re.search(r"\b(?:mooring|buoy|entry point)\b",name,re.I))
-    legacy = any((cc,n) in approved for n in aliases) and (not register)
-    # Positive vessel-role evidence is required to publish a new location. Generic
-    # chart objects and wartime losses without a separately reviewed identity stay in the catalogue.
-    civil = bool(CIVIL.search(" ".join([role, tags.get("wreck:type",""), name if source in {"noaa_reefs","fwc"} else ""])) and
-                 (year and (year < 1914 or year > 1950) or not year and
-                  (source in {"fwc","noaa_reefs"} or CIVIL.search(tags.get("wreck:type","")))))
-    ref = {"catalog": "submersion" if sub else "scubaGuide", "lineage":source}
-    mentions = [word for word in ("withdrawn","removed","raised","salvaged","unlocated","doubtful")
-                if re.search(rf"\b{word}\b", desc, re.I)]
+    holds = set()
+    position_status = {str(s.get(k,"")).strip().casefold() for s in (r,tags)
+                       for k in ("position_status","location_status")}
+    if WITHHOLDING.search(text) or (position_status | {decision}) & {"withheld","suppressed","redacted","not published"}:
+        holds.add("publisher position withholding")
+    if (SENSITIVE.search(text) or tags.get("landuse") == "military"
+            or tags.get("military", "") not in {"","no","wreck","historic"}
+            or tags.get("scuba_diving:dangers:explosives","no") not in {"","no"}
+            or tags.get("hazard") not in {None,"no",""}):
+        holds.add("DiveAtlas safety screen")
+    uncertain = bool(UNCERTAIN.search(text) or (position_status | {decision}) & {"withdrawn"}
+                     or "unknown" in position_status
+                     or re.search(r"(?:^|[,;])\s*(?:raised|removed)\b", desc, re.I))
+    non_site_point = bool(NON_SITE.search(text) or r.get("position_from") == "map" or source == "fknms"
+                          or r.get("water") == "land" or r.get("water_type") == "land"
+                          or tags.get("scuba_diving:entry_point") == "yes" or re.search(r"\b(?:mooring|buoy)\b",name,re.I))
+    ref = {"catalog":catalog, "lineage":source}
+    mentions = [word for word in ("withdrawn","removed","raised","salvaged","unlocated","doubtful","war grave","protected historic wreck")
+                if re.search(rf"\b{word}\b", text, re.I)]
+    if tags.get("heritage") or "historic_wreck" in tags.get("seamark:restricted_area:category",""):
+        mentions.append("heritage designation")
+    if UNCERTAIN_CLASS.search(text):
+        mentions.append("uncertain vessel classification")
     if mentions:
         ref["statusMentions"] = mentions
     if sub:
@@ -155,32 +211,43 @@ def identify(r, sub, tags, approved):
                 "no name", "hull shows above water", "visible at high tide", "on land", "visible at low tide",
                 "access=no", "open ocean", "generic name only", "on the shoreline", "possible war grave",
                 "access=private", "protected historic wreck") if reason.startswith(label)), "other publisher decision")
-    return dict(raw=r, sub=sub, key=key, oid=oid, qid=qid, name=name, cc=cc, aliases=aliases, year=year, fleet=fleet,
-                veto=veto, withheld=withheld, uncertain=uncertain, eligible=legacy or civil, legacy=legacy, role=role,
-                access=access, ref=ref, url=url, types=r["types"] if sub else [r["kind"]])
+    feature_role = osm_role(oid.split("/",1)[0],tags) if oid else None
+    identity_note = bool(re.search(r"\b(?:possibly|probably|presumed|(?:uncertain|doubtful|unconfirmed) identity|"
+                                   r"identity (?:is )?(?:uncertain|unconfirmed)|unidentified)\b",text,re.I))
+    if tags.get("verified","").casefold().startswith("no") or tags.get("wreck:location") == "estimate":
+        ref.setdefault("statusMentions",[]).append("unverified or estimated source observation")
+    return dict(raw=r, tags=tags, sub=sub, key=key, oid=oid, qid=qid, name=name, cc=cc, aliases=aliases, year=year, fleet=fleet,
+                identity_note=identity_note, url=url,
+                feature_role=feature_role,
+                veto=veto, holds=holds, uncertain=uncertain, non_site_point=non_site_point,
+                access=access, ref=ref, types=r["types"] if sub else [r["kind"]])
 
 
-def catalogue(sub, scuba):
-    allowed = reviewed()
+def catalogue(sub, scuba, *, geometry, surveys, contexts):
+    points, published_ids, public_refs = geometry
     sg = {r["osm_url"]:r for r in scuba}
     rows = []
     for r in sub["sites"]:
         if "wreck" in r.get("types", []):
             twin = sg.get(r["source_ref"], {})
-            row = identify(r, True, json.loads(twin.get("tags_json","{}")), allowed)
-            if twin and twin["kind"] != "wreck" and twin.get("status") == "excluded":
-                decision = identify(twin, False, json.loads(twin["tags_json"]), allowed)
-                if decision["veto"] == "non_wreck_or_unsubstantiated_reef":
+            row = identify(r, True, json.loads(twin.get("tags_json","{}")), published_ids)
+            if twin and twin["kind"] != "wreck":
+                decision = identify(twin, False, json.loads(twin["tags_json"]), published_ids)
+                if twin.get("status") == "excluded" and decision["veto"] == "non_wreck_or_unsubstantiated_reef":
                     row["veto"] = "publisher_nonwreck"
-                row["withheld"] |= decision["withheld"]
+                row["holds"].update(decision["holds"])
                 row["uncertain"] |= decision["uncertain"]
+                row["non_site_point"] |= decision["non_site_point"]
             rows.append(row)
     for r in scuba:
         if r["kind"] == "wreck":
-            rows.append(identify(r, False, json.loads(r["tags_json"]), allowed))
+            rows.append(identify(r, False, json.loads(r["tags_json"]), published_ids))
+    for row in rows:
+        if row["oid"] and row["feature_role"] != "wreck feature node":
+            row["non_site_point"] = True
     stats = {"inputWreckRows":dict(Counter(r["ref"]["catalog"] for r in rows)),
              "registerRows":sum(r["ref"].get("kind") == "register" for r in rows), "excludedRows":Counter(),
-             "positionStatus":Counter()}
+             "positionStatus":Counter(), "publicationHolds":Counter()}
     # Identity and safeguards precede any reading of numeric positions. Shared
     # publisher IDs, not matching names alone, propagate exclusions across sources.
     parent = list(range(len(rows)))
@@ -192,10 +259,14 @@ def catalogue(sub, scuba):
     def union(a,b):
         parent[find(b)] = find(a)
     ids, by_oid = {}, {}
+    documented = {other:oid for oid,ctx in contexts.items() for other in ctx.get("alsoReports",[])}
     for i,r in enumerate(rows):
         if r["oid"]:
             by_oid[r["oid"]] = i
-        keys = [("osm",r["oid"]),("wikidata",r["qid"]),("fleet",r["fleet"])]
+        keys = [("osm",r["oid"]),("wikidata",r["qid"]),("documented fleet identity",r["fleet"]),
+                ("documented vessel",contexts.get(r["oid"],{}).get("identity")),
+                ("related source observation",documented.get(r["key"]) or (r["oid"] if contexts.get(r["oid"],{}).get("alsoReports") else "")),
+                ("published",published_ids.get((r["ref"]["catalog"],r["key"])))]
         for space, key in keys:
             if key:
                 union(ids.setdefault((space,key),i), i)
@@ -216,7 +287,7 @@ def catalogue(sub, scuba):
             for a in r["aliases"]:
                 union(ids.setdefault(("guide",r["cc"],dup,a),i),i)
         elif dup.startswith("listing:osm:") and (target_row := sg.get("https://www.openstreetmap.org/"+dup[12:])) and (
-                target_row["kind"] != "wreck" and r["legacy"] and r["raw"].get("status") == "duplicate"):
+                target_row["kind"] != "wreck" and r["raw"].get("status") == "duplicate"):
             # A dive-site listing may cover a larger area than the wreck.
             # Keep the reviewed wreck feature, never adopt the area's position.
             continue
@@ -228,63 +299,46 @@ def catalogue(sub, scuba):
             result[find(i)].append(r)
         return result
     first = groups()
-    # Propagate restrictions through shared aliases without treating those names
-    # as proof of identity or consulting any coordinates for these groups.
-    by_name = defaultdict(set)
-    names_by_group = {}
-    for i,g in first.items():
-        names_by_group[i] = {(r["cc"],a) for r in g for a in r["aliases"]}
-        for key in names_by_group[i]:
-            by_name[key].add(i)
-    protected_groups = {i for i,g in first.items() if any(r["withheld"] for r in g)}
-    queue = list(protected_groups)
-    while queue:
-        for key in names_by_group[queue.pop()]:
-            for other in by_name.pop(key, ()):
-                if other not in protected_groups:
-                    protected_groups.add(other)
-                    queue.append(other)
-    index = defaultdict(list)
-    for i,g in first.items():
-        protected = i in protected_groups
+    def published_identity(r):
+        return published_ids.get((r["ref"]["catalog"],r["key"]))
+
+    for g in first.values():
+        holds = {why for r in g for why in r["holds"]}
+        protected = bool(holds)
         for r in g:
             r["protected"] = protected
+            r["holds"] |= holds
+            key = (r["ref"]["catalog"],r["key"])
             r["pos"] = None
-        if protected or any(r["veto"] for r in g) or not any(r["eligible"] for r in g):
-            continue
-        for r in g:
-            if not r["uncertain"]:
-                r["pos"] = point(r["raw"])
-        for key in {(r["cc"],a) for r in g for a in r["aliases"]}:
-            index[key].append(i)
-    members = {i:list(group) for i,group in first.items()}
-    for matches in index.values():
-        for n,i in enumerate(matches):
-            for j in matches[:n]:
-                u,v = find(i),find(j)
-                if u == v:
-                    continue
-                a,b = members[u],members[v]
-                years = {r["year"] for r in a+b if r["year"]}
-                qids = {r["qid"] for r in a+b if r["qid"]}
-                ap,bp = ([r["pos"] for r in g if r["pos"]] for g in (a,b))
-                if len(years)<=1 and len(qids)<=1 and ap and bp and all(distance(p,q)<=NEAR for p in ap for q in bp):
-                    union(u,v)
-                    members[u].extend(members.pop(v))
-    final = groups()
-    # Ambiguous positions of a same-name wreck are not two confirmed pins.
-    rivals, colocated = defaultdict(set), defaultdict(set)
+            if protected or r["non_site_point"] or r["veto"] or r["uncertain"]:
+                continue
+            # Geometry must come from the actual feature, never the guide, a
+            # namesake, or a register area's centre. Reviews add evidence only.
+            raw,ref,tags = r["raw"],r["ref"],r["tags"]
+            checked = contexts.get(r["oid"],{})
+            survey = surveys.get(r["key"])
+            if ref["lineage"] == "ukho" and not (survey or public_refs.get(key,{}).get("surveyEvidence")):
+                # Numeric precision (including a previously published pin) is
+                # not evidence that anyone observed a hull in a reported area.
+                r["register_only"] = True
+                continue
+            if survey:
+                ref.update(survey,evidence="https://emodnet.ec.europa.eu/geonetwork/srv/api/records/108ef240-fa6e-4b83-8569-09b509e2959d")
+            if checked.get("evidence"):
+                ref["evidence"] = checked["evidence"]
+            cargo = tags.get("wreck:cargo","").strip().casefold()
+            benign_cargo = cargo in {"passengers","human","coal","timber","iron ore","ore pellets","pulp","sugar",
+                                     "porcelain","fish","seafood","ballast","sand"}
+            reef = ref["lineage"] in {"fwc","noaa_reefs"} and re.search(
+                r"\b(?:ship|vessel|barge|tug|tanker|boat|freighter)\b",raw.get("description","").split(",")[0],re.I)
+            if key in points:
+                r["pos"] = points[key]
+            elif survey or reef or r["feature_role"] == "wreck feature node" and (checked.get("publication")=="site" or benign_cargo):
+                r["pos"] = source_point(raw)
     def primary_order(r):
-        return (r["sub"], r["raw"].get("status") != "listed", not r["oid"], r["key"])
-    for i,g in final.items():
-        if any(r["pos"] for r in g):
-            plotted = min((r for r in g if r["pos"]), key=primary_order)
-            colocated[tuple(plotted["pos"])].add(i)
-            for r in g:
-                for a in r["aliases"]:
-                    rivals[(r["cc"],a)].add(i)
+        return (r["feature_role"] != "wreck feature node", r["sub"], r["raw"].get("status") != "listed", r["key"])
     sites = []
-    for i,g in final.items():
+    for g in first.values():
         veto = next((r["veto"] for r in g if r["veto"]), "")
         if veto:
             stats["excludedRows"][veto] += len(g)
@@ -296,46 +350,53 @@ def catalogue(sub, scuba):
         pts = [r["pos"] for r in g if r["pos"]]
         if any(r["protected"] for r in g):
             status = "not published"
-        elif pts and len(colocated[tuple(p["pos"])]) > 1 or any(distance(a,b)>NEAR for k,a in enumerate(pts) for b in pts[:k]) or any(
-                len(rivals.get((r["cc"],a),()))>1 for r in g for a in r["aliases"]):
-            status = "identity or position conflict"
-        elif not any(r["eligible"] for r in g) and not any(r["uncertain"] for r in g):
-            status = "not cleared for mapping"
-        elif any(r["uncertain"] for r in g) or not pts:
-            status = "position not established"
+        elif not pts:
+            status = ("source point is not a wreck site" if all(r["non_site_point"] for r in g) else
+                      "position not established" if any(r["uncertain"] for r in g) else
+                      "no corroborated hull observation" if any(r.get("register_only") for r in g) else
+                      "site observation pending review" if any(r["feature_role"]=="wreck feature node" for r in g) else
+                      "no screened site position")
         pinned = status == "approximate"
         record = {"name":p["name"] if pinned else nonspatial_name(p["name"]), "types":classification["types"], "positionStatus":status}
+        holds = sorted({why for r in g for why in r["holds"]})
+        if holds:
+            record["publicationHolds"] = holds
+            stats["publicationHolds"].update(holds)
+        if pinned and (any(r["identity_note"] or r["uncertain"] for r in g)
+                       or len({r["year"] for r in g if r["year"]})>1 or len({r["qid"] for r in g if r["qid"]})>1):
+            record["identityNote"] = "Source identification or loss details are uncertain; the pin represents the observed wreck."
+        if pinned and any(distance(p["pos"],q)>NEAR for q in pts):
+            record["positionNote"] = "Published observations disagree. Only the attributed wreck-site observation is plotted."
+        if pinned and (note := contexts.get(p["oid"],{}).get("observationNote")):
+            record["positionNote"] = note
         if p["cc"]:
             record["country"] = p["cc"]
         refs = []
         for r in g:
             ref = dict(r["ref"])
+            known = public_refs.get((r["ref"]["catalog"],r["key"]))
             if not pinned:
-                ref.pop("osmVersion",None)
+                ref = {k:v for k,v in ref.items() if k in {"catalog","lineage","trust","kind","decision",
+                                                           "decisionReason","statusMentions"}}
             else:
-                ref.update(id=r["key"], url=r["url"])
-                raw = r["raw"]
-                if r["sub"] and raw.get("website","").startswith("https://"):
-                    ref["website"] = raw["website"]
+                ref.update(id=r["key"],url=r["url"])
+                if r["oid"] and r["non_site_point"]:
+                    ref["featureRole"] = "not a wreck-site point"
                 if not r["sub"]:
-                    duplicate = raw.get("duplicate_of","")
-                    if raw.get("listing_url"):
-                        ref["listing"] = raw["listing_url"]
-                    if re.fullmatch(r"(?:site|wreck):[a-z0-9-]+",duplicate) and any(
-                            f" {n} " in " "+norm(duplicate.replace("-"," "))+" " for n in r["aliases"]):
-                        ref["guide"] = "https://scuba.guide/" + duplicate.replace(":","/")
-                        offset=re.search(r"\(([\d.]+) km\)",raw["reason"])
+                    raw = r["raw"]
+                    if raw.get("listing_url"): ref["listing"] = raw["listing_url"]
+                    if re.fullmatch(r"(?:site|wreck):[a-z0-9-]+",raw.get("duplicate_of","")):
+                        ref["guide"] = SG_URL.removesuffix("/spots")+"/"+raw["duplicate_of"].replace(":","/")
+                        offset=re.search(r"\(([\d.]+) km\)",raw.get("reason",""))
                         if offset: ref["guideOffsetKm"] = float(offset[1])
-                    elif duplicate.startswith("listing:osm:") and by_oid.get(duplicate[12:]) is not None:
-                        target = rows[by_oid[duplicate[12:]]]
-                        listing = sg.get(target["url"], {})
-                        if target in g and listing.get("status") == "listed" and listing.get("listing_url"):
-                            ref["listing"] = listing["listing_url"]
+                if known: ref.update({k:known[k] for k in ("id","url","website","listing","guide","guideOffsetKm",
+                                                 "statement","precisionDegrees","evidence","nationalRegisterId","surveyEvidence",
+                                                 "positionMethod","recordedCargo","vesselType","casualtyEvidence") if k in known})
             if ref not in refs: refs.append(ref)
         record["sources"] = refs
         record["typeSource"] = classification["key"] if pinned else classification["ref"]["catalog"]
         if pinned:
-            record.update(id="osm:"+p["oid"] if p["oid"] else p["key"], position=p["pos"], positionSource=p["key"])
+            record.update(id=published_identity(p) or ("osm:"+p["oid"] if p["oid"] else p["key"]), position=p["pos"], positionSource=p["key"])
         access = sorted({r["access"] for r in g if r["access"] in {"no","private","permit","permissive","yes","customers","unknown"}})
         if access: record["sourceAccess"] = access
         years = sorted({r["year"] for r in g if r["year"]})
@@ -345,8 +406,18 @@ def catalogue(sub, scuba):
             record.update(name="SMS "+SCAPA[fleet], history=HISTORY, accessReference=PERMIT,
                           accessNote="Harbour permit includes owner permission." if fleet in {"dresden","coln","brummer"}
                           else "Separate owner permission required in addition to harbour permission.")
+            if years and years != [1919]:
+                record["identityNote"] = "The fleet was scuttled in 1919; a source loss date disagrees."
         stats["positionStatus"][status] += 1
         sites.append(record)
+    collocated = defaultdict(list)
+    for r in sites:
+        if "position" in r:
+            collocated[tuple(r["position"])].append(r)
+    for cohort in collocated.values():
+        if len(cohort)>1:
+            for r in cohort:
+                r["positionNote"] = "Distinct vessel records share this reported position; it does not resolve separate hulls."
     # Non-positional IDs are catalogue-local: never serialize source object IDs,
     # feature URLs, tags, original coordinates, geocoded names or spatial tile keys.
     for n,r in enumerate(sorted((s for s in sites if "position" not in s),key=lambda s:json.dumps(s,sort_keys=True)),1):
@@ -360,17 +431,8 @@ def dump(path, obj):
     path.write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False)+"\n", encoding="utf-8",newline="\n")
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("open_json",type=Path)
-    parser.add_argument("scuba_csv",type=Path)
-    args=parser.parse_args()
-    for path,digest in ((args.open_json,SUB),(args.scuba_csv,SG)):
-        if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
-            parser.error(f"{path.name}: release changed; review before publishing")
-    sub=json.loads(args.open_json.read_bytes())
-    with args.scuba_csv.open(encoding="utf-8-sig",newline="") as f:
-        sites,stats=catalogue(sub,list(csv.DictReader(line for line in f if not line.startswith("#"))))
+def write_candidate(directory, sites, stats, licences, extra_inputs=()):
+    directory.mkdir(parents=True, exist_ok=False)
     tiles=defaultdict(list)
     def cell(pos,span):
         return math.floor((pos[0]+180)/span),math.floor((pos[1]+90)/span)
@@ -384,17 +446,71 @@ def main():
                 seen.add(k)
             x,y=cell(s["position"],span)
             tiles[f"{level}/{x}_{y}"].append(s)
-    for k,data in tiles.items(): dump(ROOT/f"{k}.json",data)
-    for level in ("overview","regional","points"):
-        for path in (ROOT/level).glob("*.json"):
-            if f"{level}/{path.stem}" not in tiles: path.unlink()
-    dump(ROOT/"index.json",{"tiles":sorted(tiles)})
-    dump(ROOT/"wrecks.json",{"licence":"ODbL-1.0","licenceUrl":"https://opendatacommons.org/licenses/odbl/1-0/",
+    for k,data in tiles.items(): dump(directory/f"{k}.json",data)
+    dump(directory/"index.json",{"cells":{level:sorted(k.split("/")[1] for k in tiles if k.startswith(level+"/"))
+                                        for level in ("points","regional","overview")}})
+    dump(directory/"wrecks.json",{"licence":"ODbL-1.0","licenceUrl":"https://opendatacommons.org/licenses/odbl/1-0/",
          "attribution":"Submersion and its credited source contributors; Scuba Guide; © OpenStreetMap contributors",
          "inputs":[{"publisher":"Submersion","release":"2026.11.18","url":SUB_URL,"sha256":SUB},
-                   {"publisher":"Scuba Guide","url":SG_URL,"sha256":SG}],
-         "sourceLicences":sub["metadata"]["sources"],"sites":sites})
-    dump(ROOT/"selection.json",stats)
+                   {"publisher":"Scuba Guide","url":SG_URL,"sha256":SG}, *extra_inputs],
+         "sourceLicences":licences,"sites":sites})
+    dump(directory/"selection.json",stats)
+
+
+def screened_editions():
+    editions = []
+    for path, digest in SCREENED_EDITIONS:
+        data = path.read_bytes().replace(b"\r\n",b"\n")
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"{path.name}: screened geometry changed; verify scope and provenance")
+        editions.append(json.loads(data))
+    return editions
+
+
+def extra_inputs():
+    return [{"publisher":publisher,"licence":licence,"sha256":digest,"url":f"../sources/{path.name}"}
+            for (path,digest),(publisher,licence) in zip(SCREENED_EDITIONS[1:], (
+                ("Wikidata contributors","CC0-1.0"),
+                ("Submersion, Scuba Guide, UKHO, OpenStreetMap contributors; survey metadata: EMODnet / AND-International",
+                 "ODbL-1.0; UKHO: OGL-3.0; EMODnet attributes: CC-BY-4.0")))]
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("open_json",type=Path)
+    parser.add_argument("scuba_csv",type=Path)
+    parser.add_argument("--output", type=Path, required=True, help="New candidate directory; never overwrite a released edition")
+    args=parser.parse_args()
+    if args.output.exists():
+        parser.error("output already exists")
+    for path,digest in ((args.open_json,SUB),(args.scuba_csv,SG)):
+        if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+            parser.error(f"{path.name}: release changed; review before publishing")
+    sub=json.loads(args.open_json.read_bytes())
+    geometry = published_geometry(*screened_editions())
+    surveyfile = ROOT.parent/"sources"/"survey-attributes-20261213.json"
+    data = surveyfile.read_bytes().replace(b"\r\n",b"\n")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != "661595bfea9e7b96a8b6a9ca26092e3448377a80c40f6cf3032a342d28edc5ab":
+        raise ValueError("Survey attributes changed; review the new projection")
+    surveys = json.loads(data)
+    context = json.loads((HERE/"wreck-site-context.json").read_bytes())
+    contexts = {}
+    for entry in context:
+        for oid in entry["objects"]:
+            if oid in contexts:
+                raise ValueError(f"Duplicate reviewed object {oid}")
+            contexts[oid] = entry
+    with args.scuba_csv.open(encoding="utf-8-sig",newline="") as f:
+        guide = list(csv.DictReader(line for line in f if not line.startswith("#")))
+    if not set(contexts) <= {r["osm_type"]+"/"+r["osm_id"] for r in guide}:
+        raise ValueError("Reviewed feature is absent from the pinned extract")
+    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys["records"],contexts=contexts)
+    write_candidate(args.output,sites,stats,sub["metadata"]["sources"],[*extra_inputs(),{
+        "publisher":surveys["attribution"],"licence":surveys["licence"],"sha256":digest,"url":"../sources/"+surveyfile.name}])
+    subprocess.run(["node",str(HERE/"build-wreck-groups.mjs"),str(args.output)],check=True)
+    (args.output/"credits.html").write_text((HERE/"wreck-credits.html").read_text(encoding="utf-8"),
+                                           encoding="utf-8",newline="\n")
     print(json.dumps(stats,indent=2))
 
 

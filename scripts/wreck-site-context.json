@@ -1,0 +1,50 @@
+[
+  {
+    "objects":["node/663869619","node/663869622","node/663869624","node/663869626","node/663869628","node/663869630","node/663869632"],
+    "publication":"site",
+    "evidence":"https://blog.historicenvironment.scot/2018/10/scapa-flow-survey/",
+    "history":"https://www.iwm.org.uk/history/first-world-war/armistice/scuttling-of-the-german-fleet-1919",
+    "context":"Scheduled visitor wrecks of the interned fleet. Additional dive-marker and report-area observations do not supply hull positions."
+  },
+  {
+    "objects":["node/579671114"],"publication":"site",
+    "evidence":"https://www.stateoftheenvironment.detsi.qld.gov.au/2020/heritage/historic/historic-shipwrecks-aircraft-wrecks",
+    "context":"Yongala, protected passenger steamer lost in 1911."
+  },
+  {
+    "objects":["node/663869445"],"publication":"site",
+    "evidence":"https://underwaterscience.indiana.edu/research/florida-keys/uss-spiegel-grove.html",
+    "context":"Spiegel Grove, former naval transport prepared for an artificial reef project."
+  },
+  {
+    "objects":["node/4158241401"],"publication":"site",
+    "evidence":"https://maltadives.com/sites/p29-cirkewwa/en",
+    "context":"P29, decommissioned patrol vessel prepared for the artificial reef programme."
+  },
+  {
+    "objects":["node/271196065"],"publication":"site",
+    "alsoReports":["ukho_43142"],
+    "evidence":"https://scuba.guide/site/hurghada-rosalie-moller",
+    "context":"Rosalie Moller, coal cargo vessel lost in wartime."
+  },
+  {
+    "objects":["node/340378903"],"publication":"site",
+    "alsoReports":["ukho_58291"],
+    "observationNote":"The register and dive-guide reports differ from the mapped wreck feature. They are not additional pins.",
+    "evidence":"https://scuba.guide/site/phuket-king-cruiser-wreck",
+    "context":"King Cruiser, passenger ferry wreck; plot the hull feature, not the guide marker."
+  },
+  {
+    "objects":["node/663869877"],"publication":"site",
+    "alsoReports":["osm_node_4329102691"],
+    "observationNote":"A separate dive-site marker is not a second hull or the source of this position.",
+    "evidence":"https://divecodex.com/sites/cedar-pride",
+    "context":"Cleaned freighter deliberately sunk as a reef. A separate dive-spot node is not a hull observation."
+  },
+  {
+    "objects":["node/10805354741","node/2171779322"],"publication":"site",
+    "evidence":"https://www.nps.gov/isro/learn/historyculture/ss-congdon.htm",
+    "identity":"chester-congdon-1918",
+    "context":"Separated remains of one Isle Royale bulk freighter, not two losses. Observations differ."
+  }
+]
