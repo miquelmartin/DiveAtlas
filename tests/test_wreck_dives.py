@@ -20,13 +20,19 @@ def candidate(sub, guide, **kwargs):
 
 
 class PublicationTest(unittest.TestCase):
+    def test_article_about_a_different_ship_is_not_site_context(self):
+        match = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"review-osm-wreck-histories.py"))["matching_title"]
+        self.assertFalse(match({"ohioan"},"SS City of Rio de Janeiro"))
+        self.assertFalse(match({""},"Wreck"))
+        self.assertTrue(match({"general butler"},"General Butler (ship)"))
+
     def test_service_era_access_and_heritage_do_not_veto_a_site_observation(self):
         vessel = dict(feature(1, access="private", heritage="1", **{"wreck:cargo":"ballast"}),
                       name="HMS Fixture",description="Former naval minelayer, lost 1942. War grave.",
                       status="excluded",reason="access=private in OpenStreetMap")
         twin = dict(source="osm",source_ref=vessel["osm_url"],id="osm_node_1",name=vessel["name"],
                     types=["artificial_reef","wreck"],country_code="XX",trust="verified",lon=1.1351,lat=2.1251)
-        sites, _ = candidate([twin],[vessel])
+        sites, _ = candidate([twin],[vessel],histories={"node/1":"https://example.invalid/history"})
         site, = sites
         self.assertEqual(site["positionSource"],"node/1")
         self.assertEqual(site["position"],[vessel["lon"],vessel["lat"]])
@@ -61,7 +67,7 @@ class PublicationTest(unittest.TestCase):
     def test_usable_point_survives_an_uncertain_identity_not_a_withdrawn_location(self):
         row = dict(feature(2, **{"wreck:cargo":"coal"}),description="Uncertain identity")
         other = dict(feature(3, **{"wreck:cargo":"coal"}),description="Wreck withdrawn")
-        result,_ = candidate([],[row,other])
+        result,_ = candidate([],[row,other],histories={f"node/{i}":"https://example.invalid/history" for i in (2,3)})
         by_name = {s["name"]:s for s in result}
         self.assertIn("identityNote",by_name[row["name"]])
         self.assertIn("position",by_name[row["name"]])
@@ -70,8 +76,32 @@ class PublicationTest(unittest.TestCase):
     def test_unrelated_nearby_hulls_do_not_merge_on_name_and_distance(self):
         rows = [dict(feature(i, **{"wreck:cargo":"coal"}),name="Common Name") for i in [3,4]]
         rows[1]["lon"] = rows[0]["lon"]+.0001
-        sites,_ = candidate([],rows)
+        sites,_ = candidate([],rows,histories={f"node/{i}":"https://example.invalid/history" for i in (3,4)})
         self.assertEqual(len([s for s in sites if s.get("position")]),2)
+
+    def test_wreck_observation_and_context_do_not_depend_on_any_cargo_class(self):
+        for tags in ({},{"wreck:cargo":"unknown"},{"wreck:cargo":"pottery"},{"wreck:cargo":"coal"}):
+            with self.subTest(tags=tags):
+                row = feature(1,**tags)
+                site, = candidate([],[row],histories={"node/1":"https://example.invalid/history"})[0]
+                self.assertEqual(site["position"],[row["lon"],row["lat"]])
+                unresolved, = candidate([],[row])[0]
+                self.assertEqual(unresolved["positionStatus"],"independent site context unresolved")
+                assessed, = candidate([],[feature(1,**tags,**{"scuba_diving:dangers:explosives":"no"})])[0]
+                self.assertNotIn("position",assessed)
+        for changes,reason in [(dict(lat=float("nan")),"invalid source coordinate"),
+                               (dict(description="coordinates withheld; unexploded munitions"),"not published")]:
+            sites,stats = candidate([],[dict(feature(1),**changes)],histories={"node/1":"https://example.invalid/history"})
+            site, = sites
+            self.assertNotIn("position",site)
+            self.assertEqual(site["positionStatus"],reason)
+            self.assertEqual(stats["unplottedReasons"],{
+                "DiveAtlas safety screen + publisher position withholding" if reason=="not published" else reason:1})
+        row = dict(feature(1),reason="on land (inland, not in a mapped lake)",status="excluded")
+        twin = dict(source="osm",source_ref=row["osm_url"],name=row["name"],id="osm_node_1",types=["wreck"],
+                    trust="verified",country_code="XX",lat=1,lon=2)
+        site, = candidate([twin],[row],histories={"node/1":"https://example.invalid/history"})[0]
+        self.assertEqual(site["positionStatus"],"source point is not a wreck site")
 
     def test_previously_mapped_register_report_is_not_a_survey(self):
         row = dict(id="ukho_1", source="ukho",name="Fixture",country_code="XX",types=["wreck"],lon=3.25,lat=4.5,

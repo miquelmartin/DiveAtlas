@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { serveStatic } from "../server/static.js";
 import { groupWrecks } from "../src/field-wreck-groups.js";
 
-const root = "chart/wreck-dives/v8-20261213";
+const root = "chart/wreck-dives/v9-20261213";
 const json = async name => JSON.parse(await readFile(`${root}/${name}.json`, "utf8"));
 const tileKeys = async () => Object.entries((await json("index")).cells)
   .flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`));
@@ -68,6 +68,12 @@ it("keeps access, service and wartime loss separate from site evidence worldwide
   expect(mapped.find(s=>s.name==="Rosalie Moller")).toMatchObject({country:"EG",reportedLossYears:[1941]});
   expect(mapped.find(s=>s.name==="Spiegel Grove")).toMatchObject({country:"US"});
   expect(mapped.find(s=>s.name==="P29 - Patrol Boat")).toMatchObject({country:"MT"});
+  const lake = mapped.find(s=>s.name==="General Butler" && s.country==="US");
+  expect(lake.sources.find(q=>q.id===lake.positionSource)).toMatchObject({
+    lineage:"osm",evidence:expect.stringContaining("oldid=")});
+  const america = mapped.filter(s=>s.sources.some(q=>["node/2171748489","node/6563011236"].includes(q.id)));
+  expect(america).toHaveLength(1);
+  expect(america[0]).toMatchObject({positionSource:"node/6563011236",positionNote:expect.stringContaining("40 km")});
   const zenobia = sites.filter(s=>/zenobia/i.test(s.name));
   expect(zenobia).toHaveLength(1);
   expect(zenobia[0]).toMatchObject({country:"CY",positionSource:"node/5021578905",reportedLossYears:[1980],
@@ -152,6 +158,12 @@ it("ships the full ODbL adaptation only as a download; detail tiles partition it
   const stats = await json("selection");
   expect(stats.records).toBe(sites.length);
   expect(stats.pins).toBe(detail.length);
+  const nonspatial = sites.filter(s=>!s.position);
+  expect(stats.unplottedReasons).toEqual(nonspatial.reduce((counts,s)=>{
+    const reason = s.publicationHolds?.join(" + ") || s.positionStatus;
+    counts[reason] = (counts[reason] || 0) + 1;
+    return counts;
+  },{}));
   expect(stats.records + stats.mergedSourceRows + Object.values(stats.excludedRows).reduce((a,b) => a+b,0))
     .toBe(Object.values(stats.inputWreckRows).reduce((a,b) => a+b,0));
 });

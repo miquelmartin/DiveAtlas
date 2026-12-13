@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { serveStatic } from "../../server/static.js";
 import { mockCloud } from "./cloud-api.js";
 
-const release = "/chart/wreck-dives/v8-20261213/";
+const release = "/chart/wreck-dives/v9-20261213/";
 const previous = "/chart/wreck-dives/v4-20261211/";
 const retired = "/chart/wreck-dives/v3-20261210/";
 const oldWorker = `

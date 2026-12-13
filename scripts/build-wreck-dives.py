@@ -223,8 +223,9 @@ def identify(r, sub, tags, published_ids):
                 access=access, ref=ref, types=r.get("types",[]) if sub else [r["kind"]])
 
 
-def catalogue(sub, scuba, *, geometry, surveys, contexts):
+def catalogue(sub, scuba, *, geometry, surveys, contexts, histories=None):
     points, published_ids, public_refs = geometry
+    histories = histories or {}
     sg = {r["osm_url"]:r for r in scuba}
     documented = {other:oid for oid,ctx in contexts.items() for other in ctx.get("alsoReports",[])}
     statements = {s["id"]:s for ctx in contexts.values() if (s := ctx.get("pointStatement"))}
@@ -233,9 +234,9 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
         if "wreck" in r.get("types", []) or r["id"] in statements and r["source"]=="wikidata":
             twin = sg.get(r["source_ref"], {})
             row = identify(r, True, json.loads(twin.get("tags_json","{}")), published_ids)
-            if twin and twin["kind"] != "wreck":
+            if twin:
                 decision = identify(twin, False, json.loads(twin["tags_json"]), published_ids)
-                if twin.get("status") == "excluded" and decision["veto"] == "non_wreck_or_unsubstantiated_reef":
+                if twin["kind"]!="wreck" and twin.get("status") == "excluded" and decision["veto"] == "non_wreck_or_unsubstantiated_reef":
                     row["veto"] = "publisher_nonwreck"
                 row["holds"].update(decision["holds"])
                 row["uncertain"] |= decision["uncertain"]
@@ -246,6 +247,8 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
             rows.append(identify(r, False, json.loads(r["tags_json"]), published_ids))
     for row in rows:
         if row["oid"] and row["feature_role"] != "wreck feature node":
+            row["non_site_point"] = True
+        if contexts.get(row["oid"],{}).get("publication")=="not the hull position":
             row["non_site_point"] = True
         if contexts.get(row["oid"],{}).get("publication")=="removed":
             row["uncertain"] = True
@@ -313,6 +316,8 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
     for g in first.values():
         holds = {why for r in g for why in r["holds"]}
         protected = bool(holds)
+        register_context = next((surveys[r["key"]].get("evidence") for r in g
+                                 if r["ref"]["lineage"]=="ukho" and r["key"] in surveys),None)
         for r in g:
             r["protected"] = protected
             r["holds"] |= holds
@@ -322,7 +327,7 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
                 continue
             # Geometry must come from the actual feature, never the guide, a
             # namesake, or a register area's centre. Reviews add evidence only.
-            raw,ref,tags = r["raw"],r["ref"],r["tags"]
+            raw,ref = r["raw"],r["ref"]
             checked = contexts.get(r["oid"],{})
             survey = surveys.get(r["key"])
             if ref["lineage"] == "ukho" and not survey:
@@ -335,9 +340,6 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
                 r["identity_note"] |= bool(survey.get("uncertainIdentification"))
             if checked.get("evidence"):
                 ref["evidence"] = checked["evidence"]
-            cargo = tags.get("wreck:cargo","").strip().casefold()
-            benign_cargo = cargo in {"passengers","human","coal","timber","iron ore","ore pellets","pulp","sugar",
-                                     "porcelain","fish","seafood","ballast","sand"}
             reef = ref["lineage"] in {"fwc","noaa_reefs"} and re.search(
                 r"\b(?:ship|vessel|barge|tug|tanker|boat|freighter)\b",raw.get("description","").split(",")[0],re.I)
             if st := statements.get(r["key"]):
@@ -353,8 +355,20 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
                 r["pos"] = source_point(raw)
             elif key in points:
                 r["pos"] = points[key]
-            elif reef or r["feature_role"] == "wreck feature node" and (checked.get("publication")=="site" or benign_cargo):
+            elif reef:
                 r["pos"] = source_point(raw)
+            elif r["feature_role"] == "wreck feature node":
+                # The node supplies the geometry. Its entire cargo field is
+                # irrelevant to the site role; specific hazard claims are
+                # screened separately, before any geometry is consulted.
+                evidence = histories.get(r["oid"]) or register_context
+                if checked.get("publication")!="site" and not evidence:
+                    r["context_unresolved"] = True
+                    continue
+                if evidence:
+                    ref.setdefault("evidence",evidence)
+                r["pos"] = source_point(raw)
+                r["invalid_point"] = r["pos"] is None
     def primary_order(r):
         return (r["feature_role"] != "wreck feature node", r["sub"], r["raw"].get("status") != "listed", r["key"])
     sites = []
@@ -374,7 +388,8 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
             status = ("source point is not a wreck site" if all(r["non_site_point"] for r in g) else
                       "position not established" if any(r["uncertain"] for r in g) else
                       "register position not verified for publication" if any(r.get("register_only") for r in g) else
-                      "site observation pending review" if any(r["feature_role"]=="wreck feature node" for r in g) else
+                      "invalid source coordinate" if any(r.get("invalid_point") for r in g) else
+                      "independent site context unresolved" if any(r.get("context_unresolved") for r in g) else
                       "no screened site position")
         pinned = status == "approximate"
         record = {"name":p["name"] if pinned else nonspatial_name(p["name"]), "types":classification["types"], "positionStatus":status}
@@ -442,6 +457,8 @@ def catalogue(sub, scuba, *, geometry, surveys, contexts):
     # feature URLs, tags, original coordinates, geocoded names or spatial tile keys.
     for n,r in enumerate(sorted((s for s in sites if "position" not in s),key=lambda s:json.dumps(s,sort_keys=True)),1):
         r["id"] = f"record-{n:05}"
+    stats["unplottedReasons"] = Counter(" + ".join(r.get("publicationHolds",[])) or r["positionStatus"]
+                                       for r in sites if "position" not in r)
     stats.update(records=len(sites), pins=sum("position" in s for s in sites), mergedSourceRows=len(rows)-sum(stats["excludedRows"].values())-len(sites))
     return sorted(sites,key=lambda s:s["id"]),stats
 
@@ -534,10 +551,17 @@ def main():
         guide = list(csv.DictReader(line for line in f if not line.startswith("#")))
     if not set(contexts) <= {r["osm_type"]+"/"+r["osm_id"] for r in guide}:
         raise ValueError("Reviewed feature is absent from the pinned extract")
-    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts)
+    historyfile = ROOT.parent/"sources"/"osm-wreck-histories-20261213.json"
+    data = historyfile.read_bytes().replace(b"\r\n",b"\n")
+    historydigest = hashlib.sha256(data).hexdigest()
+    if historydigest!="41e8ce423f26de5dda2df3396e48d7311c694cb1205e2b543cd9e78104ce2d48":
+        raise ValueError("OSM historical evidence changed; review the new projection")
+    histories = json.loads(data)
+    sites,stats=catalogue(sub,guide,geometry=geometry,surveys=surveys,contexts=contexts,histories=histories["records"])
     write_candidate(args.output,sites,stats,sub["metadata"]["sources"],[*extra_inputs(),{
         "publisher":emodnet["attribution"],"licence":emodnet["licence"],"sha256":digest,"url":"../sources/"+surveyfile.name},{
-        "publisher":primary["attribution"],"licence":primary["licence"],"sha256":primarydigest,"url":"../sources/"+primaryfile.name}])
+        "publisher":primary["attribution"],"licence":primary["licence"],"sha256":primarydigest,"url":"../sources/"+primaryfile.name},{
+        "publisher":histories["attribution"],"sha256":historydigest,"url":"../sources/"+historyfile.name}])
     subprocess.run(["node",str(HERE/"build-wreck-groups.mjs"),str(args.output)],check=True)
     (args.output/"credits.html").write_text((HERE/"wreck-credits.html").read_text(encoding="utf-8"),
                                            encoding="utf-8",newline="\n")
