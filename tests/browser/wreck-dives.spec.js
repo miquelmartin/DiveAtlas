@@ -52,9 +52,9 @@ for (const upgrade of [false, true]) {
       await context.addCookies([{ name: "not-for-public-tiles", value: "private", url: origin }]);
       if (upgrade) {
         await page.goto(`${origin}/chart/README.md`);
-        const old = {};
-        for (const key of ["index","points/194_126","regional/19_12"])
-          old[key] = JSON.parse(await readFile(`.${previous}${key}.json`,"utf8"));
+        const stale = {id:"obsolete",name:"Old edition",position:gozo};
+        const old = {index:{cells:{points:["194_126"],regional:["19_12"]}},
+          "points/194_126":[stale],"regional/19_12":[stale]};
         await page.evaluate(async ({root,old,entry}) => {
           await navigator.serviceWorker.register("/sw.js");
           await navigator.serviceWorker.ready;
