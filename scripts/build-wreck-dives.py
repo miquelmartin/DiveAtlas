@@ -537,11 +537,25 @@ def dump(path, obj):
 
 
 def publication(sites, licences, extra_inputs):
+    def public_record(site):
+        if "position" in site:
+            if site["positionStatus"]!="approximate" or site.get("publicationHolds") or site.get("siteConcernEvidence"):
+                raise ValueError("A held record cannot carry a published position")
+            return site
+        # A name and condition-specific reason together form a subject lookup,
+        # even without coordinates. Keep the specific reasons in aggregate QA.
+        public = {k:site[k] for k in ("id","name","country","types","typeSource","sourceAccess","reportedLossYears")
+                  if k in site}
+        public["sources"] = [{k:v for k,v in ref.items() if k in {"catalog","lineage","trust","kind","decision",
+                                                                   "decisionReason","statusMentions"}}
+                             for ref in site["sources"]]
+        public["positionStatus"] = "not published"
+        return public
     return {"licence":"ODbL-1.0","licenceUrl":"https://opendatacommons.org/licenses/odbl/1-0/",
          "attribution":"Submersion and its credited source contributors; Scuba Guide; © OpenStreetMap contributors",
          "inputs":[{"publisher":"Submersion","release":"2026.11.18","url":SUB_URL,"sha256":SUB},
                    {"publisher":"Scuba Guide","url":SG_URL,"sha256":SG}, *extra_inputs],
-         "sourceLicences":licences,"sites":sites}
+         "sourceLicences":licences,"sites":[public_record(s) for s in sites]}
 
 
 def write_candidate(directory, catalogue, stats):

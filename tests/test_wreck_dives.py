@@ -23,6 +23,23 @@ def candidate(sub, guide, **kwargs):
 
 
 class PublicationTest(unittest.TestCase):
+    def test_public_nonspatial_records_cannot_be_filtered_by_a_private_condition(self):
+        source = feature(1, access="permit")
+        for update in ({"description":"Coordinates withheld."},{"hazards":"radiation"},{"reason":"on land"}):
+            records,_ = candidate([],[dict(source,**update)])
+            original, = records
+            public, = build["publication"](records,[],[])["sites"]
+            self.assertEqual(public["positionStatus"],"not published")
+            self.assertEqual(public["sourceAccess"],["permit"])
+            self.assertFalse({"publicationHolds","siteConcernEvidence","position"} & public.keys())
+            self.assertFalse(any({"id","url"} & ref.keys() for ref in public["sources"]))
+            self.assertIsNot(original,public)
+        plotted, = candidate([],[source])[0]
+        self.assertEqual(build["publication"]([plotted],[],[])["sites"],[plotted])
+        for extra in ({"publicationHolds":["private reason"]},{"positionStatus":"reported site condition unresolved"}):
+            with self.assertRaisesRegex(ValueError,"held record"):
+                build["publication"]([dict(plotted,**extra)],[],[])
+
     def test_reading_links_follow_publication_and_do_not_require_english(self):
         refs = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"review-osm-wreck-histories.py"))["references"]
         sources = [{"catalog":"scubaGuide","lineage":"osm","id":"node/1"}]

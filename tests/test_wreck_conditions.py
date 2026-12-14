@@ -61,22 +61,80 @@ class RegisterConditions(unittest.TestCase):
             self.assertEqual(self.trace_notice(joint%separator)[0],"survey reports hazardous material")
         for report in ("Divers have removed some live rounds from the wreck.",
                        "The frame has been removed. No live rounds were found on the wreck.",
-                       "The frame has been removed; live rounds were recovered from this wreck."):
+                       "The frame has been removed; live rounds were recovered from this wreck.",
+                       "The inspection recovered possibly hazardous material on this wreck.",
+                       "The team recovered a fragment thought to be hazardous material on this wreck."):
             self.assertEqual(self.trace_notice(report)[0],R["NO_SOURCE_NOTICE"])
+        self.assertEqual(self.trace_notice("A bracket was recovered and possibly hazardous material was found on the wreck.")[0],
+                         "reported site condition unresolved")
+        for original in ("Material1","An unidentified sample"):
+            attribution = original+" recovered by the inspection team, possibly hazardous material"
+            result,facts = self.trace_notice(attribution+" from a box on this wreck.")
+            self.assertEqual(result,R["NO_SOURCE_NOTICE"])
+            self.assertIn("possible identification of recovered item",{f.finding for f in facts})
+            self.assertEqual(self.trace_notice(attribution+" still present on this wreck.")[0],
+                             "reported site condition unresolved")
 
-    def test_release_cannot_open_over_a_missed_nested_observation(self):
+    def test_qualified_visible_contents_are_not_their_container(self):
         body = "On this wreck an inspection panel is open, revealing what appears to be live ammunition."
-        try:
-            notices = R["site_notices"]({"surveying_details":body})
-        except R["UnqualifiedPublication"] as stopped:
-            self.assertEqual(stopped.source_notice,R["NO_SOURCE_NOTICE"])
-            with self.assertRaises(R["UnqualifiedPublication"]):
-                R["require_condition_coverage"]()
-        else:
-            self.assertEqual(notices,{"reported site condition unresolved"})
+        notice,facts = self.trace_notice(body)
+        self.assertEqual(notice,"reported site condition unresolved")
+        container,observed = facts
+        self.assertEqual(container.finding,"inspected container")
+        self.assertEqual((observed.finding,observed.scope),("qualified finding","wreck"))
+        self.assertEqual(observed.relative_to,container.subject)
+        self.assertNotEqual(observed.subject,observed.relative_to)
+        notice,facts = self.trace_notice("On this wreck material7 is open, revealing what appears to be radioactive material.")
+        self.assertEqual(notice,"reported site condition unresolved")
+        outer,inner = facts
+        self.assertEqual((outer.category,outer.subject),("material7",inner.relative_to))
+        self.assertNotEqual(outer.category,inner.category)
+        for history in ("", "Formerly used for training.", "Ancien navire de commerce."):
+            self.assertEqual(R["site_notices"]({"surveying_details":body,"circumstances_of_loss":history}),{notice})
         for contrary in (body.replace("this wreck","a different wreck"),body.replace("live ammunition","an empty case"),
+                         body.replace("live ammunition","no hazardous material"),
+                         body.replace("live ammunition","hazardous material which was subsequently recovered"),
+                         body.replace("live ammunition","hazardous material depicted in a drawing"),
+                         body.replace("inspection panel","diagram"),body.replace("is open","is not open"),
                          'The cargo manifest describes "live ammunition in a box".'):
-            self.assertEqual(R["source_notice"]({"surveying_details":contrary},R["UKHO"]),R["NO_SOURCE_NOTICE"])
+            with self.subTest(contrary=contrary):
+                self.assertEqual(self.trace_notice(contrary)[0],R["NO_SOURCE_NOTICE"])
+
+    def test_cause_of_a_restriction_is_not_a_neighbour_or_negated_permission(self):
+        body = "Permission to enter cannot be granted because of the possible presence of hazardous material on this wreck."
+        self.assertEqual(self.trace_notice(body)[0],"reported site condition unresolved")
+        actual,facts = self.trace_notice(body.replace("cannot be granted","is granted"))
+        self.assertEqual(actual,"reported site condition unresolved")
+        self.assertFalse(any("restriction" in f.finding for f in facts))
+        for contrary in (body.replace("possible presence","absence"),body.replace("possible presence of","traffic around"),
+                         body.replace("this wreck","a different wreck"),
+                         "Entry is prohibited because of traffic near hazardous material on the wreck."):
+            with self.subTest(contrary=contrary):
+                self.assertEqual(self.trace_notice(contrary)[0],R["NO_SOURCE_NOTICE"])
+
+    def test_collective_appraisal_requires_a_bound_inspection_group(self):
+        body = "Material1 and material2 were found on the wreck. "
+        for request in ("Inspectors proposed removal of these hazards.",
+                        "The team has been requested to assist by marking these hazards."):
+            self.assertEqual(self.trace_notice(body+request)[0],"survey reports hazardous material")
+            self.assertEqual(self.trace_notice(body.replace("material2","loose timbers")+request)[0],R["NO_SOURCE_NOTICE"])
+        for contrary in ("An investigation ruled out these hazards.", "These hazards were never substantiated.",
+                         "If confirmed, inspectors proposed removal of these hazards.",
+                         "The manual discussed the removal of these hazards."):
+            self.assertEqual(self.trace_notice(body+contrary)[0],R["NO_SOURCE_NOTICE"])
+        self.assertEqual(self.trace_notice("Material found at this site and described as unsafe.")[0],
+                         "survey reports hazardous material")
+
+    def test_an_alternative_identification_is_not_an_affirmation_of_either_object(self):
+        body = "Radioactive material or empty containers were seen on the wreck."
+        self.assertEqual(self.trace_notice(body)[0],"reported site condition unresolved")
+        self.assertEqual(self.trace_notice(body.replace("or","and"))[0],"survey reports hazardous material")
+        self.assertEqual(self.trace_notice("Radioactive material was seen in blue or green boxes on the wreck.")[0],
+                         "survey reports hazardous material")
+        for join,notice in (("and","survey reports hazardous material"),("or","reported site condition unresolved")):
+            result,facts = self.trace_notice("Live "+join+" spent ammunition were found on the wreck.")
+            self.assertEqual(result,notice)
+            self.assertEqual([(f.stated_state,f.subject) for f in facts],[("live","subject1"),("spent","subject2")])
 
     def test_incoming_report_preserves_alternative_scope_and_does_not_make_investigator_an_eyewitness(self):
         frame = "The site is being examined by Fictional Team following a report that %s have been found %s."
