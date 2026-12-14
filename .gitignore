@@ -5,6 +5,7 @@ test-results/
 .DS_Store
 Thumbs.db
 dist-functions/
+dist-functions-review/
 local.settings.json
 .env
 .env.*

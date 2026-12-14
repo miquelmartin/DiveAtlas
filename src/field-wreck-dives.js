@@ -127,7 +127,7 @@ function wreckDetails(p, standalone = true) {
     node.append(access);
   }
   for (const ref of p.sources) {
-    const line = document.createElement("div"), publisher = ref.catalog === "scubaGuide" ? "Scuba Guide" : "Submersion";
+    const line = document.createElement("div"), publisher = ref.publisher ?? (ref.catalog === "scubaGuide" ? "Scuba Guide" : "Submersion");
     line.textContent = `${publisher} · ${ref.id}${ref.kind === "register" ? " · register" : ""}${ref.id === p.positionSource ? (p.locationPublisher ? " (matched observation)" : " (plotted position)") : ""} `;
     if (ref.decision === "excluded") line.append(`Not listed as a dive: ${ref.decisionReason || "publisher decision"}. `);
     if (ref.featureRole) line.append(`Feature: ${ref.featureRole}. `);

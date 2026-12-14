@@ -627,7 +627,9 @@ def publication(sites, licences, extra_inputs, *, geometry_credit=None):
 def write_candidate(directory, catalogue, stats):
     """Partition an already public catalogue. Never load or substitute source geometry here."""
     digest = hashlib.sha256(encoded(catalogue)).hexdigest()
-    if not PUBLIC_MAP_INPUT.is_file() or json.loads(PUBLIC_MAP_INPUT.read_bytes()).get("catalogueSha256")!=digest:
+    manifest = (HERE/"evidence"/"visitor-products-edition.json"
+                if catalogue.get("edition")=="v12-20261214" else PUBLIC_MAP_INPUT)
+    if not manifest.is_file() or json.loads(manifest.read_bytes()).get("catalogueSha256")!=digest:
         raise ValueError("Spatial publication differs from the verified edition")
     sites = catalogue["sites"]
     for site in sites:
