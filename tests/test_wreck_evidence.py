@@ -136,6 +136,39 @@ class AnonymousSurveyEvidence(unittest.TestCase):
         self.assertIn("activity restriction cites object",cited["evidence"])
         self.assertNotIn("affirmative risk assessment",cited["evidence"])
 
+    def test_scoped_public_caution_is_not_just_an_inventory_or_a_material_assessment(self):
+        for notice in ("Danger area for diving due to material on the wreck.",
+                       "Caution to survey crews owing to vessel traffic.",
+                       "Warning for visitors because of an unstable walkway."):
+            result = self.read(notice)
+            self.assertIn("scoped caution with stated reason",result["evidence"])
+            self.assertNotIn("affirmative risk assessment",result["evidence"])
+        for sentence in ("The danger buoy was moved due to strong winds.",
+                         "The survey was shortened because of a warning to visitors.",
+                         "The manual says to issue a warning to visitors because of vessel traffic.",
+                         "A danger area for diving was withdrawn because of a revised survey."):
+            self.assertNotIn("scoped caution with stated reason",self.read(sentence)["evidence"])
+
+    def test_an_independent_qualification_cannot_erase_an_attributed_assessment(self):
+        finding = "3.2.2018 Inspectors found material1 on the wreck. It is considered dangerous if disturbed."
+        unrelated = "4.2.2019 Material2 may be present in a different compartment."
+        for history in ("", "The vessel was formerly carrying timber.", "La carga del ultimo viaje fue madera."):
+            for entries in ((finding,unrelated,history),(history,unrelated,finding)):
+                result = self.read("\n".join(entries))
+                self.assertIn("qualified finding",result["evidence"])
+                self.assertEqual(result["disposition"],"source risk assessment")
+        disputed = "5.2.2020 Material1 present on the wreck. It is not considered dangerous."
+        self.assertEqual(self.read(finding+"\n"+disputed)["disposition"],"qualified or conflicting account")
+
+    def test_contrary_assessment_before_documented_clearance_is_not_about_a_later_finding(self):
+        first = "1.1.2005 Material present. It is not considered hazardous."
+        clearance = "1.1.2010 The entire site is now clear of all material."
+        latest = "1.1.2015 Material observed at this site. It is hazardous if disturbed."
+        for entries in ((first,clearance,latest),(latest,first,clearance)):
+            self.assertEqual(self.read("\n".join(entries))["disposition"],"source risk assessment")
+        for partial in ("1.1.2010 Some material was removed.", "1.1.2010 Divers found no material."):
+            self.assertEqual(self.read("\n".join((first,partial,latest)))["disposition"],"qualified or conflicting account")
+
     def test_publisher_capitalization_does_not_change_compounds_or_qualifications(self):
         for text in ("Material1 was observed and these considered by the material2 company to be particularly dangerous.",
                      "Material visible on this site (not considered a hazard).",

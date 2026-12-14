@@ -190,6 +190,7 @@ ASSESSOR = re.compile(r"\b(considered|assessed|deemed) by [^,;:]+? (?=to be\b)")
 RESTRICTION = re.compile(r"\b(?:is|are|remains?)\s+(?:strictly |currently )?(?:prohibited|forbidden|restricted)\b")
 RESTRICTION_MENTION = re.compile(r"\b(?:prohibited|forbidden|restricted)\b")
 REASON = re.compile(r"\b(?:because of|owing to|due to|on account of|as a result of)\b")
+CAUTION_HEADING = re.compile(r"^(?:(?:a|the|this) )?(?:caution|warning|(?:danger|hazard|risk) (?:area|zone))\b")
 MEASUREMENT = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?:[ \t]*[″′\"]|(?:in|mm|cm|ft)\.?(?!\w)|[ \t]+(?:inches|inch|mm|cm|feet)\b)[ \t]*",re.I)
 FINITE = re.compile(r"\b(?:is|are|has|have|was|were|reported|remains?|found|seen|recovered|removed|"
                     r"considered|noted|contains?|located|sighted|observed)\b")
@@ -251,6 +252,11 @@ def report_facts(publisher,field,reported,clause,antecedents):
         facts.append(fact("reported restriction; effective status unestablished",""))
     if reason:
         facts.append(fact("source states restriction reason",""))
+    heading = CAUTION_HEADING.match(clause)
+    if heading and (cause := REASON.search(clause,heading.end())):
+        scope = clause[heading.end():cause.start()]
+        if re.search(r"\b(?:to|for|with|regarding|concerning)\b",scope) and not (FINITE.search(scope) or NEGATIVE.search(scope)):
+            facts.append(fact("scoped caution with stated reason",""))
     if not subjects:
         # An immediately following elliptical assessment can qualify a finding
         # in this report, but cannot select between multiple possible objects.
@@ -337,20 +343,27 @@ def read_report_evidence(publisher,fields,*,ukho_dates=False):
     def superseded(f):
         return any(g.publisher==f.publisher and g.category==f.category and g.reported and f.reported and
                    g.reported>f.reported for g in assessed)
-    if claims and all(superseded(f) for f in claims):
-        state = "superseded by current assessment"
+    def contested(f):
+        if f.finding.startswith("qualified"):
+            return True
+        for g in facts:
+            if g.category!=f.category or g.publisher!=f.publisher:
+                continue
+            if f.finding=="affirmative risk assessment" and g.finding=="negative risk assessment" and not superseded(g):
+                return True
+            if (g.finding in {"negative inspection","completed work","current whole-site assessment"}
+                    and (not g.reported or not f.reported or g.reported>=f.reported)):
+                return True
+        return False
+    pending = [f for f in claims if not superseded(f)]
+    if any(f.finding=="affirmative risk assessment" and not contested(f) for f in pending):
+        state = "source risk assessment"
+    elif any(contested(f) for f in pending):
+        state = "qualified or conflicting account"
+    elif pending:
+        state = "reported physical finding"
     elif claims:
-        pending = [f for f in claims if not superseded(f)]
-        if (any(f.finding.startswith("qualified") for f in pending)
-                or any(f.finding=="affirmative risk assessment" and g.finding=="negative risk assessment" and g.category==f.category
-                       for f in pending for g in facts)
-                or any(g.category==f.category and g.finding in {"negative inspection","completed work","current whole-site assessment"}
-                       and (not g.reported or not f.reported or g.reported>=f.reported) for f in pending for g in facts)):
-            state = "qualified or conflicting account"
-        elif any(f.finding=="affirmative risk assessment" for f in pending):
-            state = "source risk assessment"
-        else:
-            state = "reported physical finding"
+        state = "superseded by current assessment"
     elif roles:
         state = "scoped evidence only"
     else:
