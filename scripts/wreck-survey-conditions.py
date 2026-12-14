@@ -180,6 +180,9 @@ ACTIVE_WORK = re.compile(RECOVERY.pattern+r"\s+(?:(?:the|all|some|several|a|smal
                          r"pieces?|samples?|quantit(?:y|ies)|fragments?)\s+)*$")
 PASSIVE_WORK = re.compile(r"^\s*(?:(?:was|were|is|has|have|had|been|may|might|could|not|never|to|be|partly|all)\s+)*"
                           +RECOVERY.pattern)
+PASSIVE_END = re.compile(r"\b(?:was|were|is|are|(?:has|have|had) been)\s+$")
+OWN_OBSERVATION = re.compile(r"^\s+(?:(?:(?:can|could|may|might) be|was|were|is|are|(?:has|have) been) )?"
+                             r"(?:found|observed|seen|sighted)\b")
 UNCERTAINTY = re.compile(r"\b(?:possibly|possible|probably|presumably|suspected|apparently|may|might|could|believed|"
                          r"unconfirmed|uncertain|reportedly|thought|appears?)\b")
 OTHER = re.compile(r"\b(?:another|other|different|unrelated|nearby|adjacent|surrounding)\s+(?:site|wreck|vessel|area)\b")
@@ -216,6 +219,17 @@ INSPECTED_STATE = re.compile(r"^(?:(?:was|were|is|are|has been|have been)\s+)?"
 RESTRICTION = re.compile(r"\b(?:is|are|remains?)\s+(?:strictly |currently )?(?:prohibited|forbidden|restricted)\b")
 RESTRICTION_MENTION = re.compile(r"\b(?:prohibited|forbidden|restricted)\b")
 REASON = re.compile(r"\b(?:because of|owing to|due to|on account of|as a result of)\b")
+COMMUNICATED = r"(?:(?:was|were|has been|have been) )?(?:informed|notified|advised|warned) (?:of|about) "
+RECIPIENT = re.compile(r"(?:^|(?<=[.;]))\s*(?P<party>[\w '&-]+?) "+COMMUNICATED)
+LOCAL_RISK = re.compile(
+    r"(?:(?P<recipient>observer\d+) "+COMMUNICATED+r")?"
+    r"(?:(?:the|a|an) )?(?:(?P<qualifier>potential|possible|suspected|no) )?(?:danger|hazard|risk)"
+    r"(?: (?:to|for) (?:the )?(?:divers?|personnel|people|workers?|crews?|inspectors?|visitors?))?"
+    r" (?:from|posed by|due to) (?:the |some )?(?P<object>material\d+)(?: (?:remaining|present|found))? "
+    r"(?:in|on|at|aboard) (?:the |this )?(?:wreck(?:age)?|site|hull)")
+NON_PARTY = re.compile(r"\b(?:if|unless|when|who|whether|formerly|previously|once|before|after|"
+                       r"denied|nobody|none|never|not|no|to|from|due|historically|apparently|be|been|should|would|must|"
+                       r"may|might|could|will|can|of danger|of risk)\b")
 CAUTION_HEADING = re.compile(r"^(?:(?:a|the|this) )?(?:caution|warning|(?:danger|hazard|risk) (?:area|zone))\b")
 MEASUREMENT = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?:[ \t]*[″′\"]|(?:in|mm|cm|ft)\.?(?!\w)|[ \t]+(?:inches|inch|mm|cm|feet)\b)[ \t]*",re.I)
 FINITE = re.compile(r"\b(?:is|are|has|have|was|were|reported|remains?|found|seen|recovered|removed|"
@@ -273,7 +287,8 @@ class ReportLabels:
         return f"subject{self._subjects}"
 
     def bind_party(self,m):
-        if FINITE.search(m["party"]) or NEGATIVE.search(m["party"]) or re.search(r"\b(?:by|but|whereas|who)\b",m["party"]):
+        if (FINITE.search(m["party"]) or NEGATIVE.search(m["party"]) or re.search(r"\b(?:by|but|whereas|who)\b",m["party"])
+                or m.re is RECIPIENT and any(p.search(m["party"]) for p in (NON_PARTY,NON_ASSERTION,UNCERTAINTY))):
             return m[0]
         begin,end = m.span("party")
         n = self._parties.setdefault(m["party"],len(self._parties)+1)
@@ -348,6 +363,15 @@ def report_facts(publisher,field,reported,clause,antecedents,labels,explicitly_a
         if PASSIVE_FIND.fullmatch(clause):
             return [fact("report about another site","",labels.subject())]
         return []
+    # In a source warning the recipient, people at risk and cause are different
+    # roles. Only a cause placed at this wreck can support a material notice.
+    appraisal = LOCAL_RISK.fullmatch(clause)
+    if appraisal:
+        recipient,qualifier = appraisal["recipient"],appraisal["qualifier"]
+        if recipient:
+            party,party_role = recipient,"notified party"
+        role = ("negative" if qualifier=="no" else "qualified" if qualifier or recipient else "affirmative")
+        return [fact(role+" risk assessment",appraisal["object"],labels.subject(),"wreck",relayed=bool(recipient))]
     current_rule = RESTRICTION.search(clause)
     restriction = current_rule or RESTRICTION_MENTION.search(clause)
     if restriction and (re.search(r"\bif\b",clause[:restriction.start()]) or NEGATIVE.search(clause[:restriction.end()])):
@@ -412,7 +436,12 @@ def report_facts(publisher,field,reported,clause,antecedents,labels,explicitly_a
         if FULL_CLEAR.fullmatch(text):
             facts.append(fact("current whole-site assessment",category,scope="wreck"))
             continue
-        recovered = COMPLETED.fullmatch(text) or ACTIVE_WORK.search(before) or PASSIVE_WORK.search(after)
+        work = ACTIVE_WORK.search(before)
+        if work and PASSIVE_END.search(before[:work.start()]) and OWN_OBSERVATION.match(after):
+            # Flattened reports can juxtapose two subjects without a stop:
+            # the preceding passive has its own subject, not this direct object.
+            work = None
+        recovered = COMPLETED.fullmatch(text) or work or PASSIVE_WORK.search(after)
         if recovered:
             if not (UNCERTAINTY.search(text) or NEGATIVE.search(text) or re.search(r"\bto be\s+"+RECOVERY.pattern,text)):
                 facts.append(fact("completed work",category))
@@ -483,6 +512,7 @@ def read_report_evidence(publisher,fields,*,ukho_dates=False):
             body = re.sub(r"\(([^()]*)\)",enclosure,body)
             # Bind credited parties before replacing object nouns or breaking
             # conjunctions: an organisation's name can contain both.
+            body = RECIPIENT.sub(labels.bind_party,body)
             body = MATERIAL.sub(neutral,INVESTIGATOR.sub(labels.bind_party,ASSESSOR.sub(labels.bind_party,body)))
             sentences = (part for line in re.split(r"[.;\n]",body) for part in propositions(line) if part.strip())
             for sentence,following in pairwise(chain(sentences,("",))):

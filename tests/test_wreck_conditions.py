@@ -29,6 +29,55 @@ class RegisterConditions(unittest.TestCase):
                 decision = stop.source_notice
         return decision,events
 
+    def test_notice_binds_the_cause_not_the_recipient_or_activity(self):
+        warning = "The inspection office was notified of a potential risk to personnel from ordnance present on this hull."
+        later = "3.2.2020 The entire site is now clear of all ordnance."
+        for history in ("", "Formerly carrying timber.", "La carga del ultimo viaje fue madera."):
+            actual,facts = self.trace_notice(history+"\n1.2.2018 "+warning)
+            self.assertEqual(actual,"reported site condition unresolved")
+            appraisal, = facts
+            self.assertEqual((appraisal.finding,appraisal.party_role,appraisal.scope),
+                             ("qualified risk assessment","notified party","wreck"))
+            self.assertNotEqual(appraisal.party,appraisal.subject)
+            self.assertTrue(appraisal.relayed)
+        self.assertEqual(self.trace_notice(warning.replace("inspection office","Munitions and Recovery Group")),
+                         self.trace_notice(warning))
+        actual,_ = self.trace_notice("Danger to workers posed by ordnance in the wreck.")
+        self.assertEqual(actual,"survey reports hazardous material")
+        for before in (warning.replace("was notified","should be notified"),warning.replace("was notified","was not notified"),
+                       warning.replace("potential risk","no risk"),warning.replace("on this hull","nearby"),
+                       warning.replace("from ordnance present","from traffic around ordnance"),
+                       warning.replace("to personnel","to navigation"),warning.replace("ordnance present","a metal plate"),
+                       "The manual says: "+warning, "At the time of loss "+warning.lower(),
+                       "1.2.2018 "+warning+"\n"+later):
+            with self.subTest(before=before):
+                self.assertEqual(self.trace_notice(before)[0],R["NO_SOURCE_NOTICE"])
+        self.assertEqual(self.trace_notice("1.2.2018 "+warning+"\n"+later.replace("ordnance","ammunition"))[0],
+                         "reported site condition unresolved")
+
+    def test_completed_work_on_a_different_subject_does_not_consume_a_new_observation(self):
+        joint = "The frame has been removed%s live rounds can be found on this wreck."
+        for separator in ("", ";", "."):
+            self.assertEqual(self.trace_notice(joint%separator)[0],"survey reports hazardous material")
+        for report in ("Divers have removed some live rounds from the wreck.",
+                       "The frame has been removed. No live rounds were found on the wreck.",
+                       "The frame has been removed; live rounds were recovered from this wreck."):
+            self.assertEqual(self.trace_notice(report)[0],R["NO_SOURCE_NOTICE"])
+
+    def test_release_cannot_open_over_a_missed_nested_observation(self):
+        body = "On this wreck an inspection panel is open, revealing what appears to be live ammunition."
+        try:
+            notices = R["site_notices"]({"surveying_details":body})
+        except R["UnqualifiedPublication"] as stopped:
+            self.assertEqual(stopped.source_notice,R["NO_SOURCE_NOTICE"])
+            with self.assertRaises(R["UnqualifiedPublication"]):
+                R["require_condition_coverage"]()
+        else:
+            self.assertEqual(notices,{"reported site condition unresolved"})
+        for contrary in (body.replace("this wreck","a different wreck"),body.replace("live ammunition","an empty case"),
+                         'The cargo manifest describes "live ammunition in a box".'):
+            self.assertEqual(R["source_notice"]({"surveying_details":contrary},R["UKHO"]),R["NO_SOURCE_NOTICE"])
+
     def test_incoming_report_preserves_alternative_scope_and_does_not_make_investigator_an_eyewitness(self):
         frame = "The site is being examined by Fictional Team following a report that %s have been found %s."
         both = "either in the wreckage or nearby"
