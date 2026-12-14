@@ -1945,8 +1945,9 @@ test.describe("touch summary", () => {
   test("coincident wrecks remain inspectable without selecting nearby logbook dives", async ({ page }) => {
     const position = [7.15, 7.15];
     await page.route("**/wreck-dives/*/index.json", route => route.fulfill({ json:{cells:{points:["187_97"],regional:[],overview:[]}} }));
+    await page.route("**/wreck-dives/*/mass/index.json", route => route.fulfill({ json:{cells:{points:[],regional:[],overview:[]}} }));
     await page.route("**/points/187_97.json", route => route.fulfill({ json:["A","B"].map(id=>({
-      id, name:`Fixture wreck ${id}`, position, types:["wreck"], sources:[{id,catalog:"submersion"}],
+      id, name:`Fixture wreck ${id}`, position, role:"Dive site", types:["wreck"], sources:[{id,catalog:"submersion"}],
     })) }));
     await open(page, 375, 740, [["Logbook site", 7.1505, 7.15]], [0,0]);
     await page.locator("#field-find").click();

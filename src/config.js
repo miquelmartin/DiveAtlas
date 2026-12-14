@@ -1,5 +1,5 @@
 export const APP_VERSION = "1.1.0";
-export const WRECK_EDITION = "v11-20261213";
+export const WRECK_EDITION = "v12-20261215";
 export const DB_NAME = "diveatlas";
 export const DB_VERSION = 5;
 export const DIVE_IMPORT_VERSION = 3;
