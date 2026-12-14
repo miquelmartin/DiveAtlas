@@ -121,11 +121,11 @@ class SourceRoles(unittest.TestCase):
         self.assertFalse(result(dict(row,position_m="unknown")))
         self.assertFalse(result(row,dict(row,type="boat")))
 
-    def test_revised_review_cannot_write_spatial_artifacts(self):
+    def test_worldwide_mixed_inputs_are_not_an_approved_public_map_product(self):
         build = A["B"]
         with patch.object(Path,"mkdir",side_effect=AssertionError("created output before validation")):
-            with self.assertRaisesRegex(ValueError,"verified edition"):
-                build["write_candidate"](Path("unwritten"),{"sites":[]},{})
+            with self.assertRaisesRegex(ValueError,"No verified public geometry"):
+                build["public_map_input"](None,manifest=Path("no-such-manifest.json"))
 
     def test_inventory_placement_role_is_not_inferred_from_reef_name_or_loss_history(self):
         base = dict(id="placement",source="fwc",types=["wreck"],lat=1,lon=2,name="Ship Reef")

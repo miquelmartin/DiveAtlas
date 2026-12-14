@@ -100,13 +100,20 @@ function wreckDetails(p, standalone = true) {
     node.append(heading);
   }
   const note = document.createElement("div");
-  note.textContent = "Approximate published wreck position. Not an entry point or evidence of access or dive suitability.";
+  note.textContent = p.locationRole
+    ? `Approximate published location: ${p.locationRole}. For regional discovery, not navigation or evidence of access or dive suitability.`
+    : "Approximate published wreck position. Not an entry point or evidence of access or dive suitability.";
   if (p.sources.some(s => s.catalog === "submersion" && s.lineage === "osm" && p.sources.some(r => r.catalog === "scubaGuide" && r.url === s.url)))
     note.append(" Both catalogues reference the same OpenStreetMap object.");
   for (const text of [p.identityNote,p.positionNote]) if (text) note.append(" ",text);
   const classification = document.createElement("div");
   classification.textContent = `Type: ${p.types.map(t => t.replaceAll("_", " ")).join(", ")}`;
   node.append(note, classification);
+  if (p.locationPublisher && p.locationPublication?.startsWith("https://")) {
+    const credit = document.createElement("div"), a = document.createElement("a");
+    a.href = p.locationPublication; a.textContent = p.locationPublisher; a.target = "_blank"; a.rel = "noreferrer";
+    credit.append("Location published by ",a); node.append(credit);
+  }
   if (p.accessNote) {
     const text = document.createElement("div");
     text.append("Scheduled monument. ",p.accessNote," ");
@@ -121,7 +128,7 @@ function wreckDetails(p, standalone = true) {
   }
   for (const ref of p.sources) {
     const line = document.createElement("div"), publisher = ref.catalog === "scubaGuide" ? "Scuba Guide" : "Submersion";
-    line.textContent = `${publisher} · ${ref.id}${ref.kind === "register" ? " · register" : ""}${ref.id === p.positionSource ? " (plotted position)" : ""} `;
+    line.textContent = `${publisher} · ${ref.id}${ref.kind === "register" ? " · register" : ""}${ref.id === p.positionSource ? (p.locationPublisher ? " (matched observation)" : " (plotted position)") : ""} `;
     if (ref.decision === "excluded") line.append(`Not listed as a dive: ${ref.decisionReason || "publisher decision"}. `);
     if (ref.featureRole) line.append(`Feature: ${ref.featureRole}. `);
     if (ref.statusMentions?.length) line.append(`Source notes: ${ref.statusMentions.join(", ")}. `);
