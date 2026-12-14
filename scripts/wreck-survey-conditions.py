@@ -158,3 +158,201 @@ def statements(publisher,fields,*,ukho_dates=False):
             event = interpret(publisher,field,reported,sentence)
             if event:
                 yield event
+
+
+# The aggregate reader works on anonymous material classes. It reports what
+# the source asserts, not what the material is or whether a point may be drawn.
+SUBJECT = re.compile(r"\bmaterial\d*\b",re.I)
+SITE_NOUN = re.compile(r"\b(?:site|wreck(?:age)?|wk|structure|hull|hold|seabed|onboard|aboard|deck)\b")
+SIGHTING = re.compile(r"\b(?:found|observed|noted|sighted|seen|visible|detected|located|identified|"
+                      r"scattered|strewn|lying|lies?|exposed|present|remains?|contained)\b")
+RECOVERY = re.compile(r"\b(?:removed|cleared|recovered|destroyed|salvaged|disposed)\b")
+ACTIVE_WORK = re.compile(RECOVERY.pattern+r"\s+(?:(?:the|all|some|several|a|small|large|few|one|two|of|"
+                         r"pieces?|samples?|quantit(?:y|ies)|fragments?)\s+)*$")
+PASSIVE_WORK = re.compile(r"^\s*(?:(?:was|were|is|has|have|had|been|may|might|could|not|never|to|be|partly|all)\s+)*"
+                          +RECOVERY.pattern)
+UNCERTAINTY = re.compile(r"\b(?:possibly|possible|probably|presumably|suspected|apparently|may|might|could|believed|"
+                         r"unconfirmed|uncertain|reportedly|thought|appears?)\b")
+OTHER = re.compile(r"\b(?:another|other|different|unrelated|nearby|adjacent|surrounding)\s+(?:site|wreck|vessel|area)\b")
+NON_ASSERTION = re.compile(r"\b(?:whether|assuming|manual|instruction|hypothetical|manifest|cargo list|"
+                           r"at (?:the )?time of (?:loss|sinking)|before (?:the )?(?:sinking|departure)|"
+                           r"prior to (?:the )?loss|when (?:it|she) (?:sank|was lost)|"
+                           r"historically|formerly|during (?:the )?voyage)\b")
+PLANNED = re.compile(r"\b(?:intend(?:s|ed)?|plans?|planned|propos(?:e|ed)|requested|hopes?|will)\b"
+                     r"[^,;]*\b(?:search\w*|inspect\w*|remov\w*|clear\w*|find|recover\w*|complet\w*)\b")
+ACTION_USE = re.compile(r"\b(?:using|used|by means of|by use of|with the use of)\b|\b(?:dispersed|demolished|struck|sunk|hit) by\b")
+NEGATIVE = re.compile(r"\b(?:no|none|neither|not|never|without|nor)\b")
+RISK = re.compile(r"\b(?:hazard(?:ous)?|danger(?:ous)?|unsafe|risk)\b")
+ASSESS = re.compile(r"^(?:(?:it|they|these|this|which)\s+)?"
+                    r"(?:(?:is|are|be|to be|not|no|thought|considered|assessed|deemed|reportedly|"
+                    r"presents?|poses?|a|an|still|particularly|potentially|very|significant)\s+)+$")
+ASSESSOR = re.compile(r"\b(considered|assessed|deemed) by [^,;:]+? (?=to be\b)")
+RESTRICTION = re.compile(r"\b(?:is|are|remains?)\s+(?:strictly |currently )?(?:prohibited|forbidden|restricted)\b")
+RESTRICTION_MENTION = re.compile(r"\b(?:prohibited|forbidden|restricted)\b")
+REASON = re.compile(r"\b(?:because of|owing to|due to|on account of|as a result of)\b")
+MEASUREMENT = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?:[ \t]*[″′\"]|(?:in|mm|cm|ft)\.?(?!\w)|[ \t]+(?:inches|inch|mm|cm|feet)\b)[ \t]*",re.I)
+FINITE = re.compile(r"\b(?:is|are|has|have|was|were|reported|remains?|found|seen|recovered|removed|"
+                    r"considered|noted|contains?|located|sighted|observed)\b")
+INVENTORY = re.compile(r"\b(?:found|observed|sighted|seen) (?:in|on|at|among) (?:the |this |its )?"
+                       r"(?:bow|stern|deck|hull|hold|wreckage)\b|"
+                       r"\b(?:wreckage|debris)\b[^;]*\b(?:among(?:st)?|within) which (?:are|were|lie)\b")
+
+
+def assessment(predicate):
+    risk = RISK.search(predicate)
+    if not risk or not ASSESS.fullmatch(predicate[:risk.start()].lstrip()):
+        return None
+    tail = predicate[risk.end():].lstrip()
+    if tail and not re.match(r"^(?:[,;:.]|\b(?:to|for|in|if|when|unless|because|as|from|by|on|at|that|and|but)\b)",tail):
+        # A noun label or an attributive adjective is not a predicate
+        # assessing the previously mentioned object.
+        return None
+    modifiers = predicate[:risk.start()]
+    if NEGATIVE.search(modifiers):
+        return "negative risk assessment"
+    if UNCERTAINTY.search(modifiers) or "potentially" in modifiers:
+        return "qualified risk assessment"
+    return "affirmative risk assessment"
+
+
+def remove_measurements(text):
+    return MEASUREMENT.sub("",text)
+
+
+def propositions(sentence):
+    for contrast in re.split(r"\b(?:but|whereas|however)\b",sentence,flags=re.I):
+        phrase = ""
+        for part in re.split(r"\band\b|&",contrast,flags=re.I):
+            if FINITE.search(part) and (FINITE.search(phrase) or re.match(r"\s*(?:these|they|it|this)\b",part,re.I)):
+                yield phrase
+                phrase = ""
+            phrase = phrase+" and "+part if phrase else part
+        if phrase:
+            yield phrase
+
+
+def report_facts(publisher,field,reported,clause,antecedents):
+    """Resolve each anonymous object separately, including lists and passive voice."""
+    clause = ASSESSOR.sub(r"\1 "," ".join(clause.casefold().split()))
+    subjects = list(SUBJECT.finditer(clause))
+    if OTHER.search(clause) or NON_ASSERTION.search(clause) or PLANNED.search(clause):
+        return []
+    def fact(finding,category):
+        return Statement(publisher,field,reported,finding,category)
+    current_rule = RESTRICTION.search(clause)
+    restriction = current_rule or RESTRICTION_MENTION.search(clause)
+    if restriction and (re.search(r"\bif\b",clause[:restriction.start()]) or NEGATIVE.search(clause[:restriction.end()])):
+        restriction = None
+    reason = REASON.search(clause,restriction.end()) if restriction else None
+    facts = []
+    if restriction and current_rule:
+        facts.append(fact("source activity restriction",""))
+    elif reason:
+        facts.append(fact("reported restriction; effective status unestablished",""))
+    if reason:
+        facts.append(fact("source states restriction reason",""))
+    if not subjects:
+        # An immediately following elliptical assessment can qualify a finding
+        # in this report, but cannot select between multiple possible objects.
+        if finding := assessment(clause):
+            if len(antecedents)==1:
+                facts.append(fact(finding,next(iter(antecedents))))
+            else:
+                facts.append(fact(finding.replace(" risk assessment"," assessment; subject unclassified"),""))
+            return facts
+        inspection = INVENTORY.search(clause)
+        if inspection and not (NEGATIVE.search(clause[:inspection.start()]) or UNCERTAINTY.search(clause)
+                               or re.search(r"\bif\b",clause)):
+            # A survey can inventory an untyped object. Do not assign it to
+            # a material class or use it to resolve a condition claim.
+            facts.append(fact("unclassified physical inventory",""))
+        return facts
+    for i,subject in enumerate(subjects):
+        before = clause[subjects[i-1].end() if i else 0:subject.start()]
+        after = clause[subject.end():subjects[i+1].start() if i+1<len(subjects) else len(clause)]
+        category = subject[0]
+        text = f"{before}material{after}".strip()
+        if re.search(r"\bif\b",before) or re.match(r"\s+if\b",after):
+            continue
+        if FULL_CLEAR.fullmatch(text):
+            facts.append(fact("current whole-site assessment",category))
+            continue
+        recovered = COMPLETED.fullmatch(text) or ACTIVE_WORK.search(before) or PASSIVE_WORK.search(after)
+        if recovered:
+            if not (UNCERTAINTY.search(text) or NEGATIVE.search(text) or re.search(r"\bto be\s+"+RECOVERY.pattern,text)):
+                facts.append(fact("completed work",category))
+        if ACTION_USE.search(before) or re.match(r"^\s+(?:(?:was|were|was being|is being) )?used\b",after):
+            continue
+        predicate = after.split(",",1)
+        risk = assessment(predicate[0])
+        if not risk and len(predicate)==2 and SIGHTING.search(predicate[0]):
+            risk = assessment(predicate[1])
+        if risk:
+            facts.append(fact(risk,category))
+        if reason and subject.start()>reason.end() and SITE_NOUN.search(clause[reason.end():]):
+            facts.append(fact("activity restriction cites object",category))
+        passive = SIGHTING.search(after)
+        active = re.search(r"\b(?:found|observed|saw|identified|report(?:ed)?|noted|sighted|contains?|containing|holds?)\b",before)
+        placement = SITE_NOUN.search(after) and re.search(r"\b(?:on|in|aboard|at|around|among)\b",after)
+        included = re.search(r"\b(?:including|full of|together with|consists? of|contains?)\b",before) and (
+            SITE_NOUN.search(clause) or SIGHTING.search(clause) or re.search(r"\b(?:wreckage|debris|structure)\b",clause))
+        joint = len(subjects)>1 and SIGHTING.search(clause) and SITE_NOUN.search(clause) and re.search(r"\b(?:and|including)\b",text)
+        if passive or active or placement or included or joint:
+            negative = NEGATIVE.search(before) or (passive and NEGATIVE.search(after[:passive.end()]))
+            if negative:
+                # "No material found" is a result, not a certificate. A
+                # prohibited activity is not a negation of the cited condition.
+                if passive or active:
+                    facts.append(fact("negative inspection",category))
+            elif not recovered:
+                facts.append(fact("qualified finding" if UNCERTAINTY.search(text) else "physical finding",category))
+    return facts
+
+
+def read_report_evidence(publisher,fields,*,ukho_dates=False):
+    """Return evidence roles only. No subject, excerpt, site key or material class leaves the packet."""
+    facts = []
+    for field,text in fields.items():
+        if field not in {"inspection","surveying_details","general_comments","markers"}:
+            raise ValueError("Anonymous evidence accepts only report fields")
+        for reported,body in reports(remove_measurements(text),ukho_dates):
+            antecedents = set()
+            # Quoted and parenthetical text is not an independent attestation.
+            body = re.sub(r'"[^"]*"|“[^”]*”'," ",body.casefold())
+            # Keep relevant qualifications in their own proposition. A source
+            # credit inside parentheses cannot become the inspecting subject.
+            def enclosure(m):
+                aside = m[1]
+                return "; "+aside+"; " if NEGATIVE.search(aside) and RISK.search(aside) else " "
+            body = re.sub(r"\(([^()]*)\)",enclosure,body)
+            for sentence in (unit for line in re.split(r"[.;\n]",body) for unit in propositions(line)):
+                if not sentence.strip():
+                    continue
+                found = report_facts(publisher,field,reported,sentence,antecedents)
+                antecedents = {s.category for s in found if s.finding in {"physical finding","qualified finding"}}
+                facts.extend(found)
+    roles = {f.finding for f in facts}
+    claims = [f for f in facts if f.finding in {"physical finding","qualified finding","affirmative risk assessment","qualified risk assessment"}]
+    assessed = [f for f in facts if f.finding=="current whole-site assessment"]
+    def superseded(f):
+        return any(g.publisher==f.publisher and g.category==f.category and g.reported and f.reported and
+                   g.reported>f.reported for g in assessed)
+    if claims and all(superseded(f) for f in claims):
+        state = "superseded by current assessment"
+    elif claims:
+        pending = [f for f in claims if not superseded(f)]
+        if (any(f.finding.startswith("qualified") for f in pending)
+                or any(f.finding=="affirmative risk assessment" and g.finding=="negative risk assessment" and g.category==f.category
+                       for f in pending for g in facts)
+                or any(g.category==f.category and g.finding in {"negative inspection","completed work","current whole-site assessment"}
+                       and (not g.reported or not f.reported or g.reported>=f.reported) for f in pending for g in facts)):
+            state = "qualified or conflicting account"
+        elif any(f.finding=="affirmative risk assessment" for f in pending):
+            state = "source risk assessment"
+        else:
+            state = "reported physical finding"
+    elif roles:
+        state = "scoped evidence only"
+    else:
+        state = "no recognized assertion"
+    return {"evidence":roles,"disposition":state}

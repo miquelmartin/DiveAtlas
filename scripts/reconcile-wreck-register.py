@@ -41,14 +41,29 @@ def site_notices(r,publisher=UKHO):
     return notices
 
 
+def anonymous_reading(fields):
+    if fields.keys()!=set(SURVEY_FIELDS):
+        raise ValueError("Condition review requires exactly the three survey fields")
+    # Classes are anonymous within a packet. Two different materials must not
+    # become the same object just because their original names are suppressed.
+    classes = {}
+    def neutral(match):
+        name = match[0].casefold()
+        return f"material{classes.setdefault(name,len(classes)+1)}"
+    anonymous = {k:CONDITIONS["MATERIAL"].sub(neutral,CONDITIONS["remove_measurements"](v)) for k,v in fields.items()}
+    return CONDITIONS["read_report_evidence"](UKHO,anonymous,ukho_dates=True)
+
+
 def audit_conditions(rows,prior_screen=None):
     """Compare evidence without retaining subjects, coordinates, excerpts or individual outcomes."""
     counts,coverage,events,flagged_states = Counter(),Counter(),Counter(),Counter()
+    roles,readings,disputed = Counter(),Counter(),Counter()
     def flagged(fields):
         return bool(prior_screen({**fields,"circumstances_of_loss":""})-{"publisher position withholding"})
     for fields in rows:
-        if fields.keys()!=set(SURVEY_FIELDS):
-            raise ValueError("Condition review requires exactly the three survey fields")
+        reading = anonymous_reading(fields)
+        roles.update(reading["evidence"])
+        readings[reading["disposition"]]+=1
         statements = tuple(CONDITIONS["statements"](UKHO,fields,ukho_dates=True))
         state = CONDITIONS["disposition"](statements)
         counts[state] += 1
@@ -71,11 +86,20 @@ def audit_conditions(rows,prior_screen=None):
         key = ("prior signal spans clauses" if not signals else "uninterpreted: "+" and ".join(sorted(gaps)) if gaps else
                "explicit statement or other context throughout")
         coverage[key] += 1
+        if gaps:
+            evidence = reading["evidence"]
+            if evidence & {"physical finding","qualified finding","affirmative risk assessment","qualified risk assessment"}:
+                disputed["specific finding or assessment"] += 1
+            elif "unclassified physical inventory" in evidence:
+                disputed["unclassified inventory only or with other evidence"] += 1
+            else:
+                disputed["other evidence only" if evidence else "no recognized assertion"] += 1
     result = {"primaryRows":sum(counts.values()),"interpretations":dict(sorted(counts.items())),
-              "assertions":dict(sorted(events.items()))}
+              "assertions":dict(sorted(events.items())),
+              "anonymousReportReadings":dict(sorted(readings.items())),"rowsByEvidenceRole":dict(sorted(roles.items()))}
     if prior_screen is not None:
         result.update(priorFlaggedPrimaryRows=sum(coverage.values()),priorCoverage=dict(sorted(coverage.items())),
-                      priorInterpretations=dict(sorted(flagged_states.items())))
+                      priorInterpretations=dict(sorted(flagged_states.items())),disputedFullReports=dict(sorted(disputed.items())))
     return result
 
 
