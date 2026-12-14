@@ -76,6 +76,29 @@ Across the same 301 rows, the interpreter recognizes two dated observations and 
 
 To reproduce the coverage comparison, load `scripts/reconcile-wreck-register.py` from a clean **v11 release checkout** with Python's `runpy.run_path`. Pass its `site_notices` function as the optional second argument to **this branch's** `condition_review(snapshot_bytes, prior_screen)`. The old function selects the comparison population only; it is never called for admission.
 
+#### What the 254 disputed UKHO reports say
+
+The follow-up review read the **104 rows with dated disputed passages first**, then the 20 mixed and 130 undated rows identified at `9f1fff3`. It examined the passages in their surrounding survey, marker and comment text, including adjoining sentences, parenthesized attributions, qualifications, and other inspection or recovery entries in the same row. Dates were compared only where attributable; neither narrative order nor a register update establishes when work happened. The reading view omitted names, places, lookup keys and measurements. No subject list or location was exported or used for catalogue admission.
+
+| Principal reading of the disputed evidence | Dated | Mixed | Undated | Total |
+|---|---:|---:|---:|---:|
+| Material reported physically present at or associated with the wreck | 37 | 8 | 42 | **87** |
+| Source qualifies the claim, reports conflict, or the connection to the wreck is disputed | 10 | 8 | 14 | **32** |
+| History, operational use, attribution, another subject, or a negative observation only | 41 | 2 | 53 | **96** |
+| Specific recovery or completed work reported, without a separate established residual finding | 5 | 1 | 6 | **12** |
+| Insufficient context to assign one of the above readings | 11 | 1 | 15 | **27** |
+| **Primary rows** | **104** | **20** | **130** | **254** |
+
+These are substantive review judgments, not parser matches, distinct wrecks or publication decisions. Each row is counted once; different statements within it can describe different things. The 87 are **not 87 dangerous sites**. For example, one source reports finding material and immediately says it was not thought hazardous. The 96 are **not 96 new pins**: a citation naming a mapping agency says nothing about either site safety or the quality of the fix.
+
+The reports distinguish conditions that a word screen cannot. One series records a recovery, then a later dated inspection explicitly reports material still present. Another reports that divers found nothing in a search following a possible sighting; this is a search result, not a whole-site clearance. A third gives a negative finding specifically for material used in a completed operation. A navigational sweep to a specified depth answers none of those questions. A later letter recounting recovery also dates the **letter**, not the work: the interpreter now records that as completed work, not as proof that an earlier observation was superseded.
+
+**Release consequence:** the current interpreter recognizes a condition assertion in only **3 of these 254 rows**. In a targeted check of **12** substantive source findings or warnings (four from each date group), it returned **no recognized assertion in all 12**. This is a set of counterexamples, not a random estimate or twelve new exclusions. Even if all 27 indeterminate readings were clarified tomorrow, using the current output to admit points would still miss documented findings. The global export guard stays in place; there is no new tile or pin count.
+
+**What further evidence would answer the open questions:** for a report that might refer to a nearby object rather than the wreck, the relevant document is the attributed original inspection or Hydrographic Note establishing the subject. For competing claims of removal and continued presence, it is the dated work-completion or follow-up inspection report establishing the material, extent and effective date of clearance. That is not a request for a clearance certificate for every wreck. Some ambiguity in the 27 readings is due to deidentification or abbreviated prose, not necessarily a missing document.
+
+The digest-verified UKHO download contains **one file, `Wrecks.txt`**; the public item lists **zero additional resources**. It does not include those original reports as attachments. The [UKHO Archive guidance](https://www.gov.uk/guidance/the-ukho-archive) and its [collections-level catalogue](https://assets.publishing.service.gov.uk/media/5d2dc667e5274a14e426cff3/20171221_Collections_level_catalogue_by_Welsh_and_Webb.pdf) describe Hydrographic Notes and Reports of Survey and how to request copies. They are finding aids, not site-condition dispositions. No case-specific original or independent completion report was obtained; no site was looked up and no paid request was made. This does **not** establish that the reports are lost. Missing source detail and the interpreter's demonstrated omissions are separate problems.
+
 History and secondary survey details are optional enrichment. `scripts/review-osm-wreck-histories.py <scuba-guide.csv> <new-output.json>` reads explicit Wikipedia links in any language and Wikidata links **after** confirming the OSM primary is already published; it does not fetch or classify article text. `scripts/review-wreck-surveys.py <submersion-open.json> <v11-primary-evidence.json> <new-output.json>` matches nonspatial EMODnet type, detection and fix attributes to already public register identities. Neither output authorizes a point.
 
 Run `python -m unittest discover -s tests -p "test_wreck*.py"` for the reproduction, source-role and enrichment tests.

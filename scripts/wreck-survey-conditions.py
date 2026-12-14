@@ -93,10 +93,12 @@ CONCERN = re.compile(
     rf"(?:possible|suspected|reported) {ITEM} {SITE}|{ITEM} (?:may|might|could) (?:remain|be present) {SITE}|"
     rf"(?:divers?|surveyors?) report(?:ed)? possible {ITEM} {SITE})",re.I)
 FULL_CLEAR = re.compile(
-    r"(?:the |this )?(?:whole |entire )?(?:site|wreck) is (?:now |confirmed )?(?:fully |completely )?clear(?:ed)? of (?:all )?material|"
-    r"all material (?:was |were |has been |have been )?(?:removed|cleared) from (?:the |this )(?:entire |whole )?(?:site|wreck)",re.I)
+    r"(?:the |this )?(?:whole |entire )?(?:site|wreck) is (?:now |confirmed )?(?:fully |completely )?clear(?:ed)? of (?:all )?material",re.I)
+# A letter can recount earlier work even when it says all material was
+# recovered. Its dateline dates the testimony, not the recovery.
 COMPLETED = re.compile(r"(?:(?:the |a |one |some )?material (?:was |were |has been |had been |have been )(?:removed|cleared|recovered|destroyed)"
                        r"(?: (?:from (?:the|this) wreck|by (?:the )?divers?))?|"
+                       r"all material (?:was |were |has been |have been )?(?:removed|cleared) from (?:the |this )(?:entire |whole )?(?:site|wreck)|"
                        r"(?:samples?|specimens?|pieces?|quantities) of material (?:was|were) (?:removed|recovered|taken)"
                        r"(?: for (?:analysis|identification|examination|disposal))?|"
                        r"material (?:clearance|disposal) (?:operation|work) (?:was |has been )?completed)",re.I)

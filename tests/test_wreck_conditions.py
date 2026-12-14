@@ -37,7 +37,15 @@ class RegisterConditions(unittest.TestCase):
         self.assertEqual(C["disposition"](event),"completed work only")
         self.assertEqual(C["disposition"](claims("1.2.2010 No ammunition found during this dive.")),"no recognized assertion")
         self.assertEqual(C["disposition"](claims("1.2.2010 The wreck may contain ammunition.")),"unresolved report")
-        self.assertEqual(C["disposition"](claims("1.2.2010 All ammunition was cleared from the wreck.")),"cleared")
+        self.assertEqual(C["disposition"](claims("1.2.2010 All ammunition was cleared from the wreck.")),"completed work only")
+
+    def test_retrospective_recovery_has_no_effective_date_from_the_report_heading(self):
+        found = "1.2.2010 Divers found ammunition on the wreck."
+        later_letter = "1.2.2020 All ammunition was removed from the wreck."
+        for records in ([found,later_letter],[later_letter,found]):
+            self.assertEqual(C["disposition"](claims("\n".join(records))),"unresolved report")
+        # A dated assessment of the condition as of the report is different.
+        self.assertEqual(C["disposition"](claims(found+"\n1.2.2020 The wreck is now clear of all ammunition.")),"cleared")
 
     def test_dates_and_provenance_belong_to_the_statement_not_the_record(self):
         ss = claims("H123/7 1.2.2001 Divers found ammunition at the site.",general_comments="The wreck still contains ammunition.")
