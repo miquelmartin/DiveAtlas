@@ -75,9 +75,26 @@ function includeVisible(tile, x0, y0, x1, y1, range) {
   }
 }
 
-function programFor(gl) {
+function programFor(gl, shaders) {
   const program = gl.createProgram();
-  for (const [type, source] of [
+  for (const [type, source] of shaders) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, `#version 300 es\n${source}`);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const error = gl.getProgramInfoLog(program);
+    gl.deleteProgram(program);
+    throw new Error(`Viewport depth colours: ${error}`);
+  }
+  return program;
+}
+
+function depthProgram(gl) {
+  return programFor(gl, [
     [gl.VERTEX_SHADER, `uniform vec4 rect;
       uniform highp int pass;
       uniform float cssScale, pixel, maxStrokeWidth;
@@ -232,20 +249,23 @@ function programFor(gl) {
           colour = vec4(water(depth)*wet,wet);
         }
       }`],
-  ]) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, `#version 300 es\n${source}`);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-    gl.deleteShader(shader);
-  }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const error = gl.getProgramInfoLog(program);
-    gl.deleteProgram(program);
-    throw new Error(`Viewport depth colours: ${error}`);
-  }
-  return program;
+  ]);
+}
+
+function imageProgram(gl) {
+  return programFor(gl, [
+    [gl.VERTEX_SHADER, `uniform vec4 rect;
+      out vec2 uv;
+      void main() {
+        uv = vec2(gl_VertexID & 1,gl_VertexID >> 1);
+        gl_Position = vec4(mix(rect.xy,rect.zw,uv),0.,1.);
+      }`],
+    [gl.FRAGMENT_SHADER, `precision highp float;
+      uniform sampler2D image;
+      in vec2 uv;
+      out vec4 colour;
+      void main() { colour = texture(image,uv); }`],
+  ]);
 }
 
 function texture(gl, unit, filter) {
@@ -265,6 +285,8 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let openWater, shoreCanvas, maxTextureSize, shoreMap, estimateFrame, estimateSize;
+  let panFrame, panProgram, panRect, panCacheFailed = false;
+  const transparent = new Float32Array(4);
   let program, quad, rect, depths, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
   let worker, job, workerFailed = false;
   const sent = new Set();
@@ -345,6 +367,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
   }
   function release(gl, tile) {
     tile.request.abort();
+    if (tile.panImage) gl.deleteTexture(tile.panImage);
     if (tile.texture) gl.deleteTexture(tile.texture);
     if (tile.shoreTexture) gl.deleteTexture(tile.shoreTexture);
     if (tile.estimates) gl.deleteTexture(tile.estimates);
@@ -352,6 +375,66 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
     if (tile.source) gl.deleteTexture(tile.source);
     for (const batch of tile.batches ?? []) gl.deleteTexture(batch.mesh);
     if (tile.data && sent.delete(tile.data.generation)) worker?.postMessage({drop:tile.data.generation});
+  }
+  function drawTile(gl, tile, showContours) {
+    gl.uniform1i(pass,0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (showContours && tile.count) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D,tile.source);
+      gl.uniform1i(pass,1);
+      gl.activeTexture(gl.TEXTURE4);
+      for (const batch of tile.batches) {
+        gl.bindTexture(gl.TEXTURE_2D,batch.mesh);
+        gl.drawArrays(gl.TRIANGLES,0,batch.count*6);
+      }
+    }
+    if (showContours && tile.ink) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D,tile.ink);
+      gl.uniform1i(pass,2);
+      gl.uniform4fv(labelLoops,tile.labelLoops);
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    }
+  }
+  function paintPanImage(gl, tile, resolution, showContours, key) {
+    if (tile.panKey === key) return true;
+    panFrame ??= gl.createFramebuffer();
+    if (!panFrame) {
+      console.warn("Bathymetry pan framebuffer unavailable; drawing tiles directly");
+      panCacheFailed = true;
+      return false;
+    }
+    gl.activeTexture(gl.TEXTURE1);
+    if (!tile.panImage) tile.panImage = texture(gl,gl.TEXTURE1,gl.LINEAR);
+    else gl.bindTexture(gl.TEXTURE_2D,tile.panImage);
+    if (tile.panSize !== resolution) {
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,resolution,resolution,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      tile.panSize = resolution;
+    }
+    gl.bindTexture(gl.TEXTURE_2D,openWater);
+    const previous = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,panFrame);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tile.panImage,0);
+    const complete = gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    if (complete) {
+      if (scissor) gl.disable(gl.SCISSOR_TEST);
+      gl.viewport(0,0,resolution,resolution);
+      gl.clearBufferfv(gl.COLOR,0,transparent);
+      // Texture row zero is the north edge, just as on the tile's source textures.
+      gl.uniform4f(rect,-1,-1,1,1);
+      drawTile(gl,tile,showContours);
+      tile.panKey = key;
+      gl.viewport(...viewport);
+      if (scissor) gl.enable(gl.SCISSOR_TEST);
+    } else {
+      console.warn("Bathymetry pan image unavailable; drawing tiles directly");
+      panCacheFailed = true;
+    }
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,previous);
+    return complete;
   }
   function prepare(tile, neighbours, z, key) {
     if (!worker) {
@@ -442,7 +525,11 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
     type: "custom",
     getCoverage: () => coverage,
     onAdd(_, gl) {
-      program = programFor(gl);
+      program = depthProgram(gl);
+      panProgram = imageProgram(gl);
+      panRect = gl.getUniformLocation(panProgram,"rect");
+      gl.useProgram(panProgram);
+      gl.uniform1i(gl.getUniformLocation(panProgram,"image"),1);
       maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
       estimateFrame = gl.createFramebuffer();
       openWater = texture(gl, gl.TEXTURE3, gl.NEAREST);
@@ -499,6 +586,11 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       // Retain a small set of finished tiles so a short pan/zoom revisit can
       // reuse its grid and textures. Obsolete downloads are cancelled at once.
       for (const [key, tile] of tiles) if (!visible.has(key)) {
+        if (tile.panImage) {
+          gl.deleteTexture(tile.panImage);
+          tile.panImage = null;
+          tile.panKey = tile.panSize = undefined;
+        }
         if (tile.pending || tile.failed || tiles.size > visible.size + 12) {
           release(gl, tile);
           tiles.delete(key);
@@ -564,7 +656,12 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       gl.uniform1f(maxStrokeWidth, ordinaryContourWidth + (indexContourWidth - ordinaryContourWidth) * t*t*(3-2*t));
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-      const resolution = Math.min(maxTextureSize, Math.max(1, Math.round(side * gl.drawingBufferWidth/w)));
+      const target = Math.max(1, Math.round(side * gl.drawingBufferWidth/w));
+      const resolution = Math.min(maxTextureSize, target);
+      // Only cache translation at world-overview levels. Never reduce resolution
+      // to fit: at most 32 MiB of RGBA across the visible canonical tiles.
+      const pan = !settled && !map.isZooming() && z <= 1 &&
+        resolution === target && (resolution*n)**2*4 <= 32*1024**2;
       for (const { tile, x, y } of draw) {
         let showContours = band.contours;
         if (showContours && settled) {
@@ -604,27 +701,17 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
           settled, neighbours);
         gl.activeTexture(gl.TEXTURE5);
         gl.bindTexture(gl.TEXTURE_2D,neighbours ? tile.estimates : openWater);
-        gl.uniform4f(rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
+        const cached = pan && !panCacheFailed && paintPanImage(gl,tile,resolution,showContours,
+          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${showContours && tile.inkKey}`);
+        if (cached) gl.useProgram(panProgram);
+        gl.uniform4f(cached ? panRect : rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
           (x+1-left)*side*2/w-1, 1-(y+1-top)*side*2/h);
-        gl.uniform1i(pass,0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        if (showContours && tile.count) {
-          gl.activeTexture(gl.TEXTURE2);
-          gl.bindTexture(gl.TEXTURE_2D,tile.source);
-          gl.uniform1i(pass,1);
-          gl.activeTexture(gl.TEXTURE4);
-          for (const batch of tile.batches) {
-            gl.bindTexture(gl.TEXTURE_2D,batch.mesh);
-            gl.drawArrays(gl.TRIANGLES,0,batch.count*6);
-          }
-        }
-        if (showContours && tile.ink) {
+        if (cached) {
           gl.activeTexture(gl.TEXTURE1);
-          gl.bindTexture(gl.TEXTURE_2D,tile.ink);
-          gl.uniform1i(pass,2);
-          gl.uniform4fv(labelLoops,tile.labelLoops);
+          gl.bindTexture(gl.TEXTURE_2D,tile.panImage);
           gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-        }
+          gl.useProgram(program);
+        } else drawTile(gl,tile,showContours);
       }
       gl.bindVertexArray(null);
       reportOpening(openingState);
@@ -640,9 +727,12 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       fitTimer = undefined;
       band.observe(Infinity, -Infinity, false);
       gl.deleteProgram(program);
+      gl.deleteProgram(panProgram);
       gl.deleteVertexArray(quad);
       gl.deleteTexture(openWater);
       gl.deleteFramebuffer(estimateFrame);
+      if (panFrame) gl.deleteFramebuffer(panFrame);
+      panFrame = null; panCacheFailed = false;
       shoreCanvas = null;
       statusChanged(false, false);
     },

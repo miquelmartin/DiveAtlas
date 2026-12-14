@@ -709,6 +709,109 @@ test.describe("device-resolution shoreline", () => {
   });
 });
 
+test("a held world pan reuses contour drawing across the wrap and honours live style changes", async ({ page }) => {
+  await mockChartSources(page, () => oceanTile(3550));
+  const bytes = numeric(-50), depths = new Float32Array(bytes,0,256*256);
+  for (let i=0;i<depths.length;i++) depths[i] -= 29*(i%256) + 10*Math.floor(i/256);
+  await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({
+    contentType:"application/octet-stream",body:Buffer.from(bytes),
+  }));
+  await open(page,820,384,[],[]);
+  await page.evaluate(()=>{
+    const map=chartUnderTest, gl=map.getCanvas().getContext("webgl2");
+    map.jumpTo({center:[178,0],zoom:.25});
+    const layer=map.getLayer("field-bathymetry").implementation;
+    const render=layer.render, draw=gl.drawArrays;
+    let drawing=false;
+    layer.render=function(...args) {
+      drawing=true; window.spansDrawn=0;
+      try { return render.apply(this,args); } finally { drawing=false; }
+    };
+    gl.drawArrays=function(mode,first,count) {
+      if (drawing && mode===gl.TRIANGLES) window.spansDrawn+=count/6;
+      return draw.call(this,mode,first,count);
+    };
+  });
+  const contours=on=>page.locator("#field-contours").evaluate((el,on)=>{
+    el.checked=on; el.dispatchEvent(new Event("change"));
+  },on);
+  const limit=metres=>page.locator("#field-deep").evaluate((el,metres)=>{
+    el.value=metres; el.dispatchEvent(new Event("input"));
+  },metres);
+  const frame=()=>page.evaluate(()=>new Promise(resolve=>{
+    chartUnderTest.once("render",()=>{
+      const gl=chartUnderTest.getCanvas().getContext("webgl2");
+      const pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
+      gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      resolve({pixels:pixels.toBase64(),spans:window.spansDrawn,moving:chartUnderTest.isMoving()});
+    });
+    chartUnderTest.triggerRepaint();
+  }));
+  await contours(true);
+  await expect.poll(async()=>(await frame()).spans).toBeGreaterThan(0);
+  await page.mouse.move(350,200);
+  await page.mouse.down();
+  await page.mouse.move(390,207,{steps:4});
+  const ink=await frame();
+  expect(ink.moving).toBe(true);
+  expect(ink.spans).toBe(0);
+  await contours(false);
+  const plain=await frame();
+  await limit(2200);
+  const recoloured=await frame();
+  // Hold before releasing so there is no glide between the two pixel samples.
+  await page.waitForTimeout(250);
+  await page.mouse.up();
+  await expect.poll(()=>page.evaluate(()=>chartUnderTest.isMoving())).toBe(false);
+  const difference=(a,b)=>{
+    const first=Buffer.from(a.pixels,"base64"), second=Buffer.from(b.pixels,"base64");
+    let sum=0;
+    for (let i=0;i<first.length;i++) sum+=Math.abs(first[i]-second[i]);
+    return sum/(first.length*.75);
+  };
+  // Fractional translation can filter an edge by one device pixel in motion.
+  expect(difference(recoloured,await frame())).toBeLessThan(1);
+  await limit(12000);
+  expect(difference(plain,await frame())).toBeLessThan(1);
+  await contours(true);
+  const settled=await frame();
+  expect(settled.spans).toBeGreaterThan(0);
+  expect(difference(ink,settled)).toBeLessThan(1);
+  expect(difference(plain,ink)).toBeGreaterThan(.1);
+  expect(difference(plain,recoloured)).toBeGreaterThan(5);
+});
+
+test("the moving world chart paints newly arrived depths without waiting for release", async ({ page }) => {
+  const late=Promise.withResolvers(), missing=numericTileURL(1,{z:1,x:0,y:0});
+  await mockChartSources(page, z=>z===1 ? oceanTile() : new Uint8Array());
+  await page.route("**/ImageServer/exportImage?*",async r=>{
+    const deferred=r.request().url()===missing;
+    if (deferred) await late.promise;
+    return r.fulfill({contentType:"application/octet-stream",body:Buffer.from(numeric(deferred?-900:-120))});
+  });
+  try {
+    await open(page,390,310,[],[]);
+    await page.evaluate(()=>{
+      chartUnderTest.setPixelRatio(3);
+      chartUnderTest.jumpTo({center:[65,55],zoom:.75});
+      document.querySelector("#field-fit-depths").click();
+    });
+    const band=page.locator("#field-depth-window");
+    await expect(band).toHaveText("120 m");
+    await page.mouse.move(72,158);
+    await page.mouse.down();
+    await page.mouse.move(303,158,{steps:5});
+    await page.waitForFunction(()=>chartUnderTest.getCenter().lng<0 && chartUnderTest.dragPan.isActive());
+    late.resolve();
+    await expect(band).toHaveText("120 – 900 m");
+    await expect.poll(()=>gpuPixel(page)).toEqual([13,35,58,255]);
+    expect(await page.evaluate(()=>chartUnderTest.dragPan.isActive())).toBe(true);
+    await page.mouse.up();
+    await page.setViewportSize({width:413,height:333});
+    await expect.poll(()=>gpuPixel(page)).toEqual([13,35,58,255]);
+  } finally { late.resolve(); }
+});
+
 test("zoom restores the same closed contour and its label without changing the sampled tile", async ({ page }) => {
   await mockChartSources(page);
   const bytes=numeric(-5013), depths=new Float32Array(bytes,0,256*256);
