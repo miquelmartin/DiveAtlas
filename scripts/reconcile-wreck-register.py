@@ -23,60 +23,88 @@ SENSORS = {"acoustic sensor","diver sighting","video sensor"}
 DETECTION = {"found by multi-beam","found by side scan sonar","found by echo-sounder","found by diver"}
 UNRESOLVED = re.compile(r"\b(?:not (?:located|found|detected|a wreck)|disproved|(?:wreck|hull) (?:has been |was )?(?:removed|raised)|"
                         r"reported area|search area|centre of (?:an? |the )?area|centroid)\b",re.I)
+CONDITIONS = runpy.run_path(str(Path(__file__).with_name("wreck-survey-conditions.py")))
+SURVEY_FIELDS = ("surveying_details","general_comments","markers")
+UKHO = "UK Hydrographic Office"
 
-def site_notices(r):
-    history = "\n".join((r["surveying_details"],r["general_comments"],r["markers"]))
+
+def site_notices(r,publisher=UKHO):
+    fields = {k:r.get(k,"") for k in SURVEY_FIELDS}
     notices = set()
-    if B["WITHHOLDING"].search(history+"\n"+r["circumstances_of_loss"]):
+    if B["WITHHOLDING"].search("\n".join((*fields.values(),r.get("circumstances_of_loss","")))):
         notices.add("publisher position withholding")
-    # These are observations at the site, not descriptions of the voyage.
-    # Geological shell and a hull's shell plating are not ammunition.
-    sediment = r"(?:sand|mud|gravel|chalk|rock|clay|shingle|silt|pebbles?|stones?)"
-    neutral = rf"\b(?:broken|sea|marine) shells?\b|\bshell (?:plating|plates?|expansion|grit)\b|" \
-              rf"\b{sediment}[\s,/&+-]+(?:(?:and|with|some|fine|broken) )*shells?\b|" \
-              rf"\bshells?[\s,/&+-]+(?:and )?{sediment}\b|" \
-              r"\b(?:empty|spent) shell (?:cases?|casings?)\b|\btorpedo (?:tubes?|boats?|hatch|hits?|damage|explosion)\b|" \
-              r"\b(?:bomb|shell) (?:explosion )?damage\b|\b(?:hit|struck|damaged) by (?:a |the )?torpedo\b|" \
-              r"\bdispersed by gunpowder\b|\bphosphor bronze\b|\b(?:protection|protected \w+|preservation) ordinance\b"
-    notes = re.sub(neutral," ",B["historical_review_text"](history),flags=re.I)
-    # Past clearance work is not evidence that material is still present.
-    # Keep an unresolved survey observation separate from an affirmative finding.
-    material = r"(?:ammo|ammunition|cordite|projectiles?|ordnance|warheads?|white phosphorus)"
-    for clause in re.split(r"[;\n]|\.(?!\d)",notes):
-        if re.search(rf"\b(?:the (?:wreck|hull|hold|site) (?:still|currently) contains|"
-                     rf"(?:divers?|surveyors?) (?:observed|found))\s+{material}\b",clause,re.I):
-            notices.add("survey reports hazardous material")
-            continue
-        explicit = re.search(r"\b(?:live|unexploded)\s+(?:[\w-]+\s+){0,2}"
-                             r"(?:mines?|torpedo(?:es|s)?|shells?|rounds?|charges?|rockets?|munitions?|ordnance|"
-                             r"devices?|ammunition|bombs?|projectiles?|grenades?|warheads?)\b",clause,re.I)
-        if explicit and not re.search(r"\b(?:no|without)\s+(?:evidence of )?(?:live|unexploded)\b",clause,re.I):
-            # A survey describing a specific unexploded item is a site
-            # observation. Past clearance or uncertain scope is not a
-            # finding that the material remains at the hull.
-            if re.search(r"\b(?:still (?:present|aboard)|remain(?:s|ing)? aboard|"
-                         r"divers? (?:observed|found|saw)|(?:survey|inspection) (?:confirmed|found))\b",clause,re.I):
-                notices.add("survey reports hazardous material")
-            else:
-                notices.add("survey material needs interpretation")
-            continue
-        if not re.search(r"\b(?:ammo|ammunition|ordnance|cordite|gunpowder|ordinance|bombs?|shells?|torpedo(?:es)?|"
-                         r"live rounds?|detonators?|projectiles?|warheads?|white phosphorus|radioactive|ux[ob]|"
-                         r"explosives|munitions?|minefield|depth charges?|unexploded|"
-                         r"(?:hazardous|dangerous) (?:material|substances?)|(?:bomb|mine|ordnance) disposal|"
-                         r"disposal (?:unit|team|operation))\b",clause,re.I):
-            continue
-        if (not re.search(r"\b(?:removed|cleared|recovered|disposed|no|not)\b",clause,re.I)
-                and re.search(rf"\b(?:live|unexploded)\s+(?:[\w-]+\s+){{0,2}}(?:shells?|rounds?|ordnance|munitions?|bombs?|torpedoes)\b|"
-                              rf"\b{material}\b[^.;\n]{{0,65}}\b(?:found|seen|present|remains?)\b|"
-                              rf"\b(?:found|observed|identified)\b[^.;\n]{{0,65}}\b{material}\b",clause,re.I)):
-            notices.add("survey reports hazardous material")
-        else:
-            # Unknown is not a negative finding. These publisher survey
-            # fields mix observations, clearance reports and casualty history;
-            # this quarantine cannot authorize a production edition.
-            notices.add("survey material needs interpretation")
+    state = CONDITIONS["disposition"](CONDITIONS["statements"](publisher,fields,ukho_dates=publisher==UKHO))
+    if state=="observed":
+        notices.add("survey reports hazardous material")
+    elif state=="unresolved report":
+        notices.add("reported site condition unresolved")
     return notices
+
+
+def audit_conditions(rows,prior_screen=None):
+    """Compare evidence without retaining subjects, coordinates, excerpts or individual outcomes."""
+    counts,coverage,events,flagged_states = Counter(),Counter(),Counter(),Counter()
+    def flagged(fields):
+        return bool(prior_screen({**fields,"circumstances_of_loss":""})-{"publisher position withholding"})
+    for fields in rows:
+        if fields.keys()!=set(SURVEY_FIELDS):
+            raise ValueError("Condition review requires exactly the three survey fields")
+        statements = tuple(CONDITIONS["statements"](UKHO,fields,ukho_dates=True))
+        state = CONDITIONS["disposition"](statements)
+        counts[state] += 1
+        events.update(f"{s.finding}: {'dated report' if s.reported else 'no attributable report date'}" for s in statements)
+        if prior_screen is None or not flagged(fields):
+            continue
+        flagged_states[state] += 1
+        gaps,signals = set(),0
+        for field,text in fields.items():
+            for reported,clause in CONDITIONS["clauses"](text):
+                isolated = dict.fromkeys(SURVEY_FIELDS,"")
+                isolated[field] = clause
+                if not flagged(isolated):
+                    continue
+                signals += 1
+                remainder = CONDITIONS["contrary_remainder"](clause)
+                if (not CONDITIONS["interpret"](UKHO,field,reported,clause)
+                        and (remainder==clause or flagged({**isolated,field:remainder}))):
+                    gaps.add("dated" if reported else "date not attributable")
+        key = ("prior signal spans clauses" if not signals else "uninterpreted: "+" and ".join(sorted(gaps)) if gaps else
+               "explicit statement or other context throughout")
+        coverage[key] += 1
+    result = {"primaryRows":sum(counts.values()),"interpretations":dict(sorted(counts.items())),
+              "assertions":dict(sorted(events.items()))}
+    if prior_screen is not None:
+        result.update(priorFlaggedPrimaryRows=sum(coverage.values()),priorCoverage=dict(sorted(coverage.items())),
+                      priorInterpretations=dict(sorted(flagged_states.items())))
+    return result
+
+
+def original_rows():
+    with urlopen(Request(ITEM+"/data",headers={"User-Agent":"DiveAtlas/1.1 public wreck register review"}),timeout=120) as resp:
+        data = resp.read()
+    if hashlib.sha256(data).hexdigest()!=DIGEST:
+        raise ValueError("UKHO archive changed; review the new release")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive, archive.open("Wrecks.txt") as f:
+        csv.field_size_limit(2**30)
+        yield from csv.DictReader(io.TextIOWrapper(f,encoding="utf-8-sig",newline=""),delimiter="\t")
+
+
+def condition_review(snapshot,prior_screen=None):
+    if hashlib.sha256(snapshot).hexdigest()!=B["SUB"]:
+        raise ValueError("Unexpected Submersion snapshot")
+    keys = {r["id"] for r in json.loads(snapshot)["sites"] if r["source"]=="ukho" and "wreck" in r.get("types",())}
+    # Select the entire input edition, not former pins, known cases or an approval list.
+    matched = set()
+    def fields():
+        for r in original_rows():
+            key = "ukho_"+r["wreck_id"]
+            if key in keys:
+                matched.add(key)
+                yield {k:r[k] for k in SURVEY_FIELDS}
+    result = audit_conditions(fields(),prior_screen)
+    if keys!=matched:
+        raise ValueError("Incomplete primary register coverage")
+    return {"archiveSha256":DIGEST,"spatialExport":False,"catalogueKeys":len(keys),**result}
 
 
 def degrees(value):
@@ -164,7 +192,7 @@ def evaluate(catalog, rows):
     if not (sensor or measured):
         return "no direct hull detection in structured fields",None
     notices = site_notices(r)
-    for reason in ("publisher position withholding","survey reports hazardous material","survey material needs interpretation"):
+    for reason in ("publisher position withholding","survey reports hazardous material","reported site condition unresolved"):
         if reason in notices:
             return reason,None
     current,redetected = current_survey(r)
@@ -190,6 +218,9 @@ def evaluate(catalog, rows):
 
 
 def prepare(snapshot, derivatives=None):
+    # This gate applies to the whole archive, before returning *any* candidate
+    # geometry. The missing coverage is not an exclusion for a named subject.
+    require_condition_coverage()
     if hashlib.sha256(snapshot).hexdigest()!=B["SUB"]:
         raise ValueError("Unexpected Submersion snapshot")
     catalog = json.loads(snapshot)["sites"]
@@ -198,28 +229,21 @@ def prepare(snapshot, derivatives=None):
     for r in catalog:
         if r["id"] in (derivatives or {}):
             derived[B["norm"](r["name"])].append((r["id"],derivatives[r["id"]]))
-    with urlopen(Request(ITEM+"/data",headers={"User-Agent":"DiveAtlas/1.1 public wreck register review"}),timeout=120) as resp:
-        data = resp.read()
-    if hashlib.sha256(data).hexdigest()!=DIGEST:
-        raise ValueError("UKHO archive changed; review the new release")
     grouped,related = defaultdict(list),defaultdict(list)
     wanted = {B["norm"](r["name"]) for r in records.values()} - {""}
     notices = defaultdict(set)
-    with zipfile.ZipFile(io.BytesIO(data)) as archive, archive.open("Wrecks.txt") as f:
-        csv.field_size_limit(2**30)
-        reader = csv.DictReader(io.TextIOWrapper(f,encoding="utf-8-sig",newline=""),delimiter="\t")
-        for r in reader:
-            for key,year in derived.get(B["norm"](r["name"]),()):
-                if year and r["date_sunk"][:4] and r["date_sunk"][:4]!=year:
-                    continue
-                if site_notices(r):
-                    # The other inventory explicitly credits this publisher,
-                    # but name/year do not establish which survey was copied.
-                    notices[key].add("related register survey needs review")
-            key = "ukho_"+r["wreck_id"]
-            if key in records: grouped[key].append(r)
-            casualty = casualty_key(r["name"],r["date_sunk"][:4],r["type"])
-            if casualty and casualty[0] in wanted: related[casualty].append(r)
+    for r in original_rows():
+        for key,year in derived.get(B["norm"](r["name"]),()):
+            if year and r["date_sunk"][:4] and r["date_sunk"][:4]!=year:
+                continue
+            if site_notices(r):
+                # The other inventory explicitly credits this publisher,
+                # but name/year do not establish which survey was copied.
+                notices[key].add("related register survey needs review")
+        key = "ukho_"+r["wreck_id"]
+        if key in records: grouped[key].append(r)
+        casualty = casualty_key(r["name"],r["date_sunk"][:4],r["type"])
+        if casualty and casualty[0] in wanted: related[casualty].append(r)
     for key,catalog in records.items():
         matches = grouped[key]
         matched = identity_matches(catalog,matches)
@@ -234,6 +258,11 @@ def prepare(snapshot, derivatives=None):
             return "source survey restriction or unresolved condition",None
         return evaluate(records[key],grouped[key])
     return records.keys(),notices,observe
+
+
+def require_condition_coverage():
+    raise ValueError("Unverified source statement coverage; no spatial edition or prospective pin counts. "
+                     "Use --review-conditions for nonspatial evidence counts.")
 
 
 def reconcile(snapshot, previously_lost):

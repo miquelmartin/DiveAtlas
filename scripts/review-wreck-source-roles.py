@@ -368,6 +368,7 @@ def compare_placements(sub,baseline,external_condition=lambda r:False):
 
 
 def review(snapshot, guide_file, conditions=SOURCE_NOTICE):
+    runpy.run_path(str(HERE/"reconcile-wreck-register.py"))["require_condition_coverage"]()
     observation_bytes = conditions.read_bytes().replace(b"\r\n",b"\n")
     observations = json.loads(observation_bytes)
     token = token_function()

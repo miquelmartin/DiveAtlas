@@ -87,19 +87,6 @@ def source_point(r):
     return [x,y] if -180 <= x < 180 and -85 < y < 85 and (x or y) else None
 
 
-def historical_review_text(text):
-    """Ignore historical manifest descriptions, not warnings about the wreck."""
-    parts = re.split(r"(?<=[.!?;])\s+|\n+",text)
-    manifest = re.compile(r"(?:^\s*\|?\s*(?:ship[ _])?cargo\s*[=:]|\b(?:cargo of|"
-                          r"(?:was |had been )?(?:carrying(?!\s+(?:out|on)\b)|laden with|loaded with)|carried a (?:load|cargo) of)\b)",re.I)
-    site = re.compile(r"\b(?:today|currently|still|remain(?:s|ing)? (?:on|in|aboard|at)|"
-                      r"visible|observed|found|seen|present|aboard the wreck|on (?:the )?(?:wreck|seabed)|"
-                      r"(?:(?:the )?wreck|divers?|survey\w*) (?:contains?|found|reports?|confirmed)|"
-                      r"contaminat\w*|leak\w*|withheld|restricted|exclusion|clearance)\b",re.I)
-    return " ".join(part if not (m:=manifest.search(part)) or site.search(part)
-                    else part[:m.start()] for part in parts)
-
-
 def source_concern(r,tags):
     # Names, cargo manifests, nicknames and past service are not site warnings.
     warnings = {v.strip().casefold().replace("_"," ") for field in (tags.get("hazard",""),r.get("hazards",""))
@@ -176,7 +163,7 @@ def identify(r, sub, tags):
     site_notes = "\n".join((reason,desc,tags.get("note",""),tags.get("description",""),tags.get("wreck:location","")))
     if WITHHOLDING.search(site_notes+"\n"+name) or (position_status | {decision}) & {"withheld","suppressed","redacted","not published"}:
         holds.add("publisher position withholding")
-    concern = source_concern(r,tags)
+    concern = source_concern({"hazards":r.get("hazards","")} if source=="ukho" else r,tags)
     if concern:
         holds.add("DiveAtlas safety screen")
     location_notes = [reason.strip(),tags.get("wreck:location","").strip(),desc.strip()]
@@ -248,7 +235,7 @@ def catalogue(sub, scuba, *, observe_register, observations, register_notices, w
         if "survey reports hazardous material" in notices:
             row["holds"].add("DiveAtlas safety screen")
             row["concern"] = "The primary survey reports hazardous material at the site."
-        row["survey_review"] = next((s for s in ("related register survey needs review","survey material needs interpretation")
+        row["survey_review"] = next((s for s in ("related register survey needs review","reported site condition unresolved")
                                      if s in notices),None)
         if row["oid"] and row["feature_role"] != "wreck feature node":
             row["non_site_point"] = True
@@ -606,7 +593,7 @@ def compare_release(baseline, sites):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("open_json",type=Path)
-    parser.add_argument("scuba_csv",type=Path)
+    parser.add_argument("scuba_csv",type=Path,nargs="?",help="Required except for the nonspatial UKHO condition review")
     parser.add_argument("--conditions",type=Path,default=HERE/"evidence"/"source-condition-observations.json",
                         help="Complete nonspatial source observation corpus for the verified comparison")
     mode=parser.add_mutually_exclusive_group(required=True)
@@ -614,10 +601,18 @@ def main():
     mode.add_argument("--review-only", action="store_true", help="Report final decision counts and digest without exporting any positions or source IDs")
     mode.add_argument("--review-source-roles", action="store_true",
                       help="Compare source-native roles with v11, without applying the v11 overrides or exporting locations")
+    mode.add_argument("--review-conditions",action="store_true",help="Count primary survey assertions without evaluating any fix")
     args=parser.parse_args()
-    if args.output:
-        parser.error("No verified new spatial edition: mixed primary survey notices lack a current disposition. "
-                     "Use --review-only for nonspatial totals; reproduce v11 from its release revision.")
+    register = runpy.run_path(str(HERE/"reconcile-wreck-register.py"))
+    if args.review_conditions:
+        print(json.dumps(register["condition_review"](args.open_json.read_bytes()),indent=2))
+        return
+    if args.scuba_csv is None:
+        parser.error("The Scuba Guide input is required for catalogue modes")
+    try:
+        register["require_condition_coverage"]()
+    except ValueError as exc:
+        parser.error(str(exc))
     evidence = args.conditions.read_bytes().replace(b"\r\n",b"\n")
     if hashlib.sha256(evidence).hexdigest()!=CONDITION_SHA:
         parser.error("The full review corpus is required; supply the matching nonspatial source file with --conditions. "
@@ -630,7 +625,6 @@ def main():
         if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
             parser.error(f"{path.name}: release changed; review before publishing")
     # Keep notices private, including when there are two reports for one casualty.
-    register = runpy.run_path(str(HERE/"reconcile-wreck-register.py"))
     sub=json.loads(args.open_json.read_bytes())
     publisher = runpy.run_path(str(HERE/"wreck-publisher-roles.py"))
     inventory,additional,derived = publisher["inventories"](sub,WITHHOLDING,source_concern,register["site_notices"])

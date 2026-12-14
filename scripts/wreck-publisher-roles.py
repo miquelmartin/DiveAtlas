@@ -97,14 +97,14 @@ def inventories(sub,withholding,source_concern,site_notices):
         warnings = set()
         if withholding.search(narrative):
             warnings.add("publisher position withholding")
-        if source_concern({"description":narrative},{}):
+        if not key.startswith("awois_") and source_concern({"description":narrative},{}):
             warnings.add("survey reports hazardous material")
         # AWOIS HISTORY contains Coast Survey inspection reports; historical
         # cargo, casualty causes and the general charted navigational danger
         # category do not themselves describe a present material hazard.
         if key.startswith("awois_"):
             warnings.update(site_notices({"surveying_details":narrative,"general_comments":"",
-                                         "markers":"","circumstances_of_loss":""}))
+                                         "markers":"","circumstances_of_loss":""},"NOAA Office of Coast Survey"))
         if warnings:
             notices[key] = warnings
         elif positive:

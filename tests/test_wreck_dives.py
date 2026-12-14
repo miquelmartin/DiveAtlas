@@ -192,7 +192,8 @@ class PublicationTest(unittest.TestCase):
                    circumstances_of_loss="Was carrying ammunition.",last_sensor="acoustic sensor",last_detection_year="20200102")
         statements = [("",set()),("Divers found live ordnance.",{"survey reports hazardous material"}),
                       ("The hold still contains ammunition.",{"survey reports hazardous material"}),
-                      ("Possibly ammunition; disposition not recorded.",{"survey material needs interpretation"})]
+                      ("Possibly ammunition; disposition not recorded.",set()),
+                      ("The wreck may contain ammunition.",{"reported site condition unresolved"})]
         for text,expected in statements:
             report = dict(row,surveying_details=row["surveying_details"]+" "+text)
             self.assertTrue(u["current_survey"](report)[0])
@@ -202,7 +203,7 @@ class PublicationTest(unittest.TestCase):
         u = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))
         row = dict(wreck_id="a",date_sunk="19000201",flag="XX",surveying_details="",markers="",
                    general_comments="",circumstances_of_loss="Was carrying coal.")
-        other = dict(row,wreck_id="b",surveying_details="Divers found live ordnance at the site. Position withheld.")
+        other = dict(row,wreck_id="b",surveying_details="1.2.2020 Divers found live ordnance at the site. Position withheld.")
         notices = set(u["other_notices"](row,[row,other]))
         self.assertEqual(notices,{"publisher position withholding","survey reports hazardous material"})
         self.assertEqual(set(u["other_notices"](row,[dict(other,date_sunk="19000930")])),
@@ -215,13 +216,6 @@ class PublicationTest(unittest.TestCase):
                               register_notices={raw["id"]:notices})[0]
         self.assertEqual(site["publicationHolds"],["DiveAtlas safety screen","publisher position withholding"])
         self.assertNotRegex(json.dumps(site),"private-record|example.invalid")
-
-    def test_voyage_description_is_not_a_post_loss_survey(self):
-        review = build["historical_review_text"]
-        self.assertNotIn("ammunition",review("The wreck was carrying ammunition when it sank."))
-        for observation in ("Divers found a cargo of ammunition.", "A survey found material still present.",
-                            "Carrying out a pipeline survey."):
-            self.assertEqual(review(observation),observation)
 
     def test_history_is_not_a_site_decision(self):
         row = dict(feature(1),description="The search area contained a buoy; another wreck was raised.")
