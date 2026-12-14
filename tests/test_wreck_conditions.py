@@ -14,6 +14,95 @@ def claims(report,**fields):
 
 
 class RegisterConditions(unittest.TestCase):
+    def trace_notice(self,text):
+        run = C["read_report_evidence"].__globals__
+        interpret = run["report_facts"]
+        events = []
+        def capture(*args):
+            facts = interpret(*args)
+            events.extend(facts)
+            return facts
+        with patch.dict(run,report_facts=capture):
+            try:
+                decision, = R["site_notices"]({"surveying_details":text})
+            except R["UnqualifiedPublication"] as stop:
+                decision = stop.source_notice
+        return decision,events
+
+    def test_incoming_report_preserves_alternative_scope_and_does_not_make_investigator_an_eyewitness(self):
+        frame = "The site is being examined by Fictional Team following a report that %s have been found %s."
+        both = "either in the wreckage or nearby"
+        actual,events = self.trace_notice(frame%("small objects",both))
+        self.assertEqual(actual,R["NO_SOURCE_NOTICE"])
+        ref, = events
+        self.assertEqual((ref.subject,ref.party,ref.party_role,ref.scope,ref.relayed,ref.stated_state),
+                         ("subject1","observer1","investigator","wreck or nearby",True,"unspecified"))
+        for obj,target,expected in (("live munitions",both,"reported site condition unresolved"),
+                                    ("live munitions","on a different wreck",R["NO_SOURCE_NOTICE"]),
+                                    ("no live munitions",both,R["NO_SOURCE_NOTICE"])):
+            self.assertEqual(self.trace_notice(frame%(obj,target))[0],expected)
+        actual,facts = self.trace_notice(frame%("no small objects",both))
+        self.assertEqual(actual,R["NO_SOURCE_NOTICE"])
+        self.assertEqual([(f.finding,f.relayed) for f in facts],[("negative inspection; subject unclassified",True)])
+        elsewhere = (frame%("live munitions","on the wreck")).replace("The site","A different wreck")
+        self.assertEqual(self.trace_notice(elsewhere)[0],R["NO_SOURCE_NOTICE"])
+        with self.assertRaises(R["UnqualifiedPublication"]) as stopped:
+            R["require_condition_coverage"]()
+        self.assertIsNone(stopped.exception.source_notice)
+
+    def test_anonymous_assessor_and_elliptical_appraisal_keep_the_correct_subject(self):
+        finding = "3.2.2018 Fragments of ammunition remain in the debris"
+        credit = " and these were considered by Fictional Material Company to be very dangerous if disturbed."
+        actual,facts = self.trace_notice(finding+credit)
+        self.assertEqual(actual,"survey reports hazardous material")
+        observed,assessed = facts
+        self.assertEqual((observed.subject,observed.report_unit),(assessed.subject,assessed.report_unit))
+        self.assertEqual((observed.party,assessed.party,assessed.party_role),(None,"observer1","assessor"))
+        self.assertNotIn("Fictional",repr(facts))
+        self.assertEqual(self.trace_notice(finding+credit.replace("Material Company","Munitions and Recovery Group")),
+                         (actual,facts))
+        for wording in ("not to be", "to not be", "never to be"):
+            actual,facts = self.trace_notice(finding+credit.replace("to be",wording))
+            self.assertEqual(actual,R["NO_SOURCE_NOTICE"])
+            self.assertEqual((facts[-1].finding,facts[-1].subject,facts[-1].party_role),
+                             ("negative risk assessment",facts[0].subject,"assessor"))
+
+        observation = "Radioactive instruments found in a box."
+        denial = "Not thought to be a hazard."
+        actual,facts = self.trace_notice(observation+" "+denial)
+        self.assertEqual(actual,R["NO_SOURCE_NOTICE"])
+        observed,assessed = facts
+        self.assertEqual((observed.subject,observed.stated_state),(assessed.subject,"radioactive"))
+        self.assertEqual(assessed.finding,"negative assessment; subject unclassified")
+        actual,facts = self.trace_notice("1.2.2010 Ammunition found in a box.\n1.2.2011 "+denial)
+        self.assertEqual(actual,R["NO_SOURCE_NOTICE"])
+        self.assertIsNone(facts[-1].subject)
+        self.assertNotEqual(facts[0].report_unit,facts[-1].report_unit)
+
+    def test_inventory_modifier_belongs_to_an_item_not_every_item_of_its_class(self):
+        phrase = "Packets of live factory-sealed ammunition"
+        actual,facts = self.trace_notice(phrase+" beside a frame.")
+        self.assertEqual(actual,"reported site condition unresolved")
+        observed, = facts
+        self.assertEqual((observed.stated_state,observed.scope),("live","relative to an unbound referent"))
+        self.assertIsNotNone(observed.relative_to)
+        self.assertNotEqual(observed.subject,observed.relative_to)
+        actual,facts = self.trace_notice(phrase+" beside a frame. These are deemed dangerous if disturbed.")
+        self.assertEqual(actual,"reported site condition unresolved")
+        self.assertEqual((facts[-1].finding,facts[-1].relative_to),("affirmative risk assessment",facts[0].relative_to))
+        for text in (phrase+" were recovered.", phrase.replace("live","inert")+" beside a frame.",
+                     "Live containers of ammunition beside a frame.", "Packets of live fish next to ammunition beside a frame.",
+                     "The cargo manifest describes "+phrase+" beside a frame.", phrase+" on a different wreck."):
+            self.assertEqual(self.trace_notice(text)[0],R["NO_SOURCE_NOTICE"])
+        later = "4.1.2020 The entire site is now clear of all ammunition."
+        original = "2.1.2010 "+phrase+" on the wreck."
+        self.assertEqual(self.trace_notice(original)[0],"survey reports hazardous material")
+        self.assertEqual(self.trace_notice(original+"\n"+later)[0],R["NO_SOURCE_NOTICE"])
+        self.assertEqual(self.trace_notice(original+"\n"+later+"\n5.1.2021 Inspectors found ammunition on the wreck.")[0],
+                         R["NO_SOURCE_NOTICE"])
+        self.assertEqual(self.trace_notice(original.replace("on the wreck","beside a frame")+"\n"+later)[0],
+                         "reported site condition unresolved")
+
     def test_notice_check_cannot_read_a_locator_or_authorize_an_unqualified_record(self):
         class SurveyFieldsOnly(dict):
             def get(self,key,default=None):

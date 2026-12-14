@@ -26,10 +26,12 @@ UNRESOLVED = re.compile(r"\b(?:not (?:located|found|detected|a wreck)|disproved|
 CONDITIONS = runpy.run_path(str(Path(__file__).with_name("wreck-survey-conditions.py")))
 SURVEY_FIELDS = ("surveying_details","general_comments","markers")
 UKHO = "UK Hydrographic Office"
+NO_SOURCE_NOTICE = "no supported publication restriction"
 
 
 class UnqualifiedPublication(ValueError):
-    def __init__(self):
+    def __init__(self,source_notice=None):
+        self.source_notice = source_notice
         super().__init__("Unverified source statement coverage; no spatial edition or prospective pin counts. "
                          "Use --review-conditions for nonspatial evidence counts.")
 
@@ -39,35 +41,27 @@ def publisher_notices(r):
     return {"publisher position withholding"} if B["WITHHOLDING"].search(text) else set()
 
 
-def site_notices(r,publisher=UKHO):
-    if notices := publisher_notices(r):
-        return notices
+def source_notice(r,publisher):
+    """Source evidence only; this result cannot authorize reading or publishing a position."""
+    if publisher_notices(r):
+        return "publisher position withholding"
     fields = {k:r.get(k,"") for k in SURVEY_FIELDS}
-    if notice := anonymous_reading(fields,publisher)["notice"]:
+    return anonymous_reading(fields,publisher)["notice"] or NO_SOURCE_NOTICE
+
+
+def site_notices(r,publisher=UKHO):
+    notice = source_notice(r,publisher)
+    if notice!=NO_SOURCE_NOTICE:
         return {notice}
     # An absence of a supported notice is not authority to export. The
     # edition-level gate remains closed even for rows with recognized evidence.
-    raise UnqualifiedPublication()
+    raise UnqualifiedPublication(source_notice=notice)
 
 
 def anonymous_reading(fields,publisher=UKHO):
     if fields.keys()!=set(SURVEY_FIELDS):
         raise ValueError("Condition review requires exactly the three survey fields")
-    # Classes are anonymous within a packet. Two different materials must not
-    # become the same object just because their original names are suppressed.
-    classes = {}
-    explicitly_active = set()
-    def neutral(match):
-        name = match[0].casefold()
-        category = f"material{classes.setdefault(name,len(classes)+1)}"
-        if name.startswith(("unexploded ","live ","armed ","radioactive ")) or name in {"uxo","uxb"}:
-            explicitly_active.add(category)
-        return category
-    anonymous = {k:CONDITIONS["MATERIAL"].sub(neutral,CONDITIONS["remove_measurements"](v)) for k,v in fields.items()}
-    clearance_covers = {(f"material{i}",f"material{j}") for a,i in classes.items() for b,j in classes.items()
-                        if a!=b and CONDITIONS["covers"](a,b)}
-    return CONDITIONS["read_report_evidence"](publisher,anonymous,ukho_dates=publisher==UKHO,
-                                              explicitly_active=explicitly_active,clearance_covers=clearance_covers)
+    return CONDITIONS["read_report_evidence"](publisher,fields,ukho_dates=publisher==UKHO)
 
 
 def audit_conditions(rows,prior_screen=None):

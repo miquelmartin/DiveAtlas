@@ -2,6 +2,7 @@
 import re
 from dataclasses import dataclass
 from datetime import date
+from itertools import chain, pairwise
 
 
 @dataclass(frozen=True)
@@ -11,6 +12,14 @@ class Statement:
     reported: date | None
     finding: str
     category: str
+    subject: str | None = None
+    party: str | None = None
+    party_role: str | None = None
+    scope: str = "unspecified"
+    relayed: bool = False
+    stated_state: str = "unspecified"
+    report_unit: int = 0
+    relative_to: str | None = None
 
 
 def covers(clearance, observation):
@@ -184,9 +193,20 @@ ACTION_USE = re.compile(r"\b(?:using|used|by means of|by use of|with the use of)
 NEGATIVE = re.compile(r"\b(?:no|none|neither|not|never|without|nor)\b")
 RISK = re.compile(r"\b(?:hazard(?:ous)?|danger(?:ous)?|unsafe|risk)\b")
 ASSESS = re.compile(r"^(?:(?:it|they|these|this|which)\s+)?"
-                    r"(?:(?:is|are|be|to be|not|no|thought|considered|assessed|deemed|reportedly|"
+                    r"(?:(?:is|are|(?:was|were) (?:considered|assessed|deemed)|"
+                    r"be|to (?:not |never )?be|not|never|no|thought|considered|assessed|deemed|reportedly|"
                     r"presents?|poses?|a|an|still|particularly|potentially|very|significant)\s+)+$")
-ASSESSOR = re.compile(r"\b(considered|assessed|deemed) by [^,;:]+? (?=to be\b)")
+ASSESSOR = re.compile(r"\b(considered|assessed|deemed) by (?P<party>[^,.;:\n]+?) "
+                      r"(?=(?:(?:not|never) )?to (?:not |never )?be\b)")
+RELAY = re.compile(r"\b(?:a |the )?report that\s+")
+INVESTIGATOR = re.compile(r"\bby (?P<party>[^,.;:\n]+?)\s+(?:following|after|investigating|checking)\s+(?=(?:a |the )?report that\b)")
+PASSIVE_FIND = re.compile(r"(?P<subject>[\w /'-]+?)\s+(?:(?:has|have|had) been |(?:was|were) )?"
+                          r"(?P<negation>(?:not|never) )?(?P<verb>found|observed|seen|sighted)\b(?P<tail>.*)")
+AT_WRECK = re.compile(r"\b(?:in|on|at|aboard) (?:the |this )?(?:wreck(?:age)?|hull|site)\b")
+ALTERNATIVE = re.compile(r"\s+or\s+(?:nearby|close by|(?:at |on |in )?(?:an? )?(?:other|different|adjacent) (?:site|wreck))\b")
+STATED_STATE = re.compile(r"^(?:(?:the|some|an?) )?(?P<state>radioactive|live|armed|unexploded|inert|spent|empty)\b")
+ACTIVE_STATES = {"radioactive","live","armed","unexploded"}
+DIRECTIONAL = re.compile(r"(?:above|below|under(?:neath)?|beneath|beside|behind|alongside|abaft) (?:the |a |an )?[a-z]+")
 # A singular state can be a complement of the inspection verb. Plural
 # "in dangerous conditions" describes the surroundings, not the object.
 INSPECTED_STATE = re.compile(r"^(?:(?:was|were|is|are|has been|have been)\s+)?"
@@ -241,14 +261,93 @@ def propositions(sentence):
             yield phrase
 
 
-def report_facts(publisher,field,reported,clause,antecedents):
-    """Resolve each anonymous object separately, including lists and passive voice."""
-    clause = ASSESSOR.sub(r"\1 "," ".join(clause.casefold().split()))
+class ReportLabels:
+    """A repeated noun does not establish that two observed objects are the same."""
+    def __init__(self,unit):
+        self.unit = unit
+        self._subjects = 0
+        self._parties = {}
+
+    def subject(self):
+        self._subjects += 1
+        return f"subject{self._subjects}"
+
+    def bind_party(self,m):
+        if FINITE.search(m["party"]) or NEGATIVE.search(m["party"]) or re.search(r"\b(?:by|but|whereas|who)\b",m["party"]):
+            return m[0]
+        begin,end = m.span("party")
+        n = self._parties.setdefault(m["party"],len(self._parties)+1)
+        return m.string[m.start():begin]+f"observer{n}"+m.string[end:m.end()]
+
+
+def inventory_relation(prefix,suffix,known_state):
+    """A nominal survey finding can specify a state and a placement without a verb."""
+    suffix = suffix.strip()
+    if AT_WRECK.fullmatch(suffix):
+        scope = "wreck"
+    elif suffix in {"nearby","close by"}:
+        scope = "nearby; attachment unknown"
+    elif DIRECTIONAL.fullmatch(suffix):
+        scope = "relative to an unbound referent"
+    else:
+        return None
+    if FINITE.search(prefix) or NEGATIVE.search(prefix) or UNCERTAINTY.search(prefix):
+        return None
+    # In a partitive noun phrase, the modifier must belong to the head,
+    # not a container or a second object ("empty cases of ...", for example).
+    prefix = prefix.lstrip()
+    if " of " in prefix:
+        partitive,prefix = prefix.split(" of ",1)
+        if not re.fullmatch(r"(?:(?:the|some|several|an?) )?[a-z]+",partitive):
+            return None
+    np = prefix.strip()
+    state = STATED_STATE.match(np)
+    if state:
+        modifiers = np[state.end():].strip()
+        if modifiers and not re.fullmatch(r"[a-z]+(?:-[a-z]+)+",modifiers):
+            return None
+        return state["state"],scope
+    return (known_state,scope) if known_state and not np else None
+
+
+def report_facts(publisher,field,reported,clause,antecedents,labels,explicitly_active,bind_untyped):
+    """Keep the grammatical subject distinct from the assessor or investigating party."""
+    clause = " ".join(clause.casefold().split())
+    credit = ASSESSOR.search(clause)
+    party = credit["party"] if credit and re.fullmatch(r"observer\d+",credit["party"]) else None
+    party_role = "assessor" if party else None
+    if party:
+        clause = clause[:credit.start()]+credit[1]+" "+clause[credit.end():]
+    relay = RELAY.search(clause)
+    prefix = clause[:relay.start()] if relay else ""
+    investigator = INVESTIGATOR.search(clause)
+    bound_investigator = investigator and re.fullmatch(r"observer\d+",investigator["party"])
+    if relay and (not prefix.strip() or bound_investigator) and not (NON_ASSERTION.search(prefix) or NEGATIVE.search(prefix)
+                                                               or SUBJECT.search(prefix) or re.search(r"\bif\b",prefix)):
+        # A party checking an incoming report is not its firsthand observer.
+        if bound_investigator:
+            party,party_role = investigator["party"],"investigator"
+        clause = clause[relay.end():]
+    else:
+        relay = None
     subjects = list(SUBJECT.finditer(clause))
-    if OTHER.search(clause) or NON_ASSERTION.search(clause) or PLANNED.search(clause):
+    at_wreck = AT_WRECK.search(clause)
+    alternative = at_wreck and ALTERNATIVE.match(clause,at_wreck.end())
+    if OTHER.search(prefix) or (OTHER.search(clause) and not alternative):
+        scope = "other"
+    else:
+        scope = "wreck or nearby" if alternative else "wreck" if at_wreck else "unspecified"
+    if NON_ASSERTION.search(clause) or PLANNED.search(clause):
         return []
-    def fact(finding,category):
-        return Statement(publisher,field,reported,finding,category)
+    mention = None
+    def fact(finding,category,subject=None,scope=scope,state=None,relative_to=None,relayed=bool(relay)):
+        state = state or explicitly_active.get(category,"unspecified")
+        return Statement(publisher,field,reported,finding,category,subject or mention,party,party_role,scope,
+                         relayed,state,labels.unit,relative_to)
+    if scope=="other":
+        if PASSIVE_FIND.fullmatch(clause):
+            return [fact("report about another site","",labels.subject())]
+        return []
     current_rule = RESTRICTION.search(clause)
     restriction = current_rule or RESTRICTION_MENTION.search(clause)
     if restriction and (re.search(r"\bif\b",clause[:restriction.start()]) or NEGATIVE.search(clause[:restriction.end()])):
@@ -271,10 +370,30 @@ def report_facts(publisher,field,reported,clause,antecedents):
         # in this report, but cannot select between multiple possible objects.
         if finding := assessment(clause):
             if len(antecedents)==1:
-                facts.append(fact(finding,next(iter(antecedents))))
+                ref, = antecedents
+                role = finding if ref.category else finding.replace(" risk assessment"," assessment; subject unclassified")
+                facts.append(fact(role,ref.category,ref.subject,ref.scope,ref.stated_state,ref.relative_to,
+                                  relayed=ref.relayed or bool(relay)))
             else:
                 facts.append(fact(finding.replace(" risk assessment"," assessment; subject unclassified"),""))
             return facts
+        # Preserve a referenced item even when its noun conveys no supported
+        # material classification. A subsequent "not considered a hazard" can
+        # then refer to that item without becoming a clearance of this wreck.
+        seen = PASSIVE_FIND.fullmatch(clause) if relay or bind_untyped else None
+        if seen and not (FINITE.search(seen["subject"]) or UNCERTAINTY.search(seen["subject"])
+                         or re.search(r"\b(?:and|or)\b",seen["subject"])
+                         or re.search(r"\bif\b",clause)):
+            np = seen["subject"].removeprefix("no ")
+            if NEGATIVE.search(np):
+                return facts
+            # Preserve an explicit state of the unnamed item, not an
+            # assessment of its risk or of other objects in this report.
+            described = STATED_STATE.match(np)
+            finding = ("negative inspection; subject unclassified" if seen["negation"] or np!=seen["subject"]
+                       else "relayed object finding" if relay else "untyped object finding")
+            facts.append(fact(finding,"",labels.subject(),
+                              state=described["state"] if described else None))
         inspection = INVENTORY.search(clause)
         if inspection and not (NEGATIVE.search(clause[:inspection.start()]) or UNCERTAINTY.search(clause)
                                or re.search(r"\bif\b",clause)):
@@ -283,6 +402,7 @@ def report_facts(publisher,field,reported,clause,antecedents):
             facts.append(fact("unclassified physical inventory",""))
         return facts
     for i,subject in enumerate(subjects):
+        mention = labels.subject()
         before = clause[subjects[i-1].end() if i else 0:subject.start()]
         after = clause[subject.end():subjects[i+1].start() if i+1<len(subjects) else len(clause)]
         category = subject[0]
@@ -290,7 +410,7 @@ def report_facts(publisher,field,reported,clause,antecedents):
         if re.search(r"\bif\b",before) or re.match(r"\s+if\b",after):
             continue
         if FULL_CLEAR.fullmatch(text):
-            facts.append(fact("current whole-site assessment",category))
+            facts.append(fact("current whole-site assessment",category,scope="wreck"))
             continue
         recovered = COMPLETED.fullmatch(text) or ACTIVE_WORK.search(before) or PASSIVE_WORK.search(after)
         if recovered:
@@ -298,6 +418,14 @@ def report_facts(publisher,field,reported,clause,antecedents):
                 facts.append(fact("completed work",category))
         if ACTION_USE.search(before) or re.match(r"^\s+(?:(?:was|were|was being|is being) )?used\b",after):
             continue
+        if len(subjects)==1 and field in {"surveying_details","inspection"}:
+            inventory = inventory_relation(before,after,explicitly_active.get(category))
+            if inventory:
+                state,placement = inventory
+                facts.append(fact("physical finding" if placement=="wreck" and not relay else "qualified finding",
+                                  category,scope=placement,state=state,
+                                  relative_to=labels.subject() if placement=="relative to an unbound referent" else None))
+                continue
         predicate = after.split(",",1)
         risk = assessment(predicate[0])
         if not risk and len(predicate)==2 and SIGHTING.search(predicate[0]):
@@ -320,18 +448,31 @@ def report_facts(publisher,field,reported,clause,antecedents):
                 if passive or active:
                     facts.append(fact("negative inspection",category))
             elif not recovered:
-                facts.append(fact("qualified finding" if UNCERTAINTY.search(text) else "physical finding",category))
+                facts.append(fact("qualified finding" if relay or alternative or UNCERTAINTY.search(text)
+                                  else "physical finding",category))
     return facts
 
 
-def read_report_evidence(publisher,fields,*,ukho_dates=False,explicitly_active=(),clearance_covers=()):
+def read_report_evidence(publisher,fields,*,ukho_dates=False):
     """Return evidence roles only. No subject, excerpt, site key or material class leaves the packet."""
     facts = []
+    unit = 0
+    classes,explicitly_active = {},{}
+    def neutral(match):
+        name = match[0].casefold()
+        category = f"material{classes.setdefault(name,len(classes)+1)}"
+        if name.startswith(("unexploded ","live ","armed ","radioactive ")) or name in {"uxo","uxb"}:
+            explicitly_active[category] = "unexploded" if name in {"uxo","uxb"} else name.split()[0]
+        return category
     for field,text in fields.items():
         if field not in {"inspection","surveying_details","general_comments","markers"}:
             raise ValueError("Anonymous evidence accepts only report fields")
         for reported,body in reports(remove_measurements(text),ukho_dates):
-            antecedents = set()
+            if not body.strip():
+                continue
+            unit += 1
+            labels = ReportLabels(unit)
+            antecedents = []
             # Quoted and parenthetical text is not an independent attestation.
             body = re.sub(r'"[^"]*"|“[^”]*”'," ",body.casefold())
             # Keep relevant qualifications in their own proposition. A source
@@ -340,20 +481,28 @@ def read_report_evidence(publisher,fields,*,ukho_dates=False,explicitly_active=(
                 aside = m[1]
                 return "; "+aside+"; " if NEGATIVE.search(aside) and RISK.search(aside) else " "
             body = re.sub(r"\(([^()]*)\)",enclosure,body)
-            for sentence in (unit for line in re.split(r"[.;\n]",body) for unit in propositions(line)):
-                if not sentence.strip():
-                    continue
-                found = report_facts(publisher,field,reported,sentence,antecedents)
-                antecedents = {s.category for s in found if s.finding in {"physical finding","qualified finding"}}
+            # Bind credited parties before replacing object nouns or breaking
+            # conjunctions: an organisation's name can contain both.
+            body = MATERIAL.sub(neutral,INVESTIGATOR.sub(labels.bind_party,ASSESSOR.sub(labels.bind_party,body)))
+            sentences = (part for line in re.split(r"[.;\n]",body) for part in propositions(line) if part.strip())
+            for sentence,following in pairwise(chain(sentences,("",))):
+                bind_untyped = assessment(ASSESSOR.sub(r"\1 ",following.strip())) is not None
+                found = report_facts(publisher,field,reported,sentence,antecedents,labels,explicitly_active,bind_untyped)
+                antecedents = [s for s in found if s.finding in {"physical finding","qualified finding",
+                                                                 "untyped object finding","relayed object finding"}]
                 facts.extend(found)
     roles = {f.finding for f in facts}
     claims = [f for f in facts if f.finding in {"physical finding","qualified finding","affirmative risk assessment","qualified risk assessment"}]
     assessed = [f for f in facts if f.finding=="current whole-site assessment"]
+    clearance_covers = {(f"material{i}",f"material{j}") for a,i in classes.items() for b,j in classes.items()
+                        if a!=b and covers(a,b)}
     def superseded(f):
+        if f.scope not in {"wreck","unspecified"}:
+            return False
         return any(g.publisher==f.publisher and (g.category==f.category or (g.category,f.category) in clearance_covers)
                    and g.reported and f.reported and g.reported>f.reported for g in assessed)
     def contested(f):
-        if f.finding.startswith("qualified"):
+        if f.finding.startswith("qualified") or f.relayed or f.scope not in {"wreck","unspecified"}:
             return True
         for g in facts:
             if g.category!=f.category or g.publisher!=f.publisher:
@@ -369,7 +518,7 @@ def read_report_evidence(publisher,fields,*,ukho_dates=False,explicitly_active=(
     # unspecified object is not a risk assessment, but finding an object
     # the source explicitly describes as live is more than an inventory.
     risks = [f for f in pending if f.finding in {"affirmative risk assessment","qualified risk assessment"}
-             or f.category in explicitly_active]
+             or (f.category and f.stated_state in ACTIVE_STATES)]
     def contrary_risk(f):
         return any(g.finding=="negative risk assessment" and g.publisher==f.publisher
                    and g.category==f.category and not superseded(g) for g in facts)
