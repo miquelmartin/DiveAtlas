@@ -33,6 +33,14 @@ then stay fixed across pans, zooms and tile loads. Shallower water keeps the
 lightest colour; deeper water keeps the darkest. Neither mode changes the
 centre depth, grid spacing, land mask, or source data.
 
+While panning the world overview (XYZ 0–1), the chart can reuse a full-density
+image of each visible depth tile, including its shore mask, contours and metre
+labels. Wrapped copies share the image. Changing the colour band or contour
+switch updates the moving image; symbol placement and soundings still use the
+live map. This GPU cache stays in memory only (up to 32 MiB). Zooms, closer
+views, views exceeding the cache budget, and the final stationary frame draw
+directly from the original tiles.
+
 **Contour lines** is independent and off by default. Lines interpolate between
 fully ocean-covered, valid cells of the same named source and datum. The
 interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m at

@@ -1,4 +1,4 @@
-const CACHE_NAME = "diveatlas-shell-v75";
+const CACHE_NAME = "diveatlas-shell-v78";
 const APP_SHELL = [
   "./",
   "./index.html",

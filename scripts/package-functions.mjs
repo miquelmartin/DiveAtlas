@@ -17,9 +17,7 @@ for (const file of ["backup.js", "config.js", "db.js", "utils.js"]) {
 }
 await mkdir(resolve(output, "public"));
 const wrecks = "chart/wreck-dives";
-const evidence = ["ukho-site-evidence", "survey-attributes", "osm-wreck-histories"]
-  .map(name => `${wrecks}/sources/${name}-${WRECK_EDITION}.json`);
-for (const name of ["index.html", "styles.css", "field-atlas.css", "sw.js", "manifest.webmanifest", "PRIVACY.md", "src", "chart/world-land.json", "chart/undersea-landmarks.json", `${wrecks}/${WRECK_EDITION}`, ...evidence, `${wrecks}/sources/ukho-register-review-v11-counts-20261213.json`, "chart/dive-facilities", "chart/README.md", "chart/BATHYMETRY.md", "vendor", "icons", "images", "samples"]) {
+for (const name of ["index.html", "styles.css", "field-atlas.css", "sw.js", "manifest.webmanifest", "PRIVACY.md", "src", "chart/world-land.json", "chart/undersea-landmarks.json", `${wrecks}/${WRECK_EDITION}`, "chart/dive-facilities", "chart/README.md", "chart/BATHYMETRY.md", "vendor", "icons", "images", "samples"]) {
   await cp(name, resolve(output, "public", name), { recursive: true });
 }
 const manifestPath = resolve(output, "package.json");

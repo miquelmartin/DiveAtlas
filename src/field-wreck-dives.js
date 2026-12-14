@@ -5,6 +5,9 @@ import { groupWrecks, wreckSymbolWidth } from "./field-wreck-groups.js";
 import { WRECK_EDITION } from "./config.js";
 
 const root = new URL(`../chart/wreck-dives/${WRECK_EDITION}/`, import.meta.url);
+const components = ["", "mass/"];
+const publishers = {ukho:"UK Hydrographic Office", nms:"National Monuments Service, Ireland",
+  mass:"MaSS (RCE)", submersion:"Submersion", scubaGuide:"Scuba Guide"};
 const id = "wreck-dives";
 const layers = ["wreck-dive-pin", "wreck-dive-name", "wreck-group-count"];
 const collection = (features = []) => ({ type: "FeatureCollection", features });
@@ -100,40 +103,18 @@ function wreckDetails(p, standalone = true) {
     node.append(heading);
   }
   const note = document.createElement("div");
-  note.textContent = "Approximate published wreck position. Not an entry point or evidence of access or dive suitability.";
-  if (p.sources.some(s => s.catalog === "submersion" && s.lineage === "osm" && p.sources.some(r => r.catalog === "scubaGuide" && r.url === s.url)))
-    note.append(" Both catalogues reference the same OpenStreetMap object.");
-  for (const text of [p.identityNote,p.positionNote]) if (text) note.append(" ",text);
-  const classification = document.createElement("div");
-  classification.textContent = `Type: ${p.types.map(t => t.replaceAll("_", " ")).join(", ")}`;
-  node.append(note, classification);
-  if (p.accessNote) {
-    const text = document.createElement("div");
-    text.append("Scheduled monument. ",p.accessNote," ");
-    const a = document.createElement("a");
-    a.href = p.accessReference; a.textContent = "Harbour permit conditions"; a.target = "_blank"; a.rel = "noreferrer";
-    text.append(a); node.append(text);
-  }
-  if (p.sourceAccess?.length) {
-    const access = document.createElement("div");
-    access.textContent = `Source access tags (not current permission): ${p.sourceAccess.join(", ")}.`;
-    node.append(access);
-  }
-  for (const ref of p.sources) {
-    const line = document.createElement("div"), publisher = ref.catalog === "scubaGuide" ? "Scuba Guide" : "Submersion";
-    line.textContent = `${publisher} · ${ref.id}${ref.kind === "register" ? " · register" : ""}${ref.id === p.positionSource ? " (plotted position)" : ""} `;
-    if (ref.decision === "excluded") line.append(`Not listed as a dive: ${ref.decisionReason || "publisher decision"}. `);
-    if (ref.featureRole) line.append(`Feature: ${ref.featureRole}. `);
-    if (ref.statusMentions?.length) line.append(`Source notes: ${ref.statusMentions.join(", ")}. `);
-    if (ref.surveyEvidence) line.append(`Register observation: ${ref.surveyEvidence}. `);
-    for (const [href, label] of [[ref.url, "Source"], [ref.guide, "Researched guide"],
-      [ref.listing, "Dive listing"], [ref.website, "Dive reference"], [ref.evidence, "Supporting record"]]) {
-      if (!href?.startsWith("https://")) continue;
+  note.textContent = `${p.role}. Approximate location only. Not for navigation or evidence of access or dive suitability.`;
+  node.append(note);
+  for (const [index, ref] of p.sources.entries()) {
+    const line = document.createElement("div");
+    line.textContent = `${publishers[ref.catalog]} · ${ref.id}${index === 0 ? " (plotted position)" : ""} `;
+    const osm = /^osm_(node|way|relation)_(\d+)$/.exec(ref.id);
+    if (osm && index === p.sources.findIndex(s => s.id === ref.id)) {
       const a = document.createElement("a");
-      a.href = href; a.textContent = label; a.rel = "noreferrer"; a.target = "_blank";
+      a.href = `https://www.openstreetmap.org/${osm[1]}/${osm[2]}`;
+      a.textContent = "OpenStreetMap"; a.rel = "noreferrer"; a.target = "_blank";
       line.append(a, " ");
     }
-    if (ref.guideOffsetKm > 1.5) line.append(`Guide marker differs by ${ref.guideOffsetKm} km; not used for this pin.`);
     node.append(line);
   }
   return node;
@@ -187,7 +168,8 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
   const popup = new Popup({ maxWidth: "295px" }), memory = sharedCache(36);
   const active = new Map(), sites = new Map(), groups = new Map();
   let drawnZoom;
-  let visible = false, index, available, loadingIndex, generation = 0, signature, failed = false;
+  const indexes = new Map();
+  let visible = false, loadingIndex, generation = 0, signature, failed = false;
   const load = (key, signal) => loadChartJson(memory, new URL(`${key}.json`, root).href, signal);
   function failure(value) {
     if (failed !== value) { failed = value; reportFailure(value); }
@@ -219,14 +201,19 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
   async function refresh() {
     if (!ready() || !toggle.checked || !visible || document.hidden) { reset(); return; }
     if (!map.getSource(id)) addLayers(map, font);
-    if (!index) {
+    if (indexes.size !== components.length) {
       if (loadingIndex) return;
       const controller = loadingIndex = new AbortController();
       try {
-        const data = await load("index", controller.signal);
+        const missing = components.filter(prefix => !indexes.has(prefix));
+        const results = await Promise.allSettled(missing.map(prefix => load(`${prefix}index`, controller.signal)));
         if (controller.signal.aborted) return;
-        available = new Set(Object.entries(data.cells).flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`)));
-        index = data;
+        results.forEach((result, i) => {
+          if (result.status === "rejected") console.warn("Wreck dive index:", result.reason.message);
+          else indexes.set(missing[i], new Set(Object.entries(result.value.cells)
+            .flatMap(([level,cells]) => cells.map(cell => `${level}/${cell}`))));
+        });
+        if (!indexes.size) { failure(true); return; }
       } catch (error) {
         if (!controller.signal.aborted) { console.warn("Wreck dive index:", error.message); failure(true); }
         return;
@@ -236,9 +223,10 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
     }
     const zoom = map.getZoom(), bounds = map.getBounds();
     const upper = zoom < 2 ? 2 : zoom < 4 ? 4 : zoom < 6 ? 6 : 8;
-    const keys = zoom >= 8 ? visibleTiles(bounds, 1, "points", available) :
-      visibleTiles(bounds, upper <= 4 ? 60 : 10, upper <= 4 ? "overview" : "regional", available)
-        .map(key => `groups-v1/z${upper}/${key.split("/")[1]}`);
+    const keys = [...indexes].flatMap(([prefix, available]) => zoom >= 8
+      ? visibleTiles(bounds, 1, "points", available).map(key => prefix + key)
+      : visibleTiles(bounds, upper <= 4 ? 60 : 10, upper <= 4 ? "overview" : "regional", available)
+        .map(key => `${prefix}groups-v1/z${upper}/${key.split("/")[1]}`));
     const next = keys.join(",");
     if (signature === next) {
       if (drawnZoom !== zoom && sites.size) draw();
@@ -258,7 +246,7 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
     const results = await Promise.allSettled(keys.map(key => active.get(key).result));
     if (current !== generation) return;
     sites.clear();
-    let missing = false;
+    let missing = indexes.size !== components.length;
     results.forEach((v, i) => {
       if (v.status === "fulfilled") for (const site of v.value) sites.set(site.id, site);
       else { active.delete(keys[i]); missing = true; console.warn("Wreck dive tile:", v.reason.message); }
