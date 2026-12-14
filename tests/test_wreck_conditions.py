@@ -1,6 +1,7 @@
 import runpy
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +14,51 @@ def claims(report,**fields):
 
 
 class RegisterConditions(unittest.TestCase):
+    def test_notice_check_cannot_read_a_locator_or_authorize_an_unqualified_record(self):
+        class SurveyFieldsOnly(dict):
+            def get(self,key,default=None):
+                if key not in (*R["SURVEY_FIELDS"],"circumstances_of_loss"):
+                    raise AssertionError(f"Unexpected request for {key}")
+                return super().get(key,default)
+
+        report = SurveyFieldsOnly(surveying_details="Inspectors found material. It is dangerous if disturbed.")
+        self.assertEqual(R["site_notices"](report),{"survey reports hazardous material"})
+        report["surveying_details"] = "Routine inspection."
+        with self.assertRaises(R["UnqualifiedPublication"]):
+            R["site_notices"](report)
+        report["general_comments"] = "Coordinates withheld."
+        self.assertEqual(R["site_notices"](report),{"publisher position withholding"})
+
+    def test_scoped_condition_and_supersession_in_the_actual_guard(self):
+        notice = R["site_notices"]
+        found = "1.1.2010 Divers found live ordnance on the wreck."
+        later = "2.1.2020 The entire site is now clear of all live ordnance."
+        for separate in ("1.1.2011 A wheel was found at the stern.", "2.1.2009 Some live ordnance was removed.",
+                         "The vessel was formerly carrying timber.", "La carga del ultimo viaje fue madera."):
+            self.assertEqual(notice({"surveying_details":found+"\n"+separate}),{"survey reports hazardous material"})
+        self.assertEqual(notice({"surveying_details":found+"\n2.1.2020 Some live ordnance was removed."}),
+                         {"reported site condition unresolved"})
+        for entries in ((found,later),(later,found)):
+            with self.assertRaises(R["UnqualifiedPublication"]):
+                notice({"surveying_details":"\n".join(entries)})
+            self.assertEqual(notice({"surveying_details":"\n".join(entries)},"Other publisher"),
+                             {"reported site condition unresolved"})
+        for text in ("Debris was found at the stern.", "Sampling is prohibited due to vessel traffic.",
+                     "Live ordnance on board at the time of loss.", "The manual says \"live ordnance remains on site\".",
+                     "No live ordnance was found on the wreck."):
+            with self.assertRaises(R["UnqualifiedPublication"]):
+                notice({"general_comments":text})
+
+    def test_guard_audit_counts_abstentions_and_refuses_a_false_clearance(self):
+        rows = [dict(surveying_details=s,markers="",general_comments="") for s in
+                ("Routine inspection.","Position withheld.","Ammunition found on site. It is dangerous if disturbed.")]
+        audit = R["audit_conditions"]
+        self.assertEqual(audit(rows)["publicationGuardOutcomes"],{"edition unqualified":1,"explicit publisher withholding":1,
+                                                                  "survey reports hazardous material":1})
+        with patch.dict(audit.__globals__,site_notices=lambda _:set()):
+            with self.assertRaisesRegex(ValueError,"Unexpected publication decision"):
+                audit(rows)
+
     def test_only_a_later_dated_same_scope_clearance_supersedes(self):
         found = "1.2.2000 Divers found ammunition at the site."
         cleared = "1.2.2010 The entire site is now clear of all ammunition."
@@ -67,16 +113,17 @@ class RegisterConditions(unittest.TestCase):
                       last_detection_year="20250101",last_amended_date="20250201")
         for history in ("", "Torpedoes and ammunition listed in cargo.", "Perdu pendant la guerre.",
                         "A vessel was sunk by a bomb.", "Historically dispersed with explosives."):
-            for primary,expected in [
-                    ("",set()),
-                    ("1.1.2010 Divers found ammunition at the site.",{"survey reports hazardous material"}),
-                    ("1.1.2010 The entire site is now clear of all ammunition.",set()),
-                    ("The wreck may contain ammunition.",{"reported site condition unresolved"})]:
+            for primary in ("", "1.1.2010 Divers found ammunition at the site.",
+                            "1.1.2010 The entire site is now clear of all ammunition.", "The wreck may contain ammunition."):
+                fields = {k:report[k] for k in R["SURVEY_FIELDS"]}
+                expected = R["anonymous_reading"]({**fields,"surveying_details":primary})
                 row = dict(report,surveying_details=primary+"\n"+history,cargo=history,
                            circumstances_of_loss=history,name=history)
-                self.assertEqual(R["site_notices"](row),expected)
+                self.assertEqual(R["anonymous_reading"]({k:row[k] for k in fields}),expected)
+                with self.assertRaises(R["UnqualifiedPublication"]):
+                    R["site_notices"](row)
                 row["markers"]="Coordinates withheld."
-                self.assertEqual(R["site_notices"](row),expected|{"publisher position withholding"})
+                self.assertEqual(R["site_notices"](row),{"publisher position withholding"})
 
     def test_negative_historical_or_unrelated_subject_is_not_an_affirmation(self):
         for text in ("Before the sinking divers found ammunition at the site.",

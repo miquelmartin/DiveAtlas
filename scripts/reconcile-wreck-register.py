@@ -28,40 +28,64 @@ SURVEY_FIELDS = ("surveying_details","general_comments","markers")
 UKHO = "UK Hydrographic Office"
 
 
+class UnqualifiedPublication(ValueError):
+    def __init__(self):
+        super().__init__("Unverified source statement coverage; no spatial edition or prospective pin counts. "
+                         "Use --review-conditions for nonspatial evidence counts.")
+
+
+def publisher_notices(r):
+    text = "\n".join(r.get(k,"") for k in (*SURVEY_FIELDS,"circumstances_of_loss"))
+    return {"publisher position withholding"} if B["WITHHOLDING"].search(text) else set()
+
+
 def site_notices(r,publisher=UKHO):
+    if notices := publisher_notices(r):
+        return notices
     fields = {k:r.get(k,"") for k in SURVEY_FIELDS}
-    notices = set()
-    if B["WITHHOLDING"].search("\n".join((*fields.values(),r.get("circumstances_of_loss","")))):
-        notices.add("publisher position withholding")
-    state = CONDITIONS["disposition"](CONDITIONS["statements"](publisher,fields,ukho_dates=publisher==UKHO))
-    if state=="observed":
-        notices.add("survey reports hazardous material")
-    elif state=="unresolved report":
-        notices.add("reported site condition unresolved")
-    return notices
+    if notice := anonymous_reading(fields,publisher)["notice"]:
+        return {notice}
+    # An absence of a supported notice is not authority to export. The
+    # edition-level gate remains closed even for rows with recognized evidence.
+    raise UnqualifiedPublication()
 
 
-def anonymous_reading(fields):
+def anonymous_reading(fields,publisher=UKHO):
     if fields.keys()!=set(SURVEY_FIELDS):
         raise ValueError("Condition review requires exactly the three survey fields")
     # Classes are anonymous within a packet. Two different materials must not
     # become the same object just because their original names are suppressed.
     classes = {}
+    explicitly_active = set()
     def neutral(match):
         name = match[0].casefold()
-        return f"material{classes.setdefault(name,len(classes)+1)}"
+        category = f"material{classes.setdefault(name,len(classes)+1)}"
+        if name.startswith(("unexploded ","live ","armed ","radioactive ")) or name in {"uxo","uxb"}:
+            explicitly_active.add(category)
+        return category
     anonymous = {k:CONDITIONS["MATERIAL"].sub(neutral,CONDITIONS["remove_measurements"](v)) for k,v in fields.items()}
-    return CONDITIONS["read_report_evidence"](UKHO,anonymous,ukho_dates=True)
+    return CONDITIONS["read_report_evidence"](publisher,anonymous,ukho_dates=publisher==UKHO,explicitly_active=explicitly_active)
 
 
 def audit_conditions(rows,prior_screen=None):
     """Compare evidence without retaining subjects, coordinates, excerpts or individual outcomes."""
     counts,coverage,events,flagged_states = Counter(),Counter(),Counter(),Counter()
-    roles,readings,disputed = Counter(),Counter(),Counter()
+    roles,readings,disputed,guard = Counter(),Counter(),Counter(),Counter()
     def flagged(fields):
         return bool(prior_screen({**fields,"circumstances_of_loss":""})-{"publisher position withholding"})
     for fields in rows:
         reading = anonymous_reading(fields)
+        try:
+            notices = site_notices(fields)
+        except UnqualifiedPublication:
+            guard["edition unqualified"] += 1
+        else:
+            if notices=={"publisher position withholding"}:
+                guard["explicit publisher withholding"] += 1
+            elif reading["notice"] and notices=={reading["notice"]}:
+                guard[reading["notice"]] += 1
+            else:
+                raise ValueError("Unexpected publication decision for an unqualified edition")
         roles.update(reading["evidence"])
         readings[reading["disposition"]]+=1
         statements = tuple(CONDITIONS["statements"](UKHO,fields,ukho_dates=True))
@@ -96,7 +120,8 @@ def audit_conditions(rows,prior_screen=None):
                 disputed["other evidence only" if evidence else "no recognized assertion"] += 1
     result = {"primaryRows":sum(counts.values()),"interpretations":dict(sorted(counts.items())),
               "assertions":dict(sorted(events.items())),
-              "anonymousReportReadings":dict(sorted(readings.items())),"rowsByEvidenceRole":dict(sorted(roles.items()))}
+              "anonymousReportReadings":dict(sorted(readings.items())),"rowsByEvidenceRole":dict(sorted(roles.items())),
+              "publicationGuardOutcomes":dict(sorted(guard.items()))}
     if prior_screen is not None:
         result.update(priorFlaggedPrimaryRows=sum(coverage.values()),priorCoverage=dict(sorted(coverage.items())),
                       priorInterpretations=dict(sorted(flagged_states.items())),disputedFullReports=dict(sorted(disputed.items())))
@@ -216,9 +241,10 @@ def evaluate(catalog, rows):
     if not (sensor or measured):
         return "no direct hull detection in structured fields",None
     notices = site_notices(r)
-    for reason in ("publisher position withholding","survey reports hazardous material","reported site condition unresolved"):
-        if reason in notices:
-            return reason,None
+    if notices:
+        reason = ("publisher position withholding" if "publisher position withholding" in notices
+                  else "source survey restriction or unresolved condition")
+        return reason,None
     current,redetected = current_survey(r)
     if not current:
         return "current site observation unresolved",None
@@ -285,8 +311,7 @@ def prepare(snapshot, derivatives=None):
 
 
 def require_condition_coverage():
-    raise ValueError("Unverified source statement coverage; no spatial edition or prospective pin counts. "
-                     "Use --review-conditions for nonspatial evidence counts.")
+    raise UnqualifiedPublication()
 
 
 def reconcile(snapshot, previously_lost):

@@ -315,7 +315,7 @@ def report_facts(publisher,field,reported,clause,antecedents):
     return facts
 
 
-def read_report_evidence(publisher,fields,*,ukho_dates=False):
+def read_report_evidence(publisher,fields,*,ukho_dates=False,explicitly_active=()):
     """Return evidence roles only. No subject, excerpt, site key or material class leaves the packet."""
     facts = []
     for field,text in fields.items():
@@ -356,6 +356,20 @@ def read_report_evidence(publisher,fields,*,ukho_dates=False):
                 return True
         return False
     pending = [f for f in claims if not superseded(f)]
+    # Keep assessments attached to the object they assess. Finding an
+    # unspecified object is not a risk assessment, but finding an object
+    # the source explicitly describes as live is more than an inventory.
+    risks = [f for f in pending if f.finding in {"affirmative risk assessment","qualified risk assessment"}
+             or f.category in explicitly_active]
+    def contrary_risk(f):
+        return any(g.finding=="negative risk assessment" and g.publisher==f.publisher
+                   and g.category==f.category and not superseded(g) for g in facts)
+    if any(not contested(f) and not contrary_risk(f) for f in risks):
+        notice = "survey reports hazardous material"
+    elif risks:
+        notice = "reported site condition unresolved"
+    else:
+        notice = None
     if any(f.finding=="affirmative risk assessment" and not contested(f) for f in pending):
         state = "source risk assessment"
     elif any(contested(f) for f in pending):
@@ -368,4 +382,4 @@ def read_report_evidence(publisher,fields,*,ukho_dates=False):
         state = "scoped evidence only"
     else:
         state = "no recognized assertion"
-    return {"evidence":roles,"disposition":state}
+    return {"evidence":roles,"disposition":state,"notice":notice}

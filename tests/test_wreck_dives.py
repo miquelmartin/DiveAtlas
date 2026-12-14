@@ -153,7 +153,8 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(result[0]["position"],[row["lon"],row["lat"]])
 
     def test_primary_register_requires_a_matching_site_not_just_a_fix_or_historical_report(self):
-        evaluate = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))["evaluate"]
+        module = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))
+        evaluate = module["evaluate"]
         row = dict(name="Fixture",description="steam ship, lost 1900",lon=1.5,lat=2.5)
         register = dict(name="FIXTURE",type="steam ship",date_sunk="19000201",status="Live",limits="",
                         water_level_effect="always under water/submerged",wreck_category="non-dangerous wreck",
@@ -161,6 +162,12 @@ class PublicationTest(unittest.TestCase):
                         depth_method="found by multi-beam",surveying_details="Hull surveyed",cargo="grain",
                         circumstances_of_loss="",general_comments="",markers="",position_method="GPS",
                         horizontal_datum="WGD 2",latitude="2 30 N",longitude="1 30 E")
+        with self.assertRaises(module["UnqualifiedPublication"]):
+            evaluate(row,[register])
+        # Isolate the fix and detection criteria from the edition-wide guard.
+        gate = patch.dict(evaluate.__globals__,site_notices=module["publisher_notices"])
+        gate.start()
+        self.addCleanup(gate.stop)
         expected = evaluate(row,[register])
         self.assertEqual(expected[1]["hullDetection"],"found by multi-beam")
         no_manifest = {k:v for k,v in register.items() if k != "cargo"}
@@ -171,7 +178,6 @@ class PublicationTest(unittest.TestCase):
                 self.assertEqual(evaluate(row,[source]),expected)
                 self.assertEqual(evaluate(row,[dict(source,general_comments="Position withheld")]),
                                  ("publisher position withholding",None))
-                self.assertIsNone(evaluate(row,[dict(source,surveying_details="Divers found live ordnance on the wreck.")])[1])
         self.assertIsNotNone(evaluate(dict(row,name="Radiation"),[dict(register,name="RADIATION")])[1])
         for change in (dict(last_sensor="",depth_method=""),dict(type="buoy"),dict(limits="area"),
                        dict(longitude="1 20 E"),dict(horizontal_datum="unknown"),
@@ -190,14 +196,14 @@ class PublicationTest(unittest.TestCase):
         u = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))
         row = dict(surveying_details="2.1.2020 Survey complete.",general_comments="",markers="",
                    circumstances_of_loss="Was carrying ammunition.",last_sensor="acoustic sensor",last_detection_year="20200102")
-        statements = [("",set()),("Divers found live ordnance.",{"survey reports hazardous material"}),
-                      ("The hold still contains ammunition.",{"survey reports hazardous material"}),
-                      ("Possibly ammunition; disposition not recorded.",set()),
-                      ("The wreck may contain ammunition.",{"reported site condition unresolved"})]
-        for text,expected in statements:
+        for text in ("", "Material was found.", "Sampling is prohibited.",
+                     "Possibly material; disposition not recorded.", "The site is now clear of all material."):
             report = dict(row,surveying_details=row["surveying_details"]+" "+text)
             self.assertTrue(u["current_survey"](report)[0])
-            self.assertEqual(u["site_notices"](report),expected)
+            with self.assertRaises(u["UnqualifiedPublication"]):
+                u["site_notices"](report)
+        report = dict(row,surveying_details="Material was found. It is considered dangerous if disturbed.")
+        self.assertEqual(u["site_notices"](report),{"survey reports hazardous material"})
 
     def test_same_casualty_notices_precede_alternate_geometry(self):
         u = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts"/"reconcile-wreck-register.py"))
@@ -205,7 +211,7 @@ class PublicationTest(unittest.TestCase):
                    general_comments="",circumstances_of_loss="Was carrying coal.")
         other = dict(row,wreck_id="b",surveying_details="1.2.2020 Divers found live ordnance at the site. Position withheld.")
         notices = set(u["other_notices"](row,[row,other]))
-        self.assertEqual(notices,{"publisher position withholding","survey reports hazardous material"})
+        self.assertEqual(notices,{"publisher position withholding"})
         self.assertEqual(set(u["other_notices"](row,[dict(other,date_sunk="19000930")])),
                          {"related register survey needs review"})
         self.assertEqual(set(u["other_notices"](row,[dict(other,flag="YY")])),set())
@@ -214,7 +220,7 @@ class PublicationTest(unittest.TestCase):
         with patch.dict(catalogue.__globals__,source_point=lambda r:self.fail("read protected geometry")):
             site, = candidate([raw],[],observe_register=lambda k:self.fail("read protected survey"),
                               register_notices={raw["id"]:notices})[0]
-        self.assertEqual(site["publicationHolds"],["DiveAtlas safety screen","publisher position withholding"])
+        self.assertEqual(site["publicationHolds"],["publisher position withholding"])
         self.assertNotRegex(json.dumps(site),"private-record|example.invalid")
 
     def test_history_is_not_a_site_decision(self):

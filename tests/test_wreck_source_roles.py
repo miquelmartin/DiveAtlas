@@ -85,8 +85,11 @@ class SourceRoles(unittest.TestCase):
                       limits="",obstruction_category="",status="live",type="steam ship",wreck_category="non-dangerous wreck",
                       last_sensor="acoustic sensor",original_sensor="",depth_method="",horizontal_datum="WGD 2",
                       position_method="survey",longitude="1 30 E",latitude="2 30 N")
+        with self.assertRaises(register["UnqualifiedPublication"]):
+            A["compare_register"]({"sites":[row]},{"sites":[]},[report],register)
+        fixture = {**register,"site_notices":register["publisher_notices"]}
         def result(reports):
-            return A["compare_register"]({"sites":[row]},{"sites":[]},reports,register)
+            return A["compare_register"]({"sites":[row]},{"sites":[]},reports,fixture)
         self.assertEqual(result([report])["additional"],1)
         self.assertEqual(result([dict(report,circumstances_of_loss="Aucune information.")]),result([report]))
         earlier = result([dict(report,surveying_details="Not found on an earlier survey.")])
@@ -102,8 +105,9 @@ class SourceRoles(unittest.TestCase):
                       limits="",obstruction_category="",status="live",wreck_category="non-dangerous wreck",
                       last_sensor="diver sighting",original_sensor="",depth_method="")
         alternate = dict(report,wreck_id="2",markers="Coordinates withheld.")
+        fixture = {**register,"site_notices":register["publisher_notices"]}
         with patch.dict(A["compare_register"].__globals__,valid_fix=lambda _:self.fail("read withheld fix")):
-            result = A["compare_register"]({"sites":[vessel]},{"sites":[]},[report,alternate],register)
+            result = A["compare_register"]({"sites":[vessel]},{"sites":[]},[report,alternate],fixture)
         self.assertEqual(result["primaryDecisions"],{"publisher position withholding":1})
 
     def test_supplement_after_publication_checks_unique_source_identity_type_and_fix(self):
