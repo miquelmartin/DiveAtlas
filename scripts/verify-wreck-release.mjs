@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { WRECK_EDITION } from "../src/config.js";
+import { validateWreckTile } from "../src/field-wreck-groups.js";
 
 // Run from the revision being released. Never log locations or individual review cases.
 const origin = new URL(process.argv[2] ?? "https://dive.miquelmartin.org").origin;
@@ -19,9 +20,18 @@ const catalogue = await checked(`${root}/wrecks.json`);
 const {sites} = JSON.parse(catalogue);
 const {pins,records} = JSON.parse(await checked(`${root}/selection.json`));
 const {cells} = JSON.parse(await checked(`${root}/index.json`));
-const expectedIds = new Set(sites.filter(s=>s.position).map(s=>s.id));
+// v11's immutable download included nonspatial catalogue records. Do not
+// grandfather that format into the next edition.
+const legacy = WRECK_EDITION === "v11-20261213";
+if (!legacy) {
+  validateWreckTile(sites);
+  assert.equal(records,pins);
+  assert.ok(sites.every(s => s.locationRole && s.positionSource && s.sources.some(
+    r => r.id === s.positionSource && r.featureRole === s.locationRole)));
+}
+const expected = new Map(sites.filter(s=>s.position).map(s=>[s.id,s]));
 assert.equal(sites.length,records);
-assert.equal(expectedIds.size,pins);
+assert.equal(expected.size,pins);
 const tiles = [
   ...cells.points.map(cell=>({path:`points/${cell}`,z:0})),
   ...[2,4,6,8].flatMap(z=>cells[z<=4 ? "overview" : "regional"].map(cell=>({path:`groups-v1/z${z}/${cell}`,z}))),
@@ -30,16 +40,23 @@ const detail = new Set(), groups = {2:0,4:0,6:0,8:0}, fleet = [];
 for (let i=0;i<tiles.length;i+=6) {
   await Promise.all(tiles.slice(i,i+6).map(async ({path,z}) => {
     const rows = JSON.parse(await checked(`${root}/${path}.json`));
-    if (z) groups[z] += rows.reduce((n,r)=>n+(r.count ?? 1),0);
-    else for (const r of rows) {
-      if (!expectedIds.has(r.id) || detail.has(r.id)) throw Error("Unexpected or duplicate detail member");
-      detail.add(r.id);
-      if (r.accessReference) fleet.push(r.name);
+    validateWreckTile(rows);
+    for (const r of rows) {
+      const source = expected.get(r.id);
+      if (!source || r.position.some((value,axis) => value !== source.position[axis]))
+        throw Error("Tile position does not match a published wreck");
+      if (z) groups[z] += r.count ?? 1;
+      else {
+        if (detail.has(r.id)) throw Error("Duplicate detail member");
+        detail.add(r.id);
+        assert.deepEqual(r,source);
+        if (legacy && r.accessReference) fleet.push(r.name);
+      }
     }
   }));
 }
 assert.equal(detail.size,pins);
 assert.ok(Object.values(groups).every(n=>n===pins));
-assert.deepEqual(fleet.sort(),["SMS Brummer","SMS Cöln","SMS Dresden","SMS Karlsruhe","SMS Kronprinz Wilhelm","SMS König","SMS Markgraf"].sort());
+if (legacy) assert.deepEqual(fleet.sort(),["SMS Brummer","SMS Cöln","SMS Dresden","SMS Karlsruhe","SMS Kronprinz Wilhelm","SMS König","SMS Markgraf"].sort());
 console.log(JSON.stringify({origin,edition:WRECK_EDITION,records,pins,detailTiles:cells.points.length,groups,fleet,
   catalogueSha256:createHash("sha256").update(catalogue).digest("hex")},null,2));

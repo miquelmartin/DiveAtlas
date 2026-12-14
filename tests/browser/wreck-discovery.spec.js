@@ -12,6 +12,9 @@ test("regional wreck discovery renders the passenger liner, hull and associated 
   execFileSync(process.execPath, ["scripts/build-wreck-groups.mjs", dir]);
   const json = async path => JSON.parse(await readFile(join(dir, path), "utf8"));
   const { sites } = await json("wrecks.json");
+  expect(sites).toHaveLength(3);
+  expect(sites.every(site => Array.isArray(site.position))).toBe(true);
+  expect(await json("selection.json")).toMatchObject({records:3,pins:3,unplottedRecords:1});
   const { cells } = await json("index.json");
   const detail = (await Promise.all(cells.points.map(cell => json(`points/${cell}.json`)))).flat();
   expect(detail.sort((a,b) => a.id.localeCompare(b.id))).toEqual(sites);
@@ -26,6 +29,7 @@ test("regional wreck discovery renders the passenger liner, hull and associated 
     await route.fulfill({ response, body:(await response.text()).replace(/(export const WRECK_EDITION = )"[^"]+"/,
       '$1"test-discovery"') });
   });
+
   await page.route("**/src/field-cartography.js", async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body:(await response.text()).replace("return map;", "return window.chartUnderTest = map;") });
@@ -53,4 +57,24 @@ test("regional wreck discovery renders the passenger liner, hull and associated 
     if (name==="Baron Gautsch") await expect(details).toContainText("same OpenStreetMap object");
     await page.getByRole("button",{name:"Close popup"}).click();
   }
+});
+
+test("a wreck without a position cannot enter the chart or survive in its public tile cache", async ({page}) => {
+  const key="/chart/wreck-dives/test-discovery/points/0_0.json";
+  await page.route(`**${key}`,route=>route.fulfill({json:[{id:"unpositioned"}]}));
+  await page.route("**/cache-fixture",route=>route.fulfill({contentType:"text/html",body:"<!doctype html><title>Cache test</title>"}));
+  await page.goto("/cache-fixture");
+  const result=await page.evaluate(async key => {
+    const {publicChartCache:cache}=await import("/src/public-chart-cache.js");
+    const {loadChartJson}=await import("/src/field-chart-tiles.js");
+    const {sharedCache}=await import("/src/field-bathymetry.js");
+    const {validateWreckTile}=await import("/src/field-wreck-groups.js");
+    const url=new URL(key,location.origin).href;
+    await cache.write(url,new TextEncoder().encode('[{"id":"old-bad-record"}]').buffer,0,Date.now());
+    let error;
+    try { await loadChartJson(sharedCache(1),url,new AbortController().signal,validateWreckTile); }
+    catch (e) { error=e.message; }
+    return {error,stillStored:(await cache.read(url,() => true)).value===true};
+  },key);
+  expect(result).toEqual({error:"Wreck tile contains a missing or invalid position",stillStored:false});
 });

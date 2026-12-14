@@ -80,8 +80,20 @@ export class PublicChartCache {
         tiles.put({ ...row, used: now });
         return { row, bytes: await request(bodies.get(key)) };
       });
-      if (hit && await checksum(hit.bytes) === hit.row.hash)
-        return { epoch, value: decode(hit.bytes), until: hit.row.fetched + chartLifetime };
+      if (hit && await checksum(hit.bytes) === hit.row.hash) {
+        try {
+          return { epoch, value: decode(hit.bytes), until: hit.row.fetched + chartLifetime };
+        } catch (error) {
+          // Don't evict a valid replacement saved by another tab while decoding.
+          await this.transaction(async (tiles, bodies, state) => {
+            const [current, generation] = await Promise.all([request(tiles.get(key)), request(state.get("epoch"))]);
+            if ((generation ?? 0) !== epoch || !current || current.hash !== hit.row.hash) return;
+            tiles.delete(key); bodies.delete(key);
+            state.put((await request(state.get("size"))) - current.size, "size");
+          });
+          throw error;
+        }
+      }
     } catch (error) {
       this.warn(error);
     }

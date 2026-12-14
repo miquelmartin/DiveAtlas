@@ -2,6 +2,14 @@
 // variable-length name label (MapLibre handles those collisions separately).
 export const wreckSymbolWidth = count => count === 1 ? 18 : 26 + 8 * String(count).length;
 
+export function validateWreckTile(rows) {
+  if (!Array.isArray(rows) || !rows.every(row => {
+    const p = row?.position;
+    return typeof row?.id === "string" && Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
+      && p[0] >= -180 && p[0] < 180 && p[1] > -85 && p[1] < 85 && (p[0] !== 0 || p[1] !== 0);
+  })) throw Error("Wreck tile contains a missing or invalid position");
+}
+
 export function groupWrecks(records, zoom) {
   const world = 512 * 2 ** zoom, columns = Math.max(1,Math.floor(world/64)), cell = world/columns;
   const wrap = col => (col%columns+columns)%columns;

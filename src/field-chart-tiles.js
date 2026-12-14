@@ -3,15 +3,20 @@ import { chartLifetime, publicChartCache } from "./public-chart-cache.js";
 const decoder = new TextDecoder();
 const decode = bytes => JSON.parse(decoder.decode(bytes));
 
-export async function loadChartJson(memory, url, signal) {
+export async function loadChartJson(memory, url, signal, validate) {
   const entry = await memory.get(url, signal, async s => {
-    const saved = await publicChartCache.read(url, decode);
+    const parse = bytes => {
+      const value = decode(bytes);
+      validate?.(value);
+      return value;
+    };
+    const saved = await publicChartCache.read(url, parse);
     if (saved.value) return saved;
     s.throwIfAborted();
     if (!navigator.onLine) throw Error("No saved chart tile");
     const response = await fetch(url, { signal: s, credentials: "omit", referrerPolicy: "no-referrer" });
     if (!response.ok) throw Error(`Chart tile unavailable (${response.status})`);
-    const bytes = await response.arrayBuffer(), value = decode(bytes), fetched = Date.now();
+    const bytes = await response.arrayBuffer(), value = parse(bytes), fetched = Date.now();
     const storable = !/\b(private|no-store)\b/i.test(response.headers.get("cache-control") ?? "");
     if (storable && !s.aborted) await publicChartCache.write(url, bytes, saved.epoch, fetched);
     return { value, until: storable ? fetched + chartLifetime : 0 };

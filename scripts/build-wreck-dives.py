@@ -56,15 +56,6 @@ def clean_name(name):
     return " ".join(name.split()) if name and len(name) <= 135 and not EMBEDDED.search(name) else "Unnamed wreck"
 
 
-def nonspatial_name(name):
-    # Free text can contain a grid reference, chart number, coordinates or a URL.
-    # Keep ordinary ship names; never pass arbitrary identifiers through this path.
-    if (not name or not any(c.isalpha() for c in name) or re.search(r"\d{3}|[^\w .,'’()/-]", name)
-            or "_" in name or len(re.findall(r"\d+", name)) > 1):
-        return "Unnamed wreck"
-    return clean_name(name)
-
-
 def osm_role(shape,tags):
     seamark = tags.get("seamark:type","")
     if (re.search("buoy|beacon|mooring",seamark,re.I) or tags.get("man_made") in {"mooring","buoy"}
@@ -87,6 +78,7 @@ ENTRY = "wreck-linked entry point"
 MOORING = "wreck-linked mooring"
 BUOY = "wreck-linked buoy"
 SHOT = "wreck-linked shot line"
+LOCATION_ROLES = {HULL, REPORTED, AREA, GUIDE, ENTRY, MOORING, BUOY, SHOT}
 
 
 def discovery_role(row,tags,*,linked=False):
@@ -157,6 +149,8 @@ def discovery_counts(sub,guide):
 
 def source_point(r):
     try:
+        if isinstance(r["lon"],bool) or isinstance(r["lat"],bool):
+            return None
         x,y = float(r["lon"]),float(r["lat"])
     except (ValueError,TypeError,KeyError):
         return None
@@ -321,7 +315,7 @@ def catalogue(sub, scuba, *, public_points, location_reports=(), withheld_keys=(
         r["uncertain"] |= r["oid"] in withdrawn_objects
     stats = {"inputWreckRows":dict(Counter(r["ref"]["catalog"] for r in rows)),
              "registerRows":sum(r["ref"].get("kind") == "register" for r in rows), "excludedRows":Counter(),
-             "positionStatus":Counter(), "publicationHolds":Counter()}
+             "positionStatus":Counter(), "unplottedReasons":Counter()}
     # Identity and safeguards precede any reading of numeric positions. Shared
     # publisher IDs, not matching names alone, propagate exclusions across sources.
     parent = list(range(len(rows)))
@@ -549,66 +543,52 @@ def catalogue(sub, scuba, *, public_points, location_reports=(), withheld_keys=(
                       next((r["register_decision"] for r in g if r.get("register_only")),None) or
                       ("invalid source coordinate" if any(r.get("invalid_point") for r in g) else
                        "no distributable wreck-associated point"))
-        pinned = status == "approximate"
-        public_members = [r for r in ordered if r["pos"]] if pinned else ordered
+        stats["positionStatus"][status] += 1
+        if status != "approximate":
+            holds = sorted({why for r in g for why in r["holds"]})
+            stats["unplottedReasons"][" + ".join(holds) or status] += 1
+            continue
+        public_members = [r for r in ordered if r["pos"]]
         classification = min((r for r in public_members if r["types"]),key=lambda r:(not r["sub"],r["ref"].get("kind")=="register",r is not p,r["key"]))
         named = next((r for r in public_members if r["placement"]==HULL),p)
         types = [t for t in classification["types"] if t in {"wreck","artificial_reef","reef","wall","lake","river","cave"}]
-        record = {"name":named["name"] if pinned else nonspatial_name(named["name"]), "types":types or ["wreck"], "positionStatus":status}
-        holds = sorted({why for r in g for why in r["holds"]})
-        if holds:
-            record["publicationHolds"] = holds
-            stats["publicationHolds"].update(holds)
-        if pinned and (any(r["identity_note"] or r["uncertain"] for r in g)
+        record = {"name":named["name"], "types":types or ["wreck"], "positionStatus":status}
+        if (any(r["identity_note"] or r["uncertain"] for r in g)
                        or len({r["year"] for r in g if r["year"]})>1 or len({r["qid"] for r in g if r["qid"]})>1):
             record["identityNote"] = "Source identification or loss details are uncertain."
-        if pinned and any(distance(p["pos"],r["pos"])>NEAR for r in g if r["pos"] and r["placement"]==p["placement"]):
+        if any(distance(p["pos"],r["pos"])>NEAR for r in public_members if r["placement"]==p["placement"]):
             record["positionNote"] = "Source locations differ. The pin uses the attributed observation, not an average."
         if p["cc"]:
             record["country"] = p["cc"]
         refs = []
         for r in public_members:
-            ref = dict(r["ref"])
-            if not pinned:
-                ref = {k:v for k,v in ref.items() if k in {"catalog","lineage","trust","kind","decision",
-                                                           "decisionReason","statusMentions"}}
-            else:
-                ref.update(id=r["key"],url=r["url"])
-                if not r["sub"]:
-                    raw = r["raw"]
-                    if raw.get("listing_url"): ref["listing"] = raw["listing_url"]
-                    if re.fullmatch(r"(?:site|wreck):[a-z0-9-]+",raw.get("duplicate_of","")):
-                        ref["guide"] = SG_URL.removesuffix("/spots")+"/"+raw["duplicate_of"].replace(":","/")
-                        offset=re.search(r"\(([\d.]+) km\)",raw.get("reason",""))
-                        if offset: ref["guideOffsetKm"] = float(offset[1])
+            ref = dict(r["ref"],id=r["key"],url=r["url"])
+            if not r["sub"]:
+                raw = r["raw"]
+                if raw.get("listing_url"): ref["listing"] = raw["listing_url"]
+                if re.fullmatch(r"(?:site|wreck):[a-z0-9-]+",raw.get("duplicate_of","")):
+                    ref["guide"] = SG_URL.removesuffix("/spots")+"/"+raw["duplicate_of"].replace(":","/")
+                    offset=re.search(r"\(([\d.]+) km\)",raw.get("reason",""))
+                    if offset: ref["guideOffsetKm"] = float(offset[1])
             if ref not in refs: refs.append(ref)
         record["sources"] = refs
-        record["typeSource"] = classification["key"] if pinned else classification["ref"]["catalog"]
-        if pinned:
-            record.update(id="osm:"+p["oid"] if p["oid"] else p["key"], position=p["pos"], positionSource=p["key"],
-                          locationRole=p["placement"])
+        record.update(typeSource=classification["key"], id="osm:"+p["oid"] if p["oid"] else p["key"],
+                      position=p["pos"], positionSource=p["key"], locationRole=p["placement"])
         access = sorted({r["access"] for r in public_members if r["access"] in {"no","private","permit","permissive","yes","customers","unknown"}})
         if access: record["sourceAccess"] = access
         years = sorted({r["year"] for r in public_members if r["year"]})
         if years: record["reportedLossYears"] = years
-        stats["positionStatus"][status] += 1
         sites.append(record)
     collocated = defaultdict(list)
     for r in sites:
-        if "position" in r:
-            collocated[tuple(r["position"])].append(r)
+        collocated[tuple(r["position"])].append(r)
     for cohort in collocated.values():
         if len(cohort)>1:
             for r in cohort:
                 r["positionNote"] = "Distinct vessel records share this reported position; it does not resolve separate hulls."
-    # Non-positional IDs are catalogue-local: never serialize source object IDs,
-    # feature URLs, tags, original coordinates, geocoded names or spatial tile keys.
-    for n,r in enumerate(sorted((s for s in sites if "position" not in s),key=lambda s:json.dumps(s,sort_keys=True)),1):
-        r["id"] = f"record-{n:05}"
-    stats["unplottedReasons"] = Counter(" + ".join(r.get("publicationHolds",[])) or r["positionStatus"]
-                                       for r in sites if "position" not in r)
-    stats.update(records=len(sites), pins=sum("position" in s for s in sites), mergedSourceRows=len(rows)-sum(stats["excludedRows"].values())-len(sites))
-    stats["locationRoles"] = Counter(s["locationRole"] for s in sites if "position" in s)
+    stats.update(records=len(sites), pins=len(sites), unplottedRecords=sum(stats["unplottedReasons"].values()),
+                 mergedSourceRows=len(rows)-sum(stats["excludedRows"].values())-sum(stats["positionStatus"].values()))
+    stats["locationRoles"] = Counter(s["locationRole"] for s in sites)
     return sorted(sites,key=lambda s:s["id"]),stats
 
 
@@ -621,29 +601,27 @@ def dump(path, obj):
     path.write_bytes(encoded(obj))
 
 
+def validate_public_site(site):
+    if site.get("positionStatus")!="approximate" or site.get("publicationHolds") or site.get("siteConcernEvidence"):
+        raise ValueError("A held record cannot carry a published position")
+    pos = site.get("position")
+    if (not isinstance(pos,list) or len(pos)!=2 or not all(type(v) in (float,int) for v in pos)
+            or source_point({"lon":pos[0],"lat":pos[1]}) is None or site.get("locationRole") not in LOCATION_ROLES
+            or not site.get("positionSource") or not any(r.get("id")==site["positionSource"] and
+                r.get("featureRole")==site["locationRole"] for r in site["sources"])):
+        raise ValueError("A public wreck requires a valid attributed point and location role")
+
+
 def publication(sites, licences, extra_inputs, *, geometry_credit=None):
-    def public_record(site):
-        if "position" in site:
-            if site["positionStatus"]!="approximate" or site.get("publicationHolds") or site.get("siteConcernEvidence"):
-                raise ValueError("A held record cannot carry a published position")
-            if geometry_credit:
-                return {**site,"locationPublisher":geometry_credit["publisher"],"locationPublication":geometry_credit["url"]}
-            return site
-        # A name and condition-specific reason together form a subject lookup,
-        # even without coordinates. Keep the specific reasons in aggregate QA.
-        public = {k:site[k] for k in ("id","name","country","types","typeSource","sourceAccess","reportedLossYears")
-                  if k in site}
-        public["sources"] = [{k:v for k,v in ref.items() if k in {"catalog","lineage","trust","kind","decision",
-                                                                   "decisionReason","statusMentions"}}
-                             for ref in site["sources"]]
-        public["positionStatus"] = "not published"
-        return public
+    for site in sites:
+        validate_public_site(site)
+    credit = {"locationPublisher":geometry_credit["publisher"],"locationPublication":geometry_credit["url"]} if geometry_credit else {}
     return {"licence":"ODbL-1.0","licenceUrl":"https://opendatacommons.org/licenses/odbl/1-0/",
          "attribution":"Submersion and its credited source contributors; Scuba Guide; © OpenStreetMap contributors",
          "inputs":[{"publisher":"Submersion","release":"2026.11.18","url":SUB_URL,"sha256":SUB},
                    {"publisher":"Scuba Guide","url":SG_URL,"sha256":SG}, *extra_inputs,
                    *([geometry_credit] if geometry_credit else [])],
-         "sourceLicences":licences,"sites":[public_record(s) for s in sites]}
+         "sourceLicences":licences,"sites":[{**s,**credit} for s in sites]}
 
 
 def write_candidate(directory, catalogue, stats):
@@ -652,9 +630,9 @@ def write_candidate(directory, catalogue, stats):
     if not PUBLIC_MAP_INPUT.is_file() or json.loads(PUBLIC_MAP_INPUT.read_bytes()).get("catalogueSha256")!=digest:
         raise ValueError("Spatial publication differs from the verified edition")
     sites = catalogue["sites"]
-    pins=[s for s in sites if "position" in s]
-    if (len(sites)!=stats["records"] or len(pins)!=stats["pins"] or len({s["id"] for s in sites})!=len(sites)
-            or any(s.get("publicationHolds") or s.get("siteConcernEvidence") for s in sites)):
+    for site in sites:
+        validate_public_site(site)
+    if not (len(sites)==stats["records"]==stats["pins"]==len({s["id"] for s in sites})):
         raise ValueError("Invalid public catalogue; refusing tile output")
     directory.mkdir(parents=True, exist_ok=False)
     tiles=defaultdict(list)
@@ -662,7 +640,7 @@ def write_candidate(directory, catalogue, stats):
         return math.floor((pos[0]+180)/span),math.floor((pos[1]+90)/span)
     for level,span,spacing in (("overview",60,20),("regional",10,2),("points",1,0)):
         seen=set()
-        for s in sorted(pins,key=lambda s:(not any("guide" in r for r in s["sources"]),s["id"])):
+        for s in sorted(sites,key=lambda s:(not any("guide" in r for r in s["sources"]),s["id"])):
             if spacing:
                 k=cell(s["position"],spacing)
                 if k in seen: continue
@@ -726,7 +704,7 @@ def public_map_input(path,manifest=PUBLIC_MAP_INPUT):
             (withheld if r["status"]=="withheld" else withdrawn).add(key)
         else:
             if (set(r)!={"catalog","id","role","lat","lon"} or source_point(r) is None
-                    or r["role"] not in {HULL,ENTRY,BUOY,MOORING,SHOT,GUIDE,AREA,REPORTED}):
+                    or r["role"] not in LOCATION_ROLES):
                 raise ValueError("Invalid public observation")
             points[key]=r
     return points,withheld,withdrawn,payload.get("locationReports",[]),{k:spec[k] for k in ("publisher","licence","url","sha256")}

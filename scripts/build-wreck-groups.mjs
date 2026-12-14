@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { validateWreckTile } from "../src/field-wreck-groups.js";
 
 // Only point tiles in a new catalogue candidate are inputs.
 if (!process.argv[2]) throw Error("Usage: node scripts/build-wreck-groups.mjs <candidate-directory>");
@@ -8,6 +9,7 @@ const root = pathToFileURL(resolve(process.argv[2]) + sep);
 const read = async key => JSON.parse(await readFile(new URL(`${key}.json`, root)));
 const {cells} = await read("index");
 const pins = (await Promise.all(cells.points.map(cell => read(`points/${cell}`)))).flat();
+validateWreckTile(pins);
 pins.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 if (new Set(pins.map(s => s.id)).size !== pins.length) throw Error("Duplicate mapped wreck ID");
 

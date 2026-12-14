@@ -1,7 +1,7 @@
 import { Popup } from "../vendor/maplibre-gl.mjs";
 import { sharedCache } from "./field-bathymetry.js";
 import { loadChartJson, visibleTiles } from "./field-chart-tiles.js";
-import { groupWrecks, wreckSymbolWidth } from "./field-wreck-groups.js";
+import { groupWrecks, validateWreckTile, wreckSymbolWidth } from "./field-wreck-groups.js";
 import { WRECK_EDITION } from "./config.js";
 
 const root = new URL(`../chart/wreck-dives/${WRECK_EDITION}/`, import.meta.url);
@@ -195,7 +195,8 @@ export function wreckDiveLayer(map, font, ready, reportFailure) {
   const active = new Map(), sites = new Map(), groups = new Map();
   let drawnZoom;
   let visible = false, index, available, loadingIndex, generation = 0, signature, failed = false;
-  const load = (key, signal) => loadChartJson(memory, new URL(`${key}.json`, root).href, signal);
+  const load = (key, signal) => loadChartJson(memory, new URL(`${key}.json`, root).href, signal,
+    key === "index" ? undefined : validateWreckTile);
   function failure(value) {
     if (failed !== value) { failed = value; reportFailure(value); }
   }

@@ -25,10 +25,11 @@ def build(directory):
     hull=observation("90000000001","Fixture hull",{"historic":"wreck"})
     marker=observation("90000000002","Fixture marker",{"man_made":"mooring","wreck:name":"Fixture hull"},kind="dive_site")
     entry=observation("90000000003","Fixture entry",{"scuba_diving:entry_point":"yes","wreck:name":"Fixture proxy"},kind="dive_site")
+    unsited=observation("90000000004","Fixture without a coordinate",{"historic":"wreck"})
     points={("submersion",twin["id"]):{"lon":13.577778,"lat":44.940278}}
     for r,lon,lat in [(liner,13.577778,44.940278),(hull,1,2),(marker,1.02,2),(entry,1.035,2)]:
         points["scubaGuide","node/"+r["osm_id"]]={"lon":lon,"lat":lat}
-    sites,stats=B["catalogue"]({"sites":[twin]},[entry,marker,liner,hull],public_points=points)
+    sites,stats=B["catalogue"]({"sites":[twin]},[entry,marker,liner,hull,unsited],public_points=points)
     assert stats["locationRoles"]=={B["HULL"]:2,B["ENTRY"]:1}
     release=B["publication"](sites,[],[],geometry_credit={"publisher":"Discovery test fixture",
                              "url":"https://example.invalid/test-chart"})
