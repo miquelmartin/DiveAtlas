@@ -237,12 +237,14 @@ def name_key(name):
     text = unicodedata.normalize("NFKD", name.casefold())
     text = "".join(c for c in text if not unicodedata.combining(c))
     text = re.sub(r"\s*\((?:ss|mv|mfv|hms|uss|sms)\)$", "", text)
-    text = re.sub(r"[^a-z0-9]+", " ", text).strip()
-    text = re.sub(r"^(?:s s|m v|ss|mv|sms|hms|uss|wreck of|wreck) ", "", text)
-    text = re.sub(" wreck$", "", text).replace(" ", "")
+    text = re.sub(r"[\W_]+", " ", text).strip()
+    text = re.sub(r"^(?:shipwreck|wreck|wrack|schiffswrack)(?: of(?: the)?)? ", "", text)
+    text = re.sub(r"^(?:s s|m v|m s|h m h s|ss|mv|ms|mfv|sms|hms|hmhs|uss) ", "", text)
+    text = re.sub(r" (?:shipwreck|wreck|wrack)$", "", text).replace(" ", "")
     if len(text) < 4 or text.isdigit() or text in {
         "wreck", "shipwreck", "unknown", "unnamed", "unidentified", "barge", "tugboat",
         "vessel", "fishingboat", "fishingvessel", "steamship", "trawler", "schip", "wrak", "wrack",
+        "schiffswrack", "уламки", "embarcacionhundida", "unnamedwreck",
     }:
         return ""
     return text
@@ -253,15 +255,39 @@ def near(a, b):
     return math.hypot(dx * math.cos(math.radians((a[1]+b[1])/2)), a[1]-b[1]) * 111195 <= 500
 
 
+def listing_match(row, target):
+    # A listing can describe an entire dive site. A shared page is not a vessel ID.
+    part = r"(?:overturned )?(?:bow|stern|midship|hull|engine)"
+
+    def subjects(label):
+        label = re.sub(rf"\s*\({part}\)$", "", label, flags=re.I)
+        names = re.split(r"\s+\(?(?:aka|also known as|formerly)\s+", label, flags=re.I)
+        return {name_key(name) for name in names} - {""}
+
+    identities = subjects(target[2])
+    if not identities:
+        return False
+    if re.fullmatch(part, row[2], re.I):
+        return near(row[3], target[3])
+    return bool(subjects(row[2]) & identities)
+
+
+def family(row):
+    if row[1].startswith("osm_") and row[4] == "Dive site or entry point":
+        return "osm-marker"
+    return row[1].split("_")[0]
+
+
 def reconcile(rows):
-    # Identity first. Different IDs within one register remain separate even at the same point.
+    # Shared publisher IDs are authoritative; editorial links need compatible subjects.
     by_id, links = defaultdict(list), {}
     for row in rows:
         by_id[row[1]].append(row)
         if row[-1]:
             links[row[1]] = row[-1]
     for key, target in links.items():
-        if key in by_id and target in by_id and target != key:
+        if (key in by_id and target in by_id and target != key
+                and listing_match(by_id[key][0], by_id[target][0])):
             by_id[target].extend(by_id.pop(key))
     buckets = defaultdict(list)
     for key, observations in by_id.items():
@@ -276,7 +302,7 @@ def reconcile(rows):
             if key not in by_id or not neighbors[key]:
                 continue
             group = [key, *neighbors[key]]
-            if (len({k.split("_")[0] for k in group}) == len(group)
+            if (len({family(by_id[k][0]) for k in group}) == len(group)
                     and all(set(neighbors[k]) | {k} == set(group) for k in group)):
                 for other in neighbors[key]:
                     by_id[key].extend(by_id.pop(other))

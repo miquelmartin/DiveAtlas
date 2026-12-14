@@ -125,6 +125,14 @@ for (const upgrade of [false, true]) {
         await expect(details).toContainText("intentionally generalised");
         await expect(details).toContainText("MaSS (RCE)");
         await page.getByRole("button",{name:"Close popup"}).click();
+        // Check the OSM objects, not just a similarly named register feature.
+        const tug = sites.find(s => s.id === "osm_node_4159831345");
+        await go(page, tug.position, 15);
+        await contains(page, "Tug Boat 10", "St. Michael");
+        await page.locator("#field-map .maplibregl-canvas").click();
+        await expect(details).toContainText("osm_node_4159831345");
+        await expect(details).not.toContainText("osm_node_13614878294");
+        await page.getByRole("button",{name:"Close popup"}).click();
       }
       await go(page, gozo, 6);
       await expect.poll(() => transfers.some(t => t.key.startsWith("groups-v1/z8/"))).toBe(true);

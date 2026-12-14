@@ -42,7 +42,7 @@ way,2,,1,2,wreck,no name,
         def row(key, name, link=None):
             return ["fixture", key, name, [1, 2], "point", link]
         groups = build["reconcile"]([
-            row("osm_node_1", "SS Example"), row("osm_way_2", "Alternate", "osm_node_1"),
+            row("osm_node_1", "SS Example"), row("osm_way_2", "Wrack Example", "osm_node_1"),
             row("ukho_4", "Example"), row("ie_2", "Other"), row("ie_3", "Other"),
             row("ukho_5", "Other"), row("ukho_6", ""), row("ie_7", "")])
         self.assertEqual(len(groups["osm_node_1"]), 3)
@@ -60,6 +60,33 @@ node,3,Bravo,1,2,wreck,,guide
 """
         rows, _, _ = build["project"]([("scubaGuide", guide)])
         self.assertEqual(set(build["reconcile"](rows)), {"osm_node_1", "osm_node_3"})
+
+    def test_listing_link_does_not_merge_two_tugs_or_strip_their_numbers(self):
+        guide = b"""osm_type,osm_id,name,lon,lat,kind,reason,duplicate_of
+node,1,Tug 21,1,2,wreck,,
+node,2,Tug 22,1,2,wreck,,listing:osm:node/1
+node,3,North Star,1,2,wreck,,listing:osm:node/1
+way,4,Wreck of the SS North Star,1,2,wreck,,listing:osm:node/3
+node,5,Bow,1,2,wreck,,listing:osm:node/3
+node,6,Polaris (formerly North Star),1,2,wreck,,listing:osm:node/3
+"""
+        rows, _, _ = build["project"]([("scubaGuide", guide)])
+        rows.extend([["ukho", "ukho_6", "North Star", [1, 2], "Register position", None],
+                     ["submersion", "osm_node_2", "Tug 22", [1, 2], "Register position", None]])
+        groups = build["reconcile"](rows)
+        self.assertEqual(set(groups), {"osm_node_1", "osm_node_2", "osm_node_3"})
+        self.assertEqual([len(groups[f"osm_node_{i}"]) for i in (1, 2, 3)], [1, 2, 5])
+
+    def test_dive_marker_needs_unique_nearby_matching_subject(self):
+        def row(number, name, role, lon=1):
+            return ["submersion", f"osm_node_{number}", name, [lon, 2], role, None]
+        marker = row(1, "Example Shipwreck", "Dive site or entry point")
+        feature = row(2, "MS Example", "Mapped wreck feature")
+        self.assertEqual(len(build["reconcile"]([feature, marker])), 1)
+        for other in [row(3, "Example", "Mapped wreck feature"),
+                      row(4, "Example", "Dive site or entry point", 2)]:
+            self.assertEqual(len(build["reconcile"]([feature, other])), 2)
+        self.assertEqual(len(build["reconcile"]([feature, marker, row(5, "Example", "Mapped wreck feature")])), 3)
 
 
 if __name__ == "__main__":
