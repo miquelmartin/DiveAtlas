@@ -99,8 +99,8 @@ def inventories(sub,withholding,source_concern,site_notices):
             warnings.add("publisher position withholding")
         if not key.startswith("awois_") and source_concern({"description":narrative},{}):
             warnings.add("survey reports hazardous material")
-        # AWOIS HISTORY may contain publisher notices. No absence of a notice
-        # in that field can qualify this review edition for publication.
+        # AWOIS HISTORY includes inspection reports. Their dates cannot be
+        # attributed using the UKHO dateline convention.
         if key.startswith("awois_"):
             warnings.update(site_notices({"surveying_details":narrative,"general_comments":"",
                                          "markers":"","circumstances_of_loss":""},"NOAA Office of Coast Survey"))

@@ -187,6 +187,12 @@ ASSESS = re.compile(r"^(?:(?:it|they|these|this|which)\s+)?"
                     r"(?:(?:is|are|be|to be|not|no|thought|considered|assessed|deemed|reportedly|"
                     r"presents?|poses?|a|an|still|particularly|potentially|very|significant)\s+)+$")
 ASSESSOR = re.compile(r"\b(considered|assessed|deemed) by [^,;:]+? (?=to be\b)")
+# A singular state can be a complement of the inspection verb. Plural
+# "in dangerous conditions" describes the surroundings, not the object.
+INSPECTED_STATE = re.compile(r"^(?:(?:was|were|is|are|has been|have been)\s+)?"
+                             r"(?:found|observed|reported|described|seen)\s+"
+                             r"(?:(?:to be|as)\s+(?P<appraisal>.+)|in\s+(?:an?\s+)?"
+                             r"(?P<state>[\w -]+?)\s+condition\b(?P<rest>.*))$")
 RESTRICTION = re.compile(r"\b(?:is|are|remains?)\s+(?:strictly |currently )?(?:prohibited|forbidden|restricted)\b")
 RESTRICTION_MENTION = re.compile(r"\b(?:prohibited|forbidden|restricted)\b")
 REASON = re.compile(r"\b(?:because of|owing to|due to|on account of|as a result of)\b")
@@ -200,6 +206,9 @@ INVENTORY = re.compile(r"\b(?:found|observed|sighted|seen) (?:in|on|at|among) (?
 
 
 def assessment(predicate):
+    observed = INSPECTED_STATE.fullmatch(predicate.strip())
+    if observed:
+        predicate = "is "+(observed["appraisal"] or observed["state"]+observed["rest"])
     risk = RISK.search(predicate)
     if not risk or not ASSESS.fullmatch(predicate[:risk.start()].lstrip()):
         return None
@@ -293,7 +302,7 @@ def report_facts(publisher,field,reported,clause,antecedents):
         risk = assessment(predicate[0])
         if not risk and len(predicate)==2 and SIGHTING.search(predicate[0]):
             risk = assessment(predicate[1])
-        if risk:
+        if risk and not NEGATIVE.search(before):
             facts.append(fact(risk,category))
         if reason and subject.start()>reason.end() and SITE_NOUN.search(clause[reason.end():]):
             facts.append(fact("activity restriction cites object",category))
@@ -315,7 +324,7 @@ def report_facts(publisher,field,reported,clause,antecedents):
     return facts
 
 
-def read_report_evidence(publisher,fields,*,ukho_dates=False,explicitly_active=()):
+def read_report_evidence(publisher,fields,*,ukho_dates=False,explicitly_active=(),clearance_covers=()):
     """Return evidence roles only. No subject, excerpt, site key or material class leaves the packet."""
     facts = []
     for field,text in fields.items():
@@ -341,8 +350,8 @@ def read_report_evidence(publisher,fields,*,ukho_dates=False,explicitly_active=(
     claims = [f for f in facts if f.finding in {"physical finding","qualified finding","affirmative risk assessment","qualified risk assessment"}]
     assessed = [f for f in facts if f.finding=="current whole-site assessment"]
     def superseded(f):
-        return any(g.publisher==f.publisher and g.category==f.category and g.reported and f.reported and
-                   g.reported>f.reported for g in assessed)
+        return any(g.publisher==f.publisher and (g.category==f.category or (g.category,f.category) in clearance_covers)
+                   and g.reported and f.reported and g.reported>f.reported for g in assessed)
     def contested(f):
         if f.finding.startswith("qualified"):
             return True

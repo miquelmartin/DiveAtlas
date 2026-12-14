@@ -64,7 +64,10 @@ def anonymous_reading(fields,publisher=UKHO):
             explicitly_active.add(category)
         return category
     anonymous = {k:CONDITIONS["MATERIAL"].sub(neutral,CONDITIONS["remove_measurements"](v)) for k,v in fields.items()}
-    return CONDITIONS["read_report_evidence"](publisher,anonymous,ukho_dates=publisher==UKHO,explicitly_active=explicitly_active)
+    clearance_covers = {(f"material{i}",f"material{j}") for a,i in classes.items() for b,j in classes.items()
+                        if a!=b and CONDITIONS["covers"](a,b)}
+    return CONDITIONS["read_report_evidence"](publisher,anonymous,ukho_dates=publisher==UKHO,
+                                              explicitly_active=explicitly_active,clearance_covers=clearance_covers)
 
 
 def audit_conditions(rows,prior_screen=None):
@@ -78,6 +81,8 @@ def audit_conditions(rows,prior_screen=None):
         try:
             notices = site_notices(fields)
         except UnqualifiedPublication:
+            if reading["notice"]:
+                raise ValueError("Guard lost a supported publication notice")
             guard["edition unqualified"] += 1
         else:
             if notices=={"publisher position withholding"}:

@@ -1,7 +1,7 @@
 import runpy
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +41,11 @@ class RegisterConditions(unittest.TestCase):
         for entries in ((found,later),(later,found)):
             with self.assertRaises(R["UnqualifiedPublication"]):
                 notice({"surveying_details":"\n".join(entries)})
+            with self.assertRaises(R["UnqualifiedPublication"]):
+                notice({"surveying_details":"\n".join(entries).replace("clear of all live ordnance","clear of all ordnance")})
+            self.assertEqual(notice({"surveying_details":"\n".join(entries).replace("clear of all live ordnance",
+                                                                                   "clear of all radioactive material")}),
+                             {"survey reports hazardous material"})
             self.assertEqual(notice({"surveying_details":"\n".join(entries)},"Other publisher"),
                              {"reported site condition unresolved"})
         for text in ("Debris was found at the stern.", "Sampling is prohibited due to vessel traffic.",
@@ -48,6 +53,18 @@ class RegisterConditions(unittest.TestCase):
                      "No live ordnance was found on the wreck."):
             with self.assertRaises(R["UnqualifiedPublication"]):
                 notice({"general_comments":text})
+
+    def test_a_surveys_appraisal_belongs_to_the_inspected_object(self):
+        guard = R["site_notices"]
+        for wording in ("A quantity of ammunition was found in dangerous condition.",
+                        "Ammunition observed in a hazardous condition.", "Ammunition was reported to be unsafe if disturbed."):
+            self.assertEqual(guard({"surveying_details":wording}),{"survey reports hazardous material"})
+        for wording in ("Ammunition was found next to a crane in dangerous condition.",
+                        "Ammunition was found in dangerous conditions.", "No ammunition was found in dangerous condition.",
+                        "Ammunition was found in a corroded condition.", "Ammunition was reported to be in good condition.",
+                        "The manual says \"ammunition was found in dangerous condition\"."):
+            with self.assertRaises(R["UnqualifiedPublication"]):
+                guard({"surveying_details":wording})
 
     def test_guard_audit_counts_abstentions_and_refuses_a_false_clearance(self):
         rows = [dict(surveying_details=s,markers="",general_comments="") for s in
@@ -58,6 +75,9 @@ class RegisterConditions(unittest.TestCase):
         with patch.dict(audit.__globals__,site_notices=lambda _:set()):
             with self.assertRaisesRegex(ValueError,"Unexpected publication decision"):
                 audit(rows)
+        with patch.dict(audit.__globals__,site_notices=Mock(side_effect=R["UnqualifiedPublication"])):
+            with self.assertRaisesRegex(ValueError,"lost a supported publication notice"):
+                audit(rows[-1:])
 
     def test_only_a_later_dated_same_scope_clearance_supersedes(self):
         found = "1.2.2000 Divers found ammunition at the site."
