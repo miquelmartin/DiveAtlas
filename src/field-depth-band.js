@@ -1,4 +1,4 @@
-import { depthColours } from "./field-bathymetry.js";
+import { depthColours, terrainStops } from "./field-bathymetry.js";
 
 // Round up, keeping about twenty divisions of headroom precision (635 -> 650).
 function ceiling(depth) {
@@ -11,12 +11,24 @@ function ceiling(depth) {
 export function depthBand(repaint) {
   const low = document.getElementById("field-shallow"), high = document.getElementById("field-deep"),
     track = document.getElementById("field-depth-band"), output = document.getElementById("field-depth-window"),
-    fit = document.getElementById("field-fit-depths"), contours = document.getElementById("field-contours");
+    fit = document.getElementById("field-fit-depths"), contours = document.getElementById("field-contours"),
+    terrain = document.getElementById("field-terrain"), key = document.getElementById("field-terrain-key");
   const normal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
   const precise = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 });
   let domain = 12000, range = [0, domain], visible = null, lastWet = null, pending = false;
   const colours = depthColours.map(rgb => `rgb(${rgb.join(" ")})`);
   track.style.setProperty("--palette", colours.join(","));
+  key.style.setProperty("--palette", terrainStops.map(([, ...rgb]) => `rgb(${rgb.join(" ")})`).join(","));
+  key.replaceChildren(...terrainStops.map(([height], i) => {
+    const tick = document.createElement("span");
+    tick.textContent = normal.format(height) + (i === 0 ? " m" : i === terrainStops.length-1 ? "+" : "");
+    return tick;
+  }));
+  key.hidden = !terrain.checked;
+  function terrainChanged() {
+    key.hidden = !terrain.checked;
+    repaint();
+  }
   function show() {
     const [lo, hi] = range, fitted = fit.checked;
     const format = (lo > 0 && normal.format(lo) === normal.format(0)) ||
@@ -73,11 +85,13 @@ export function depthBand(repaint) {
   }
   fit.addEventListener("change", modeChanged);
   contours.addEventListener("change", repaint);
+  terrain.addEventListener("change", terrainChanged);
   show();
   return {
     get range() { return range; },
     get following() { return fit.checked; },
     get contours() { return contours.checked; },
+    get terrain() { return terrain.checked; },
     observe(lo, hi, loading) {
       const wet = Number.isFinite(lo);
       if (wet ? visible?.[0] === lo && visible[1] === hi : !visible && pending === loading) return;
@@ -93,6 +107,7 @@ export function depthBand(repaint) {
       }
       fit.removeEventListener("change", modeChanged);
       contours.removeEventListener("change", repaint);
+      terrain.removeEventListener("change", terrainChanged);
     },
   };
 }

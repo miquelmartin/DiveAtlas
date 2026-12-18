@@ -92,6 +92,30 @@ it("uses native centres and rejects even a one-pixel ocean-mask hole between ove
   expect(segments(tile,16)).toEqual([]);
 });
 
+it("keeps elevation crossings separate from equal depths, invalid cells and inland water", () => {
+  const tile = patch(), tiles = Array(9);
+  tiles[4] = tile;
+  tile.gridIds.add(-monterey);
+  tile.depthRange = [40,40];
+  tile.landRange = [0,40];
+  expect(mayHaveContours(tiles,14)).toBe(false);
+  expect(mayHaveContours(tiles,14,true)).toBe(true);
+  for (const y of [71,72]) {
+    tile.set(69,y,-1); // valid zero elevation
+    tile.set(70,y,-41);
+    tile.set(71,y,10); // an ocean cell must not form a second contour quad
+  }
+  expect(contourGeometry(tiles,14).segments).toHaveLength(0);
+  const {segments,labels} = contourGeometry(tiles,14,true);
+  expect(segments).toHaveLength(16);
+  expect(segments[6]).toBe(-monterey);
+  expect(labels[0]).toMatchObject({ land:true, level:20 });
+  for (const [value,coverage] of [[0,1],[-41,0],[-41,.9],[40,1]]) {
+    tile.set(70,72,value,monterey,coverage);
+    expect(contourGeometry(tiles,14,true).segments).toHaveLength(0);
+  }
+});
+
 it("attaches screen-size fading only to compact wet rings and their own labels", () => {
   const tile=patch(), tiles=Array(9);
   tiles[4]=tile;

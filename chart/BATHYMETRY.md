@@ -33,6 +33,15 @@ then stay fixed across pans, zooms and tile loads. Shallower water keeps the
 lightest colour; deeper water keeps the darkest. Neither mode changes the
 centre depth, grid spacing, land mask, or source data.
 
+**Layers → Land elevation** is off by default. It colours valid non-negative
+heights outside both Shortbread `ocean` and `water_polygons` on a fixed scale
+from 0 to 5,000+ metres above each source's datum. Below-datum land, gaps and
+cells where the grid and shoreline disagree get no terrain tint. Water
+features omitted or simplified by the basemap at a given zoom cannot be
+masked precisely. The same numeric tiles, native zoom caps and cache apply;
+only this option requests elevations for wholly inland tiles. No terrain
+value enters the depth slider or centre sounding.
+
 While panning the world overview (XYZ 0–1), the chart can reuse a full-density
 image of each visible depth tile, including its shore mask, contours and metre
 labels. Wrapped copies share the image. Changing the colour band or contour
@@ -41,13 +50,14 @@ live map. This GPU cache stays in memory only (up to 32 MiB). Zooms, closer
 views, views exceeding the cache budget, and the final stationary frame draw
 directly from the original tiles.
 
-**Contour lines** is independent and off by default. Lines interpolate between
-fully ocean-covered, valid cells of the same named source and datum. The
+**Contour lines** is independent and off by default. With land elevation on,
+it also draws brown terrain contours with `+` metre labels. Lines interpolate
+only between valid cells of the same surface, named source and datum. The
 interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m at
 8–9, 100 m at 10–11, 50 m at 12–13, and 20 m from 14. A coarser native grid
 keeps its own interval and cell spacing when enlarged. Bends are rounded within
-valid water; turns that could meet another contour or cross a mask boundary
-retain their original geometry. A single unoutlined stroke starts around 30%
+that surface; turns that could meet another contour or cross a mask boundary
+retain their original geometry. A marine stroke starts around 30%
 opacity and chooses between a deeper teal ink and a pale seafoam ink by which
 post-blend result contrasts more against the **actual local** depth fill. In
 near-tie middle tones, contour-sample luma keeps the chosen light/dark polarity
@@ -58,7 +68,7 @@ through camera zoom 9. As the view narrows from zoom 9 to 11, it smoothly
 thickens to 1.5 CSS px and stays at that width closer in. The emphasis changes
 width, not ink colour, and follows the camera even on an enlarged native grid.
 Sparse labels give metres.
-Only small, fully closed loops surrounded by valid water fade with zoom.
+Only small, fully closed loops surrounded by valid cells fade with zoom.
 Their conservative on-screen diameter (bounding-box diagonal) minus their
 stroke width leaves an estimated opening: at 2 CSS px or less the loop and
 its label are hidden, and by 6 CSS px they are fully visible. Open, branched,
@@ -75,7 +85,7 @@ The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?
 * **Grid ≈…** beside the metric scale reports approximate north–south native cell spacing at the map centre (15″ ≈460 m, 1″ ≈31 m, ⅓″ ≈10 m). It uses the grid that supplied the valid centre reading, including a coarser fallback in a source hole. Hover or read its accessible description for the source, angular spacing and overview/overzoom context. It disappears while moving or without a valid submerged centre cell. It is not survey accuracy, water depth, a screen pixel measurement, or a claim about the whole viewport.
 * The unboxed number **below the crosshair** is the approximate modelled depth from that same centre sample. During a drag or its glide the crosshair stays fixed. **Last:** shows the most recently verified sample along the pan, updated from loaded tiles at most ten times per second; **—** means no reading. Confirmed land and missing data clear the number. Moving probes do not fetch tiles; a pause over an uncached cell can request the actual centre even while the pointer is down. On settling, the readout returns to the exact centre cell. Sub-metre depths read **<1 m**; **· coarse** means the grid is beyond its shading limit. Open the map credits or **Settings → About & credits → At map centre** for source, vertical datum and sampling details.
 * The rectangular envelopes, display thresholds and source names are defined in `bathymetryGrids` in `src/field-bathymetry.js`. The BIP validity mask, not the rectangle, determines coverage. Display tiles start with the finest eligible grid and request coarser grids **only for unresolved cells**. Valid dry cells never supply depths. The renderer returns the finished tile, not a preliminary coarse estimate; the centre readout independently resolves its target cell and datum, never the depth from the previous camera position. A small ring beside the metric scale indicates that tiles for the current view are still loading, not that the centre reading or the logbook is pending. **Negative elevation alone does not establish ocean:** display tiles are additionally clipped against actual vector ocean polygons, including islands/holes, and the same mask vetoes centre samples. An unavailable mask fails closed.
-* The online worldwide layer starts its fixed, location-independent NOAA catalog lookup alongside the first ocean masks. It sends a numeric footprint only after confirming a tile has an ocean polygon. The basemap and ocean mask share the same original Shortbread response; the paper background is added only to the basemap copy. Numeric and vector caches each hold at most 40 entries per chart; the map and the readout share six cancellable download slots.
+* The online worldwide layer starts its fixed, location-independent NOAA catalog lookup alongside the first ocean masks. Unless land elevation is on, it sends a numeric footprint only after confirming a tile has an ocean polygon. The basemap and water masks share the same original Shortbread response; the paper background is added only to the basemap copy. Numeric and vector caches each hold at most 40 entries per chart; the map and the readout share six cancellable download slots.
 * Catalogue, mask, basemap and numeric downloads share the same retry policy. A network failure, 20-second attempt timeout, or HTTP 408/429/500/502/503/504 gets up to **three retries**, about 1, 2 and 4 seconds apart with jitter. A provider's `Retry-After` takes precedence when longer; a 429 without a usable header pauses that origin for at least 60 seconds. Waits do not occupy download slots and stop when their last consumer leaves. Valid land/no-data, malformed payloads and permanent HTTP failures are not retried. Recovering a request repaints the current view without a pan; after the budget runs out the chart reports unavailable data rather than polling indefinitely.
 * Third parties see the IP and requested chart area: only ordinary XYZ tile indices, deterministic tile-edge bounding boxes and a fixed catalog query. Never private logbook points, exact centre coordinates, individual site IDs or profile samples. Cross-origin fetches omit credentials and referrers. No third-party tiles are stored by the service worker or in the offline library.
 * A separate device-local IndexedDB keeps licensed public source copies for **365 days from fetch**: original Shortbread basemap/mask bytes, complete validated NOAA registrations, and numeric BIP bytes. Hits verify a SHA-256 digest and decode the source, without revalidation over HTTP. Keys distinguish the service, format/recipe, named dataset, spacing, datum, registered ID and canonical XYZ. Saved catalog IDs identify saved bytes only: to fetch new numeric data the app checks a live catalog registration (shared for ten minutes). Errors, incomplete catalogs and explicitly private/no-store responses are not persisted. No rendered images, account data or unvisited-area downloads. [VersaTiles usage terms](https://versatiles.org/terms/) apply; the browser talks directly to the existing providers on misses.

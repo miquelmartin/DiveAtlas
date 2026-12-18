@@ -158,14 +158,17 @@ export function elevation(tile, index) {
   return Number.isFinite(v) && Math.abs(v) <= 12000 ? v : NaN;
 }
 
-function decodeOcean(bytes) {
-  const ocean = new VectorTile(new Pbf(new Uint8Array(bytes))).layers.ocean;
+function polygons(layer) {
   const features = [];
-  for (let i = 0; i < (ocean?.length || 0); i++) {
-    const f = ocean.feature(i);
+  for (let i = 0; i < (layer?.length || 0); i++) {
+    const f = layer.feature(i);
     if (f.type === 3) features.push(f.loadGeometry());
   }
-  return { extent: ocean?.extent || 4096, features };
+  return { extent: layer?.extent || 4096, features };
+}
+function decodeOcean(bytes) {
+  const { ocean, water_polygons } = new VectorTile(new Pbf(new Uint8Array(bytes))).layers;
+  return { ...polygons(ocean), inland: water_polygons };
 }
 export function isOcean(mask, u, v) {
   const x = u * mask.extent,
@@ -188,7 +191,7 @@ export function isOcean(mask, u, v) {
 }
 // In 256-cell tile coordinates: false for land, true for open water, otherwise
 // the original ocean rings (including holes), reusable at any drawing scale.
-function oceanFootprint(mask, tile) {
+function waterFootprint(mask, tile) {
   if (!mask.features.length) return false;
   const { scale, dx, dy } = parentTile(tile, MASK_MAX_Z);
   const span = mask.extent / scale, unit = SIZE / span;
@@ -214,6 +217,23 @@ function oceanFootprint(mask, tile) {
   return hasEdge ? path : isOcean(mask, (dx + 0.5) / scale, (dy + 0.5) / scale);
 }
 
+// Red is ocean coverage. Add inland water in green without disturbing the
+// ocean channel used by depth fitting and the coastal estimate shader.
+export function paintWaterMask(ctx, shore, inland) {
+  ctx.fillStyle = shore === true ? "red" : "black";
+  ctx.fillRect(0,0,SIZE,SIZE);
+  if (shore && shore !== true) {
+    ctx.fillStyle = "red";
+    ctx.fill(shore);
+  }
+  if (inland) {
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = "lime";
+    if (inland === true) ctx.fillRect(0,0,SIZE,SIZE);
+    else ctx.fill(inland);
+  }
+}
+
 // Depth in metres; use more of the colour scale offshore than the local 0–200 m chart.
 const stops = [
   [0, 225, 239, 218],
@@ -229,6 +249,15 @@ const stops = [
   [12000, 13, 35, 58],
 ];
 export const depthColours = stops.map(([, r, g, b]) => [r, g, b]);
+// Metres above the grid datum. The legend and shader share these stops.
+export const terrainStops = [
+  [0, 193, 209, 150],
+  [250, 157, 181, 125],
+  [750, 225, 199, 137],
+  [1500, 197, 145, 102],
+  [3000, 155, 119, 105],
+  [5000, 248, 243, 227],
+];
 const palette = new Uint8Array(12001 * 3);
 for (let d = 0, j = 1; d <= 12000; d++) {
   while (d > stops[j][0]) j++;
@@ -252,22 +281,24 @@ function paintUnresolved(gridTile, sub, rgba, resolved, chart, source) {
       if (!Number.isFinite(value)) continue;
       if (resolved) resolved[pixel] = 1;
       filled++;
+      if (chart) {
+        // One channel per cell: positive depth, negative terrain (offset by
+        // one so valid zero elevation is distinct from missing data).
+        chart.samples[pixel * 2] = value >= 0 ? -1 - value : -value;
+        chart.sources[pixel] = source;
+      }
       if (value >= 0) {
         // A registered dry cell can disagree with the vector coast. Mark it
         // separately for display only; never mark an absent BIP value.
-        if (chart && sub.z === bathymetryGrids[source - 1].nativeZoom) {
+        if (chart && chart.shore !== false && sub.z === bathymetryGrids[source - 1].nativeZoom) {
           chart.drySources ??= new Uint8Array(COUNT);
           chart.drySources[pixel] = source;
         }
         continue;
       }
+      if (chart) continue;
       const i = pixel * 4;
       rgba[i + 3] = 255;
-      if (chart) {
-        chart.samples[pixel * 2] = -value;
-        chart.sources[pixel] = source;
-        continue;
-      }
       const c = Math.round(-value) * 3;
       rgba[i] = palette[c];
       rgba[i + 1] = palette[c + 1];
@@ -522,12 +553,11 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     const bytes = await vectorTile(tileKey(parentTile(t, MASK_MAX_Z)), signal, memoryOnly);
     return masks.get(bytes);
   }
-  async function footprintFor(t, signal) {
-    const mask = await maskFor(t, signal);
+  function oceanFootprint(mask, t) {
     // At regional scale the land silhouette and depth tile share this path.
     // Each of these XYZs has its own vector tile, not an overzoomed parent.
-    if (t.z >= 2 && t.z <= 4) return mask.footprint ??= oceanFootprint(mask, t);
-    return oceanFootprint(mask, t);
+    if (t.z >= 2 && t.z <= 4) return mask.footprint ??= waterFootprint(mask, t);
+    return waterFootprint(mask, t);
   }
   // A saved catalog can identify saved bytes. Never use a year-old object ID for a new export.
   async function liveRegistration(signal, epoch) {
@@ -569,7 +599,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     }, memoryOnly);
     return { data: result.value, sub };
   }
-  async function renderTile(t, signal, relative) {
+  async function renderTile(t, signal, relative, includeInland) {
     const { z } = t, area = bounds(t);
     const grids = bathymetryGrids.filter(
       (g) => z >= g.minZoom && z < g.endZoom && overlaps(area, g.bounds),
@@ -581,10 +611,15 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     const interest = new AbortController(), leaveCatalog = () => interest.abort();
     signal.addEventListener("abort", leaveCatalog, { once: true });
     const registering = Promise.allSettled([registration(interest.signal)]);
-    let shore, catalogResult;
+    let shore, inland = false, catalogResult;
     try {
-      shore = await footprintFor(t, signal);
-      if (!shore) return null;
+      const mask = await maskFor(t, signal);
+      shore = oceanFootprint(mask, t);
+      if (!shore && !includeInland?.()) return null;
+      if (relative && shore !== true && mask.inland) {
+        inland = waterFootprint(mask.lakes ??= polygons(mask.inland), t);
+        if (!shore && inland === true) return null;
+      }
       [catalogResult] = await registering;
     } finally {
       signal.removeEventListener("abort", leaveCatalog);
@@ -599,29 +634,37 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
         : document.createElement("canvas");
     canvas.width = canvas.height = SIZE;
     const ctx = canvas.getContext("2d", { willReadFrequently: relative }),
-      image = ctx.createImageData(SIZE, SIZE);
-    const chart = relative ? { samples: new Float32Array(COUNT * 2), sources: new Uint8Array(COUNT) } : null;
+      image = relative ? null : ctx.createImageData(SIZE, SIZE);
+    const chart = relative ? { shore, inland, samples: new Float32Array(COUNT * 2), sources: new Uint8Array(COUNT) } : null;
     const resolved = grids.length ? new Uint8Array(COUNT) : null;
     let remaining = COUNT;
     while (true) {
       if (signal.aborted) throw abort();
-      remaining -= paintUnresolved(part.data, part.sub, image.data, resolved, chart, bathymetryGrids.indexOf(g) + 1);
+      remaining -= paintUnresolved(part.data, part.sub, image?.data, resolved, chart, bathymetryGrids.indexOf(g) + 1);
       if (!remaining || !grids.length) break;
       g = grids.pop();
       part = await dataFor(g, t, signal, catalogResult.value);
     }
-    if (!relative || shore !== true) ctx.putImageData(image, 0, 0);
-    if (shore !== true) {
-      ctx.globalCompositeOperation = "destination-in";
-      ctx.fill(shore);
+    if (!relative) {
+      ctx.putImageData(image, 0, 0);
+      if (shore !== true) {
+        ctx.globalCompositeOperation = "destination-in";
+        ctx.fill(shore);
+      }
+      return createImageBitmap(canvas);
     }
-    if (!relative) return createImageBitmap(canvas);
-    // Keep coarse coverage for range and contour analysis, not for rendering.
-    // The raw depth (zero for dry/no-data) is independent of coastal coverage.
-    const data = shore === true ? image.data : ctx.getImageData(0, 0, SIZE, SIZE).data;
-    for (let i = 0; i < COUNT; i++)
-      chart.samples[2 * i + 1] = data[4 * i + 3] / 255;
-    chart.shore = shore;
+    // Keep cell coverage for range/contours only. Rendering clips against the
+    // same paths at display density, including sub-cell islands and lakes.
+    let data;
+    if (shore !== true && (shore || inland)) {
+      paintWaterMask(ctx, shore, inland);
+      data = ctx.getImageData(0, 0, SIZE, SIZE).data;
+    }
+    for (let i = 0; i < COUNT; i++) {
+      const wet = data ? data[4*i] / 255 : Number(shore);
+      chart.samples[2*i+1] = chart.samples[2*i] < 0
+        ? Number(!wet && !data?.[4*i+1]) : wet;
+    }
     return chart;
   }
   maplibregl.addProtocol(schema, async ({ url }, { signal }) => {
@@ -634,8 +677,8 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
   });
   return {
     vectorTile,
-    footprintFor,
-    depthTile: (tile, signal) => renderTile(tile, signal, true),
+    footprintFor: async (t, signal) => oceanFootprint(await maskFor(t, signal), t),
+    depthTile: (tile, signal, includeInland) => renderTile(tile, signal, true, includeInland),
     sources: {
       [id]: {
         type: "raster",
