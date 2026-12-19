@@ -660,10 +660,21 @@ export function createFieldAtlas(navigate) {
       },
     };
   }
-  for (const id of ["terrain", "sea-colours", "contours", "extrema", "mountains", "rivers", "ferries", "landmarks", "wreck-dives"]) {
+  for (const id of ["terrain", "contours", "extrema", "mountains", "rivers", "ferries", "landmarks", "wreck-dives"]) {
     const control = by(id), preference = layerPreference(id, control.defaultChecked);
     control.checked = preference.enabled;
     control.addEventListener("change", () => { preference.enabled = control.checked; });
+  }
+  const seaColours = by("sea-colours"), landColours = by("land-colours");
+  const seaPreference = layerPreference("sea-colours"), landPreference = layerPreference("land-colours");
+  seaColours.checked = seaPreference.enabled;
+  landColours.checked = !seaColours.checked && landPreference.enabled;
+  for (const [control, other] of [[seaColours, landColours], [landColours, seaColours]]) {
+    control.addEventListener("change", () => {
+      if (control.checked) other.checked = false;
+      seaPreference.enabled = seaColours.checked;
+      landPreference.enabled = landColours.checked;
+    });
   }
   const roads = by("roads"), baseRoads = layerPreference("roads", true), terrainRoads = layerPreference("terrain-roads");
   const roadPreference = () => by("terrain").checked ? terrainRoads : baseRoads;

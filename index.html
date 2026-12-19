@@ -224,6 +224,7 @@
                 <label>Land elevation<input id="field-terrain" type="checkbox" role="switch" aria-controls="field-terrain-options" aria-describedby="field-terrain-hint" autocomplete="off"></label>
                 <div id="field-terrain-options" hidden>
                   <label>Use sea colours<input id="field-sea-colours" type="checkbox" role="switch" aria-describedby="field-shared-hint" autocomplete="off"></label>
+                  <label>Use land colours<input id="field-land-colours" type="checkbox" role="switch" aria-describedby="field-shared-hint" autocomplete="off"></label>
                   <div id="field-terrain-scale">
                     <label>Fit land to view<input id="field-fit-terrain" type="checkbox" role="switch" aria-controls="field-terrain-band" aria-describedby="field-terrain-fit-hint" autocomplete="off"></label>
                     <small id="field-terrain-fit-hint" hidden>Fit to visible land elevations. Turn off to adjust the current limits.</small>
@@ -249,7 +250,7 @@
                 <hr>
                 <div id="field-shared-scale" hidden>
                   <label>Fit colours to view<input id="field-fit-shared" type="checkbox" role="switch" aria-controls="field-shared-band" aria-describedby="field-shared-hint" autocomplete="off"></label>
-                  <small id="field-shared-hint" hidden>Equal heights and depths use the same colour. Fit from sea level to the greatest visible height or depth. Turn off to adjust the limits.</small>
+                  <small id="field-shared-hint" hidden>One continuous scale from seabed to summit. Choose either palette or turn both off for separate scales. Fit uses the lowest and highest visible samples. Turn fit off to adjust the limits.</small>
                 </div>
                 <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
                 <label>Highest &amp; lowest<input id="field-extrema" type="checkbox" role="switch" aria-describedby="field-extrema-hint" autocomplete="off"></label>
@@ -422,7 +423,7 @@
       <div id="field-about-page" hidden>
         <section><h3>At map centre</h3><p id="field-chart-status">No centre reading yet.</p></section>
         <section><h3>Map layers</h3>
-          <p><strong>Land elevation</strong> colours land in metres above the grid datum. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Use sea colours</strong> gives equal heights and depths the same shade. Its single fit runs from sea level to the greatest visible height or depth. Contour labels with a + show elevation; unsigned labels show depth.</p>
+          <p><strong>Land elevation</strong> colours land in metres above the grid datum. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Use sea colours</strong> runs continuously from dark blue at the deepest seabed to pale green at the highest peak. <strong>Use land colours</strong> uses lowland green through to summit white instead. Turn both off for separate scales. Negative metres are below the grid datum, positive metres above it. Fit uses the lowest and highest visible samples. Contour labels with a + show elevation; unsigned labels show depth.</p>
           <p><strong>Highest &amp; lowest</strong> marks the highest and lowest visible NOAA grid samples across land and seabed, even with land colours off. Signed metres are rounded. Zoom, missing tiles and different local datums can affect the result. A flat view has one marker; a view without samples has none.</p>
           <p><strong>Roads</strong> remembers separate settings with land elevation on and off. <strong>Rivers</strong> shows mapped river areas. Zoom in for smaller waterways: lines appear from zoom 9.</p>
         </section>
