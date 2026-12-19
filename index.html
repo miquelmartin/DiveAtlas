@@ -174,12 +174,12 @@
           </template>
           <section id="field-gate" data-working aria-labelledby="field-gate-title">
             <div class="field-gate-card">
-              <span class="field-gate-kicker">Field Atlas · Depth chart</span>
+              <img src="icons/logo-192.png?v=e23" width="120" height="120" alt="DiveAtlas">
               <div role="status" aria-live="polite" aria-atomic="true">
-                <h2 id="field-gate-title" tabindex="-1">Checking map access</h2>
-                <p id="field-gate-copy">Verifying access before opening the chart.</p>
+                <h2 id="field-gate-title" tabindex="-1">Getting things ready</h2>
+                <p id="field-gate-copy"></p>
               </div>
-              <button type="button" id="field-gate-login" hidden>Sign in with Microsoft</button>
+              <a id="field-gate-login" href="api/auth/login" hidden>Sign in with Microsoft</a>
               <button type="button" id="field-gate-account" hidden>Redeem an invitation</button>
               <button type="button" id="field-gate-retry" hidden>Try again</button>
             </div>

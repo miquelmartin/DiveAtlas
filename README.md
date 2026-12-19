@@ -6,6 +6,7 @@ By default, DiveAtlas keeps this browser signed in for **365 days from Microsoft
 
 ## Features
 
+- **Getting things ready** stays on screen while DiveAtlas checks access and prepares your first map view. If signed out, choose **Sign in with Microsoft**. If already signed in but not yet admitted, redeem your invitation.
 - Field Atlas opens on your own mapped sites. A survey flag marks a site at the foot of its stem. Where flags overlap, a double pennant represents several sites; its number is their total **dives**, not sites. Click, tap or keyboard-activate any flag to add all its dives to your selection without leaving the map. A ring marks a flag with selected dives. Use **Find dives** to select or deselect individual records, including unmapped dives, and **Explore** to see the selected profiles and facts.
 - Choose **My location** below the zoom buttons to request a single position from your browser. The chart centres at zoom 6 and marks the fix with a blue dot. Tap again to refresh it, or use **Fit mapped dives** below it to return to your sites.
 - In **Explore → Side by side**, select any column heading to sort, then select it again to reverse. Pale bars compare depth, duration, and temperature within the selection; negative temperatures extend left of zero. Missing readings have no bar and sort last in either direction. Sorting the table does not reorder the profiles.

@@ -488,10 +488,6 @@ export function createFieldAtlas(navigate) {
   function openAccount() {
     accountDialog.showModal();
   }
-  by("gate-login").onclick = () => {
-    openAccount();
-    document.getElementById("sign-in").focus();
-  };
   by("gate-account").onclick = () => {
     openAccount();
     document.getElementById("invitation-token").focus();
@@ -724,7 +720,7 @@ export function createFieldAtlas(navigate) {
     if (mobile.matches && !detail.hidden) picker.hidden = true;
     sync();
   });
-  function cover(title, copy, action, error = false) {
+  function cover(title = "Getting things ready", copy = "", action, error = false) {
     stage.setAttribute("data-covered", "");
     stage.toggleAttribute("data-map-error", error);
     by("map").inert = true;
@@ -761,8 +757,8 @@ export function createFieldAtlas(navigate) {
     }
     if (!account) {
       const { status } = cloud.session;
-      if (cloud.busy || cloud.signingOut) cover("Checking map access", "Verifying access before opening the chart.");
-      else if (status === "unauthenticated") cover("Sign in to open the map", "Use your invited Microsoft account to explore the depth chart.", "login");
+      if (cloud.busy || cloud.signingOut) cover();
+      else if (status === "unauthenticated") cover("Sign in to DiveAtlas", "Use your invited Microsoft account to open the map and your dive library.", "login");
       else if (["uninvited", "denied"].includes(status)) cover("An invitation is required", "Redeem a token from the owner to open the depth chart.", "account");
       else if (!navigator.onLine) cover("Map unavailable offline", "Connect and verify an approved account on this device first.", "retry");
       else cover("Map access unavailable", "We couldn't verify access to this chart. Check your connection and try again.", "retry");
@@ -789,7 +785,7 @@ export function createFieldAtlas(navigate) {
   function show() {
     if (!mapAccount) return;
     if (!map && !unavailable) {
-      cover("Loading the depth chart", "Preparing the first depths in view. Finer detail will follow.");
+      cover();
       try {
         map = chartMap(by("map"));
       } catch (error) {
@@ -817,6 +813,7 @@ export function createFieldAtlas(navigate) {
         } else {
           const returnFocus = by("gate").contains(document.activeElement);
           by("gate").hidden = true;
+          by("gate").removeAttribute("data-working");
           by("map").inert = false;
           stage.removeAttribute("data-covered");
           stage.removeAttribute("data-map-error");
@@ -841,6 +838,12 @@ export function createFieldAtlas(navigate) {
   return {
     openSettings,
     updateStatus,
+    startupFailed(message) {
+      if (!by("gate").hasAttribute("data-working")) return false;
+      clearTimeout(startupTimer);
+      cover("DiveAtlas could not start", message, "retry");
+      return true;
+    },
     show,
     hide: clearLocation,
     update(records, mappings, profileRecords, cloud) {

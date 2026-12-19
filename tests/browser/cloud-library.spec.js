@@ -18,8 +18,7 @@ test("the shared Microsoft sign-in page submits the one-year default or the shar
     ? route.fulfill(form)
     : route.fulfill({ status: 204 })); // Stop at the form submission; never contact Microsoft.
   await page.goto("/");
-  await settingsTool(page, "account");
-  await page.locator("#sign-in").click();
+  await page.getByRole("link", {name:"Sign in with Microsoft"}).click();
   const remember = page.getByRole("checkbox", { name: /Keep me signed in.*365 days/ });
   await expect(remember).toBeChecked();
   await expect(page.getByText(/On a shared device.*8 hours/)).toBeVisible();
@@ -237,13 +236,15 @@ test("the chart waits for verified library access but not the owner list", async
   });
   try {
     await page.goto("/");
-    await expect(page.locator("#field-gate-title")).toHaveText("Checking map access");
+    await expect(page.locator("#field-gate-title")).toHaveText("Getting things ready");
     await expect(page.locator("#field-map canvas")).toHaveCount(0);
     await expect(page.locator("#dive-files")).toBeDisabled();
     expect(tiles).toEqual([]);
     const fetching = page.waitForRequest("**/api/library");
     session.resolve();
     await fetching;
+    await expect(page.locator("#field-gate-title")).toHaveText("Getting things ready");
+    await expect(page.locator("#field-gate-login")).toBeHidden();
     await expect(page.locator("#field-map canvas")).toHaveCount(0);
     expect(tiles).toEqual([]);
     const admin = page.waitForRequest("**/api/admin/access");
