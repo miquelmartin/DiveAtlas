@@ -500,7 +500,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
       const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
       ctx.drawImage(bitmap, 0, 0);
       const row = y => ctx.getImageData(0, y, bitmap.width, 1).data;
-      const track = row(22);
+      const track = row(bitmap.height / 2);
       const luma = ([r,g,b]) => .2126*r + .7152*g + .0722*b;
       const left = track.slice(2*4,2*4+3), right = track.slice((bitmap.width-3)*4,(bitmap.width-3)*4+3);
       bitmap.close();
@@ -602,12 +602,12 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
       ctx.drawImage(bitmap, 0, 0);
       // Above the track, only the faces of the native thumbs are grey.
       const row = y => ctx.getImageData(0, y, bitmap.width, 1).data;
-      const thumbs = row(15), ink = [];
+      const thumbs = row(bitmap.height / 2 - 6), ink = [];
       for (let x=0; x<bitmap.width; x++) {
         const [r,g,b] = thumbs.subarray(x*4,x*4+3);
         if (r === g && r === b && r < 245) ink.push(x);
       }
-      const track = row(22);
+      const track = row(bitmap.height / 2);
       const grey = track.every((v,i) => i%4 === 3 || Math.abs(v-track[i-i%4]) <= 1);
       bitmap.close();
       return { left:ink[0], right:thumbs.length/4-1-ink.at(-1), grey,
@@ -1863,6 +1863,27 @@ async function checkScaleStatus(page, reduced = false) {
   });
   expect(motion).toEqual([!reduced, !reduced]);
 }
+
+test("expanded Layers fits a phone and keeps the signed scale reachable on short screens", async ({page}) => {
+  await open(page,390,680,[],[]);
+  const panel = page.locator("#field-layer-options"), button = page.locator("#field-layers");
+  const closed = await button.boundingBox();
+  await button.click();
+  await panel.getByText("Land elevation", {exact:true}).click({position:{x:5,y:5}});
+  await expect(panel.getByRole("slider")).toHaveCount(4);
+  expect(await panel.evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await button.boundingBox()).toEqual(closed);
+  await page.setViewportSize({width:320,height:280});
+  await page.locator("#field-sea-colours").check();
+  const output = page.locator("#field-shared-window");
+  await expect(output).toHaveText("−12,000 – +9,000 m");
+  const lower = panel.getByRole("slider", {name:"Lower shared colour limit"});
+  await lower.press("ArrowRight");
+  await expect(lower).toBeFocused();
+  await expect(output).toBeInViewport({ratio:1});
+  await expect(output).toHaveText("−11,999 – +9,000 m");
+  expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+});
 
 test("Layers stays compact and About keeps all guidance and credits with overlays off", async ({page}) => {
   await open(page,1100,800,[],[]);
