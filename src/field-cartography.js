@@ -12,7 +12,6 @@ import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
 import { publicChartCache } from "./public-chart-cache.js";
-import { facilityLayers } from "./field-facilities.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
@@ -492,11 +491,6 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     reticle = document.getElementById("field-reticle"),
     sounding = document.getElementById("field-sounding");
   const landmarks = document.getElementById("field-landmarks");
-  const facilityFailures = new Set();
-  const updateFacilities = facilityLayers(map, () => ready && !lost && !deferDetail, inViewport, (id, failed) => {
-    if (failed) facilityFailures.add(id); else facilityFailures.delete(id);
-    updateStatus();
-  });
   let wreckDivesFailed = false;
   const updateWreckDives = wreckDiveLayer(map, labelFont, () => ready && !lost && !deferDetail, value => {
     wreckDivesFailed = value;
@@ -540,7 +534,6 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
       );
     if (failedWorld) warnings.push("World overview unavailable");
     if (!navigator.onLine) warnings.push("Offline · saved map tiles only");
-    if (facilityFailures.size) warnings.push(`Some ${[...facilityFailures].map(id => id === "centres" ? "dive centres" : "access points").join(" and ")} unavailable · switch off and on to retry`);
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
@@ -667,7 +660,6 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
       if (!readout) readout = "Loading ocean grid…";
       sampleCentre();
     }
-    updateFacilities();
     updateStatus();
   }
   map.on("error", (event) => {
@@ -723,7 +715,6 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
     updateWreckDives();
-    updateFacilities();
     panning = false;
     cancelReading();
     clearReading();

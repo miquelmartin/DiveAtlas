@@ -18,12 +18,6 @@ IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.g
 
 Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line) or z2 (400 km). Other ridges and broad features enter at z4, seamounts and canyons at z6, smaller features at z7. MapLibre suppresses colliding names, including conflicts with basemap place labels. Only the switch requests the worldwide file, from DiveAtlas; it is not precached with the shell and does not require the Gazetteer service at runtime.
 
-### Optional dive centres and access points
-
-Two independent switches reveal **Dive centres** and **Shore entries & boat departures** from zoom 8. The [coverage, source notices and downloadable data](dive-facilities/v1-20261212/credits.html) distinguish OSM-tagged facilities from Wikivoyage waypoints. The map requests only an enabled layer's small index and occupied 2° cells in view. Versioned tiles share the public chart cache; they are not shell assets and never require a runtime query to an operator or directory.
-
-To reproduce v1, download [Scuba Guide's licensed CSV](https://scuba.guide/spots/data/osm-dive-features.csv) and run `python scripts/build-dive-facilities.py <csv-path>`. The builder pins its SHA-256 and keeps only explicit centre tags and individually reviewed entry objects; the separate Cape Peninsula adaptations have permanent source links. Publish a new version when data change so offline tiles cannot change meaning.
-
 ### Optional wrecks
 
 The [v13 discovery catalogue](wreck-dives/v13-20261215/credits.html) has **81,532 mapped records**. The open database (ODbL) and the separate MaSS adaptation (CC BY-SA 4.0) have independent downloads, indexes, point tiles and summaries. Only the renderer groups them together. Below zoom 8 it loads summary tiles; singleton cells keep the wreck and its sources. From zoom 8 it uses 1° detail tiles and groups overlapping symbols across tile boundaries. Groups anchor on published points. Neither logbook flags nor records without a public location contribute. Visited tiles use the public chart cache; the complete downloads are never required to pan or reload offline.
