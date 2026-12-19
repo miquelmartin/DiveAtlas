@@ -19,9 +19,9 @@ function place({ x, y }, low, w, h, width, height, obstacles) {
       score = cost;
     }
   }
-  const gap = w < 600 ? 24 : 61;
+  const gap = w < 600 ? 12 : 30;
   for (const dy of [low ? -1 : 1, low ? 1 : -1]) {
-    const top = y + dy*(height/2+27) - height/2;
+    const top = y + dy*(height/2+14) - height/2;
     for (const left of [x-width-gap, x+gap, x-width/2]) {
       if (left >= 6 && left+width <= w-6 && top >= 6 && top+height <= h-6) {
         tryAt(left, top, 0);
@@ -39,7 +39,8 @@ export function extremeMarkers(map) {
   const toggle = document.getElementById("field-extrema");
   const container = map.getContainer();
   const controls = document.querySelectorAll(".field-brand, .field-actions, .field-utilities, .field-maptools, " +
-    ".field-scale-row, #field-notice, #field-explore, #field-layers, #field-layer-options, #field-chart-warning");
+    ".field-scale-row, #field-notice, #field-explore, #field-layers, #field-layer-options, #field-chart-warning, " +
+    "#field-reticle, #field-sounding");
   const markers = [false, true].map(low => {
     const node = document.getElementById("field-extreme-template").content.firstElementChild.cloneNode(true);
     node.classList.toggle("low", low);
@@ -51,20 +52,20 @@ export function extremeMarkers(map) {
   function layout() {
     if (!points.length) return;
     const { width: w, height: h, left, top } = container.getBoundingClientRect();
-    const { offsetWidth: width, offsetHeight: height } = markers[0].card;
-    const obstacles = points.map(({x,y}) => ({ left:x-10, right:x+10, top:y-10, bottom:y+10 }));
+    const obstacles = points.map(({x,y}) => ({ left:x-5, right:x+5, top:y-5, bottom:y+5 }));
     for (const control of controls) {
       const r = control.getBoundingClientRect();
       if (r.width && r.height) obstacles.push({left:r.left-left, right:r.right-left, top:r.top-top, bottom:r.bottom-top});
     }
     points.forEach(({ x, y }, i) => {
       const { card, lines, tip } = markers[i];
+      const { offsetWidth: width, offsetHeight: height } = card;
       const box = place({x,y}, i, w, h, width, height, obstacles);
       obstacles.push(box);
       card.style.left = `${box.left}px`;
       card.style.top = `${box.top}px`;
       const end = clamp(x, box.left, box.right), mid = box.top + height/2;
-      const elbow = end + Math.sign(x-end)*Math.min(16, Math.abs(x-end)/2);
+      const elbow = end + Math.sign(x-end)*Math.min(8, Math.abs(x-end)/2);
       for (const line of lines) line.setAttribute("d", `M${x} ${y} L${elbow} ${mid} H${end}`);
       tip.setAttribute("transform", `translate(${x} ${y}) scale(1 ${i ? -1 : 1})`);
     });
@@ -78,8 +79,11 @@ export function extremeMarkers(map) {
       const point = points[i];
       node.hidden = !point;
       if (!point) return;
-      card.firstElementChild.textContent = points.length === 1 ? "High & low" : i ? "Lowest" : "Highest";
-      card.lastElementChild.textContent = metres.format(point.value).replace("-", "−");
+      const label = points.length === 1 ? "High & low" : i ? "Lowest" : "Highest";
+      const value = metres.format(point.value).replace("-", "−");
+      card.firstElementChild.textContent = label;
+      card.lastElementChild.textContent = value;
+      card.setAttribute("aria-label", `${label}: ${value} metres`);
     });
     layout();
   }

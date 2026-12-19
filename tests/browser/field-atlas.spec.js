@@ -1506,6 +1506,28 @@ test("Highest & lowest anchors only on visible measured cells, with both colour 
   await toggle.check();
   await page.keyboard.press("Escape");
   await expect(cards).toHaveText(["Highest+1,235 m","Lowest−568 m"]);
+  await expect(cards.first()).toHaveAccessibleName("Highest: +1,235 metres");
+  await expect(cards.last()).toHaveAccessibleName("Lowest: −568 metres");
+  async function checkSize(maxWidth, maxHeight) {
+    const sizes = await cards.evaluateAll(nodes => nodes.map(card => {
+      const tip = card.parentElement.querySelector("g").getBoundingClientRect();
+      return {
+        width: card.offsetWidth, height: card.offsetHeight, tip: [tip.width, tip.height],
+        fits: card.scrollWidth <= card.clientWidth && card.scrollHeight <= card.clientHeight,
+        reading: parseFloat(getComputedStyle(card.querySelector("b")).fontSize),
+      };
+    }));
+    expect(sizes).toHaveLength(2);
+    for (const size of sizes) {
+      expect(size.width).toBeLessThanOrEqual(maxWidth);
+      expect(size.height).toBeLessThanOrEqual(maxHeight);
+      expect(size.reading).toBeGreaterThanOrEqual(12);
+      expect(size.fits).toBe(true);
+      expect(size.tip[0]).toBeCloseTo(10);
+      expect(size.tip[1]).toBeCloseTo(9);
+    }
+  }
+  await checkSize(60,29);
   const tips = await page.locator(".field-extreme g").evaluateAll(nodes => nodes.map(n => {
     const {e,f} = n.getScreenCTM();
     return [Math.round(e),Math.round(f)];
@@ -1520,6 +1542,9 @@ test("Highest & lowest anchors only on visible measured cells, with both colour 
   await expect(cards).toHaveCount(0);
   await go(128);
   await expect(cards).toHaveCount(2);
+  await page.setViewportSize({width:1280,height:800});
+  await expect(cards).toHaveText(["Highest+9,900 m","Lowest−9,900 m"]);
+  await checkSize(76,35);
   await page.locator("#field-layers").click();
   await toggle.uncheck();
   await expect(cards).toHaveCount(0);
@@ -1579,6 +1604,7 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   await go(longitude + 360/512);
   await expect(key).toHaveText("900.5 m");
   await expect(markers).toHaveText(["+901"]);
+  await expect(page.locator(".field-extreme:visible .field-extreme-card")).toHaveAccessibleName("High & low: +901 metres");
   await expect.poll(()=>gpuPixel(page)).toEqual([193,209,150,255]);
   await go(longitude + 2*360/512);
   await expect(key).toHaveText("No visible elevations");
