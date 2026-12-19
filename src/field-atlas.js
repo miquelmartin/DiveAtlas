@@ -588,6 +588,55 @@ export function createFieldAtlas(navigate) {
   by("plus").onclick = () => map?.zoomIn({ duration: 200 });
   by("minus").onclick = () => map?.zoomOut({ duration: 200 });
   by("fit").onclick = () => fit();
+  const locate = by("locate"), locationStatus = by("location-status");
+  let locationRequest, locationMarker;
+  function endLocationRequest(message = "", announceOnly = false) {
+    locationRequest = null;
+    locate.removeAttribute("aria-busy");
+    locationStatus.classList.toggle("visually-hidden", announceOnly);
+    locationStatus.textContent = message;
+  }
+  function clearLocation(message) {
+    endLocationRequest(message);
+    locationMarker?.remove();
+    locationMarker = null;
+  }
+  window.addEventListener("pagehide", () => clearLocation());
+  locate.onclick = () => {
+    if (!map || locationRequest) return;
+    if (!navigator.geolocation?.getCurrentPosition) {
+      clearLocation("Location is unavailable in this browser.");
+      return;
+    }
+    const request = Symbol();
+    locationRequest = request;
+    locate.setAttribute("aria-busy", "true");
+    locationStatus.classList.remove("visually-hidden");
+    locationStatus.textContent = "Finding your location…";
+    navigator.geolocation.getCurrentPosition(({ coords: { latitude, longitude } }) => {
+      if (locationRequest !== request) return;
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+          Math.abs(latitude) > latitudeLimit || Math.abs(longitude) > 180) {
+        clearLocation("This position is outside the chart.");
+        return;
+      }
+      const center = [longitude, latitude];
+      map.jumpTo({ center, zoom: 6 });
+      if (locationMarker) locationMarker.setLngLat(center);
+      else {
+        const dot = document.createElement("span");
+        dot.className = "field-location-dot";
+        dot.setAttribute("aria-hidden", "true");
+        locationMarker = siteMarker(map, center, dot);
+      }
+      endLocationRequest("Map centred on your location.", true);
+    }, ({ code }) => {
+      if (locationRequest !== request) return;
+      if (code === 1) clearLocation("Location access denied. Allow location in your browser settings to try again.");
+      else if (code === 3) clearLocation("Location request timed out. Try again.");
+      else clearLocation("Location unavailable. Try again.");
+    }, { timeout: 10000, maximumAge: 0 });
+  };
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
   function layerPreference(id, defaultOn = false) {
@@ -687,6 +736,8 @@ export function createFieldAtlas(navigate) {
   }
   function removeMap() {
     clearTimeout(startupTimer);
+    clearLocation();
+    if (map) stage.append(by("reticle"));
     const previous = map;
     map = enableDetail = null;
     for (const { marker } of markers.values()) marker.remove();
@@ -751,6 +802,9 @@ export function createFieldAtlas(navigate) {
         return;
       }
       const opening = map;
+      // Keep the centre cross behind the location dot and the sounding below it.
+      map.getCanvasContainer().append(by("reticle"));
+      map.on("movestart", () => endLocationRequest());
       const initialView = result => {
         if (map !== opening) return;
         clearTimeout(startupTimer);
@@ -788,10 +842,12 @@ export function createFieldAtlas(navigate) {
     openSettings,
     updateStatus,
     show,
+    hide: clearLocation,
     update(records, mappings, profileRecords, cloud) {
       const hadSites = groups.size > 0;
       if (sessionKey !== cloud.epoch) {
         sessionKey = cloud.epoch;
+        clearLocation();
         picks.clear();
         picker.hidden = true;
         detail.hidden = true;

@@ -158,6 +158,7 @@ function setWorkspace(name) {
   });
   document.getElementById("workspace").setAttribute("aria-busy", "false");
   if (name === "atlas") fieldAtlas.show();
+  else fieldAtlas.hide();
   if (name === "view") setTimeout(() => globalThis.dispatchEvent(new Event("resize")), 0);
   if (name === "view") syncDashboardMap();
   if (name === "view") refreshVisibleDashboard();

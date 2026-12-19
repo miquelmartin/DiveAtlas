@@ -130,6 +130,9 @@ for (const upgrade of [false, true]) {
       await expect(page.locator("#field-access, #field-centres, a[href*='dive-facilities']")).toHaveCount(0);
       if (upgrade) {
         await page.waitForFunction(()=>window.upgradedChart?.getLayer("field-bathymetry"));
+        await expect(page.getByRole("button",{name:"My location"})).toBeVisible();
+        await expect(page.getByRole("button",{name:"Fit mapped dives"})).toBeVisible();
+        await expect(page.locator(".field-location-dot")).toHaveCount(0);
         await page.getByRole("button",{name:"Layers",exact:true}).click();
         for (const name of ["Wrecks", "Undersea landmarks", "Roads", "Rivers", "Land elevation", "Contour lines", "Ferry routes", "Highest & lowest", "Mountain names"])
           await expect(page.getByRole("switch", { name, exact: true })).toBeVisible();

@@ -155,6 +155,9 @@
       <section id="atlas-workspace" class="workspace field-screen" aria-label="Field Atlas">
         <div id="field-stage" data-covered>
           <div id="field-map" inert aria-label="Field chart of your mapped dives"></div>
+          <template id="field-tile-loading-template">
+            <div><svg aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 13 13"><circle cx="6.5" cy="6.5" r="5" pathLength="100" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"/></svg><span class="visually-hidden">Loading map tiles</span></div>
+          </template>
           <template id="field-extreme-template">
             <div class="field-extreme">
               <svg width="100%" height="100%" aria-hidden="true" fill="none" stroke-linejoin="round">
@@ -243,7 +246,21 @@
               </div>
             </div>
           </div>
-          <div class="field-maptools"><button type="button" id="field-plus" aria-label="Zoom in">+</button><button type="button" id="field-minus" aria-label="Zoom out">−</button><button type="button" id="field-fit" aria-label="Fit mapped dives">⌖</button></div>
+          <div class="field-maptools">
+            <button type="button" id="field-plus" aria-label="Zoom in">+</button>
+            <button type="button" id="field-minus" aria-label="Zoom out">−</button>
+            <button type="button" id="field-locate" aria-label="My location" title="My location">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8"/>
+                <path d="M12 1v3m0 16v3M1 12h3m16 0h3"/>
+                <circle class="field-fix" cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>
+              </svg>
+            </button>
+            <button type="button" id="field-fit" aria-label="Fit mapped dives" title="Fit mapped dives">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+            </button>
+            <span id="field-location-status" role="status"></span>
+          </div>
           <span id="field-reticle" aria-hidden="true" hidden>+<span id="field-sounding"></span></span>
           <a id="field-credits" href="https://www.openstreetmap.org/copyright" aria-haspopup="dialog" aria-label="© OpenStreetMap contributors · Chart details and credits" title="Chart details and credits">© OpenStreetMap contributors</a>
         </div>

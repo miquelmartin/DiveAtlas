@@ -22,6 +22,8 @@ DiveAtlas uses [GoatCounter](https://www.goatcounter.com/) for aggregate website
 
 Neither map starts or requests provider tiles until access is verified. Offline, only the last approved library still bound to this browser unlocks saved Field Atlas tiles. A signed-out, revoked or unverified online session cannot use the tile cache to open the map. This limits access inside DiveAtlas; the underlying public chart data is not private or encrypted.
 
+**My location** asks the browser for a single position only when you select it. DiveAtlas uses the fix in memory to centre Field Atlas and show a blue dot. It does not track you in the background, save the fix or send it to a server. Leaving Field Atlas clears the dot. As with panning, tile requests and cached tiles can reveal the area viewed.
+
 Field Atlas includes a world land overview and reads visited tiles from this device first. On a miss while online, the browser contacts [VersaTiles](https://versatiles.org/) for OpenStreetMap basemap/ocean-mask tiles or [NOAA NCEI](https://www.ncei.noaa.gov/) for numeric ocean tiles. NOAA's dataset lookup contains no coordinates and may run while the app checks whether a tile contains ocean. Numeric requests send standard tile bounding boxes; the centre-depth readout samples locally and does not send an exact point. The providers see the requested area and ordinary network information such as IP addresses. Requests omit credentials and referrers and never include dive records, profiles, filenames or account identifiers.
 
 Land elevation and Highest & lowest can also request NOAA tiles for inland areas. Highest & lowest selects points on the device without sending their coordinates.

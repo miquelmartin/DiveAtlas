@@ -1489,14 +1489,28 @@ async function checkScaleStatus(page, reduced = false) {
     expect(Math.abs(grid.y + grid.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
   }
   const previous = grid ?? scale;
+  expect([ring.width, ring.height]).toEqual([13, 13]);
   expect(ring.x - previous.x - previous.width).toBeCloseTo(7, 0);
   expect(Math.abs(ring.y + ring.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
   if (credits) expect(ring.x + ring.width).toBeLessThan(credits.x);
+  const sweep = indicator.locator("circle");
+  await expect(sweep).toHaveCSS("stroke", "rgb(255, 255, 255)");
+  await expect(sweep).toHaveCSS("fill", "none");
   expect(await indicator.evaluate(el => {
     const r = el.getBoundingClientRect();
-    return [getComputedStyle(el, "::before").animationName,
-      document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName];
-  })).toEqual([reduced ? "none" : "field-tiles-spin", "CANVAS"]);
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName;
+  })).toBe("CANVAS");
+  const motion = await sweep.evaluate(arc => {
+    const svg = arc.ownerSVGElement, animations = svg.getAnimations({ subtree: true });
+    const sample = time => {
+      for (const a of animations) { a.pause(); a.currentTime = time; }
+      return [getComputedStyle(svg).transform, getComputedStyle(arc).strokeDasharray];
+    };
+    const wide = sample(300), narrow = sample(900);
+    for (const a of animations) a.play();
+    return [wide[0] !== narrow[0], parseFloat(wide[1]) > parseFloat(narrow[1])];
+  });
+  expect(motion).toEqual([!reduced, !reduced]);
 }
 
 test("Layers stays compact and About keeps all guidance and credits with overlays off", async ({page}) => {
@@ -1525,6 +1539,94 @@ test("Layers stays compact and About keeps all guidance and credits with overlay
       .toHaveAttribute("href",/chart\/wreck-dives\/.+\/credits\.html/);
     await page.getByRole("button",{name:"Close settings"}).click();
   }
+});
+
+const camera = page => page.evaluate(() => [
+  ...chartUnderTest.getCenter().toArray(), chartUnderTest.getZoom(),
+]);
+
+test("My location takes one fix per tap, anchors a single dot and leaves Fit independent", async ({ page, context }) => {
+  await context.setGeolocation({ longitude: -15, latitude: 28 });
+  await context.grantPermissions(["geolocation"]);
+  await open(page, 390, 785, [["Test site", -14, 29]], [0]);
+  const locate = page.getByRole("button", { name: "My location" });
+  const dot = page.locator(".field-location-dot");
+  const startup = await camera(page);
+  expect(startup).toEqual([-14, 29, 11.75]);
+  await expect(dot).toHaveCount(0);
+  const centre = locate.locator(".field-fix");
+  await expect(centre).toBeHidden();
+  await expect(page.locator(".field-maptools button")).toHaveCount(4);
+  await expect(page.locator("#field-minus + button")).toHaveAccessibleName("My location");
+  await page.setViewportSize({width:320,height:280});
+  await page.locator("#field-layers").click();
+  const panel = await page.locator("#field-layer-options").boundingBox();
+  expect(panel.x + panel.width).toBeLessThan((await locate.boundingBox()).x);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({width:390,height:785});
+  await locate.click();
+  await expect(dot).toHaveCount(1);
+  await expect(centre).toBeVisible();
+  await expect(centre).toHaveCSS("fill", "rgb(20, 105, 212)");
+  expect(await camera(page)).toEqual([-15, 28, 6]);
+  await expect(dot).toHaveCSS("pointer-events", "none");
+  await expect(dot).toHaveAttribute("aria-hidden", "true");
+  await context.setGeolocation({ longitude: -16, latitude: 27 });
+  await page.evaluate(() => { chartUnderTest.jumpTo({ center: [-15.5, 28.25], zoom: 7 }); });
+  const offset = coords => dot.evaluate((el, coords) => {
+    const box = el.getBoundingClientRect(), map = chartUnderTest.getContainer().getBoundingClientRect();
+    const point = chartUnderTest.project(coords);
+    return Math.hypot(box.x + box.width / 2 - map.x - point.x, box.y + box.height / 2 - map.y - point.y);
+  }, coords);
+  expect(await offset([-15, 28])).toBeLessThan(1);
+  await locate.press("Enter");
+  await expect.poll(() => camera(page)).toEqual([-16, 27, 6]);
+  await expect(dot).toHaveCount(1);
+  expect(await offset([-16, 27])).toBeLessThan(1);
+  await page.getByRole("button", { name: "Fit mapped dives" }).click();
+  expect(await camera(page)).toEqual(startup);
+  await page.locator("#field-settings").click();
+  await page.locator("#field-go-view").click();
+  await expect(dot).toHaveCount(0);
+  await page.locator(".return-atlas").click();
+  await expect(centre).toBeHidden();
+});
+
+test("My location reports denial, timeout and unavailable fixes without moving or accepting late results", async ({ page, context }) => {
+  await context.grantPermissions([]);
+  await open(page, 960, 640);
+  const locate = page.getByRole("button", { name: "My location" });
+  const status = page.locator("#field-location-status");
+  const startup = await camera(page);
+  await expect(status).toHaveRole("status");
+  await expect(status).toBeEmpty();
+  await locate.click();
+  await expect(status).toContainText("access denied");
+  await expect(status).toBeVisible();
+  expect(await camera(page)).toEqual(startup);
+  await page.evaluate(() => {
+    window.fixes = [];
+    navigator.geolocation.getCurrentPosition = (success, error) => fixes.push({ success, error });
+  });
+  for (const [code, message] of [[3, "timed out"], [2, "unavailable"]]) {
+    await locate.click();
+    await page.evaluate(code => fixes.shift().error({ code }), code);
+    await expect(status).toContainText(message);
+    expect(await camera(page)).toEqual(startup);
+  }
+  await locate.click();
+  await expect(locate).toHaveAttribute("aria-busy", "true");
+  await page.locator("#field-settings").click();
+  await page.locator("#field-go-view").click();
+  await page.locator(".return-atlas").click();
+  await page.evaluate(() => fixes.shift().success({ coords: { latitude: 28, longitude: -15 } }));
+  await expect(status).toBeEmpty();
+  await expect(page.locator(".field-location-dot")).toHaveCount(0);
+  expect(await camera(page)).toEqual(startup);
+  await page.evaluate(() => Object.defineProperty(navigator, "geolocation", { value: undefined }));
+  await locate.click();
+  await expect(status).toContainText("unavailable in this browser");
+  expect(await camera(page)).toEqual(startup);
 });
 
 test("the browser title and startup map credit leave permanent licence and chart details in Settings", async ({ page }) => {

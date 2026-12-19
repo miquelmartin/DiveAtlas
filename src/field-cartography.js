@@ -192,9 +192,7 @@ function addChartScale(map, viewportPending) {
   // touch: map gestures bubble to the canvas container, unlike the controls pane.
   row.append(scale.onAdd(map), grid, status);
   map.getCanvasContainer().append(row);
-  const message = document.createElement("span");
-  message.className = "visually-hidden";
-  message.textContent = "Loading map tiles";
+  const message = document.getElementById("field-tile-loading-template").content.firstElementChild.cloneNode(true);
   let visible = false, lost = false, frame = 0, timer = 0;
   const loading = () => visible && !document.hidden && !lost && (viewportPending() || !map.areTilesLoaded());
   function update() {
