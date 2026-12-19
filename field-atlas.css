@@ -374,6 +374,20 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 .field-band-heading { display: flex; justify-content: space-between; gap: 5px; font-size: 13px; }
 #field-depth-window { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#field-terrain-key {
+  display: grid; grid-template-columns: repeat(6, 1fr); text-align: center;
+  font-size: 11px; font-variant-numeric: tabular-nums; padding-bottom: 5px;
+}
+#field-terrain-key::before {
+  content: ""; grid-column: 1 / -1; height: 10px; border-radius: 6px;
+  background: linear-gradient(to right, var(--palette)); margin: 0 8.333% 4px;
+}
+#field-terrain-key.fitted { grid-template-columns: 1fr 1fr; font-size: 12px; }
+#field-terrain-key.fitted::before { margin-inline: 0; }
+#field-terrain-key.fitted span:first-child { text-align: left; }
+#field-terrain-key.fitted span:last-child { text-align: right; }
+#field-terrain-key.single { grid-template-columns: 1fr; }
+#field-terrain-key.single::before { background: var(--low-land, var(--rule)); }
 #field-depth-band { position: relative; height: 44px; --thumb: 24px; touch-action: none; }
 #field-depth-band:has(input:disabled) { filter: grayscale(1) contrast(.12) brightness(1.74); }
 #field-depth-band::before, #field-depth-band::after {

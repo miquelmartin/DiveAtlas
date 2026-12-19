@@ -11,7 +11,7 @@ export function oceanTile(east = 4096) {
   return oceanPolygon([[[0,0],[east,0],[east,4096],[0,4096]]]);
 }
 
-export function oceanPolygon(rings) {
+export function oceanPolygon(rings, layer = "ocean") {
   let x=0, y=0;
   const commands=[], zigzag=v=>v<0 ? -2*v-1 : 2*v;
   for (const ring of rings) {
@@ -25,7 +25,7 @@ export function oceanPolygon(rings) {
   }
   const v = new Pbf();
   v.writeMessage(3, (_, l) => {
-    l.writeStringField(1, "ocean");
+    l.writeStringField(1, layer);
     l.writeVarintField(5, 4096);
     l.writeVarintField(15, 2);
     l.writeMessage(2, (_, f) => {

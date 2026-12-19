@@ -215,6 +215,13 @@
                 <small class="visually-hidden" id="field-depth-hint">Fit to view uses the shallowest and deepest visible water for the map colours. The handles stay locked at the rail ends while on. Turn it off to adjust the current limits.</small>
                 <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
                 <hr>
+                <label>Land elevation<input id="field-terrain" type="checkbox" role="switch" aria-controls="field-terrain-options" aria-describedby="field-terrain-hint" autocomplete="off"></label>
+                <div id="field-terrain-options" hidden>
+                  <div id="field-terrain-key"></div>
+                  <label>Fit land to view<input id="field-fit-terrain" type="checkbox" role="switch" aria-controls="field-terrain-key" aria-describedby="field-terrain-fit-hint field-terrain-key" autocomplete="off"></label>
+                  <small class="visually-hidden" id="field-terrain-fit-hint">Use the lowest and highest visible land elevations for the colours. Turn off to restore the fixed scale.</small>
+                </div>
+                <small class="visually-hidden" id="field-terrain-hint">Metres above the grid datum. Contour lines also show elevation with a plus sign.</small>
                 <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
                 <label>Undersea landmarks<input id="field-landmarks" type="checkbox" role="switch" autocomplete="off"></label>
                 <label>Wrecks<input id="field-wreck-dives" type="checkbox" role="switch" aria-describedby="field-wreck-hint" autocomplete="off"></label>
@@ -383,6 +390,7 @@
         <section><h3>Dive centres and access points</h3><p>A cylinder marks a centre, a ladder a shore entry, and an upright boat a boarding or launch point. Select a symbol for its source and any reported access conditions. These regional records are not schedules or current permissions. © OpenStreetMap contributors via Scuba Guide (ODbL); Cape Peninsula records adapted from Wikivoyage contributors (CC BY-SA). <a href="chart/dive-facilities/v1-20261212/credits.html">Coverage, licences and downloads</a>.</p></section>
         <section><h3>Worldwide ocean grid</h3><p>MapLibre GL displays viewport tiles from <a href="https://doi.org/10.25921/fd45-gt74">NOAA NCEI ETOPO 2022</a> (CC0; 15 arc-seconds, about 460 m north–south; EGM2008). Selected <a href="https://www.ncei.noaa.gov/products/coastal-relief-model">NOAA coastal DEMs</a> refine coverage to 1 or ⅓ arc-second where available. DiveAtlas reprojects and colours the grids and masks land and inland water using OpenStreetMap ocean polygons. This is not a NOAA-endorsed product.</p><p>Zooming closer does not create soundings: the centre shows the source grid and its vertical datum, not a tide-corrected or survey-accuracy depth. Local datums differ. Unshaded water is not zero depth. The Mercator chart stops at 85.05° N/S.</p></section>
         <p>Small gaps at the shoreline may borrow nearby water colour. This estimated shading does not supply a depth or a contour.</p>
+        <p>Land elevation uses the same grids and zoom limits. Colours show metres above each grid’s datum, excluding mapped ocean and inland water. Contours marked + are elevations, not depths. Below-datum land and missing elevations remain unshaded.</p>
         <p><strong>Not for navigation or safety at sea.</strong></p>
         <button type="button" id="field-settings-back">← Settings</button>
       </div>

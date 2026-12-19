@@ -6,53 +6,63 @@ export const contourInterval = z => z < 6 ? 1000 : z < 8 ? 500 : z < 10 ? 250 : 
 
 // Marching squares needs a sample strictly below a level and one at or
 // above it. Include the whole apron: a neighbour can introduce a crossing.
-export function mayHaveContours(neighbours, z) {
+export function mayHaveContours(neighbours, z, land = false) {
   let min = Infinity, max = -Infinity;
   for (const tile of neighbours) if (tile) {
-    min = Math.min(min, tile.depthRange[0]);
-    max = Math.max(max, tile.depthRange[1]);
+    const range = land ? tile.landRange : tile.depthRange;
+    min = Math.min(min, range[0]);
+    max = Math.max(max, range[1]);
   }
   for (const id of neighbours[4].gridIds) {
-    const grid = bathymetryGrids[id-1];
+    if ((id < 0) !== land) continue;
+    const grid = bathymetryGrids[Math.abs(id)-1];
     const step = contourInterval(Math.min(z, grid.nativeZoom));
     if (z < grid.endZoom && (Math.floor(min / step) + 1) * step <= max) return true;
   }
   return false;
 }
 
-// March only over fully wet quads of one source. Overzoomed copies contribute
+// Negative grid IDs separate terrain from marine paths, even at identical
+// levels on the same DEM. Overzoomed copies contribute
 // one sample per native cell, never four invented sub-cell soundings. The
 // apron uses already-visible neighbours, never speculative downloads.
-function wetDepth(neighbours, x, y, id) {
+function sample(neighbours, x, y, id) {
   const t = neighbours[(Math.floor(y / size) + 1) * 3 + Math.floor(x / size) + 1];
-  if (!t) return 0;
+  if (!t) return NaN;
   const i = (y & 255) * size + (x & 255);
-  return t.sources[i] === id && t.samples[2*i+1] === 1 ? t.samples[2*i] : 0;
+  if (t.sources[i] !== Math.abs(id) || t.samples[2*i+1] !== 1) return NaN;
+  const value = t.samples[2*i];
+  if (id < 0) return value < 0 ? -1-value : NaN;
+  return value > 0 ? value : NaN;
 }
 
-export function traceContours(neighbours, z, segment, apron = 1) {
+export function traceContours(neighbours, z, segment, apron = 1, land = false) {
   const centre = neighbours[4];
   if (!centre) return;
   const ids = centre.gridIds;
   for (const id of ids) {
-    if (z >= bathymetryGrids[id-1].endZoom) continue;
-    const native = bathymetryGrids[id-1].nativeZoom;
+    if ((id < 0) !== land) continue;
+    const grid = bathymetryGrids[Math.abs(id)-1];
+    if (z >= grid.endZoom) continue;
+    const native = grid.nativeZoom;
     const stride = 2 ** Math.max(0, z - native), half = stride / 2;
     const interval = contourInterval(Math.min(native, z));
     const pad = apron * stride;
     for (let y = -pad; y < size + pad - stride; y += stride) for (let x = -pad; x < size + pad - stride; x += stride) {
       const ix = x + Math.floor(half), iy = y + Math.floor(half);
-      const a = wetDepth(neighbours, ix, iy, id), b = wetDepth(neighbours, ix+stride, iy, id),
-        c = wetDepth(neighbours, ix+stride, iy+stride, id), d = wetDepth(neighbours, ix, iy+stride, id);
-      if (!(a && b && c && d)) continue;
+      const a = sample(neighbours, ix, iy, id);
+      if (!Number.isFinite(a)) continue;
+      const b = sample(neighbours, ix+stride, iy, id),
+        c = sample(neighbours, ix+stride, iy+stride, id), d = sample(neighbours, ix, iy+stride, id);
+      if (!Number.isFinite(b+c+d)) continue;
       const first = (Math.floor(Math.min(a,b,c,d) / interval) + 1) * interval;
       const last = Math.max(a,b,c,d);
       if (first > last) continue;
       if (stride > 1) {
-        let wet = true;
-        for (let row = iy; wet && row <= iy+stride; row++)
-          for (let col = ix; col <= ix+stride; col++) if (!wetDepth(neighbours, col, row, id)) { wet = false; break; }
-        if (!wet) continue;
+        let valid = true;
+        for (let row = iy; valid && row <= iy+stride; row++)
+          for (let col = ix; col <= ix+stride; col++) if (!Number.isFinite(sample(neighbours,col,row,id))) { valid = false; break; }
+        if (!valid) continue;
       }
       const left = x + half, top = y + half;
       for (let level = first; level <= last; level += interval) {
@@ -151,11 +161,11 @@ function loopDiameter(points, edges, neighbours) {
   const top=Math.floor(y0)-stride, bottom=Math.floor(y1)+stride;
   if (left<0 || top<0 || right>=size || bottom>=size) return 0;
   for (let y=top;y<=bottom;y++) for (let x=left;x<=right;x++)
-    if (!wetDepth(neighbours,x,y,id)) return 0;
+    if (!Number.isFinite(sample(neighbours,x,y,id))) return 0;
   return diameter;
 }
 
-export function contourGeometry(neighbours, z) {
+export function contourGeometry(neighbours, z, land = false) {
   const groups = new Map(), labels = [null,null];
   traceContours(neighbours,z,(x0,y0,x1,y1,level,interval,id,stride,depth) => {
     const key = `${id}/${level}`;
@@ -176,9 +186,9 @@ export function contourGeometry(neighbours, z) {
     for (let i=0;i<2;i++) {
       const distance=(x-(i?181:70))**2+(y-(i?180:72))**2;
       if (distance<45**2 && (!labels[i] || distance<labels[i].distance))
-        labels[i]=edge.label={x,y,level,distance,angle:Math.atan2(y1-y0,x1-x0),width:edge.width};
+        labels[i]=edge.label={x,y,level,land,distance,angle:Math.atan2(y1-y0,x1-x0),width:edge.width};
     }
-  },12);
+  },12,land);
 
   const spans=[];
   for (const {nodes,stride} of groups.values()) {
@@ -212,7 +222,7 @@ export function contourGeometry(neighbours, z) {
     s.area=area;
     const compared=new Set();
     for (let y=y0;y<=y1;y++) for (let x=x0;x<=x1;x++) {
-      if (!wetDepth(neighbours,x,y,id)) a.pin=b.pin=true;
+      if (!Number.isFinite(sample(neighbours,x,y,id))) a.pin=b.pin=true;
       const key=y*1024+x;
       const bucket=bins.get(key);
       if (!bucket) { bins.set(key,[s]); continue; }
@@ -254,12 +264,13 @@ export function contourLabels(labels) {
   ctx.font = "600 6px 'Segoe UI', sans-serif";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.lineWidth = 1.6; ctx.lineJoin = "round";
-  ctx.strokeStyle = "#e3efdf"; ctx.fillStyle = "#203f49";
   for (const label of labels) if (label) {
-    const { x, y, level, angle } = label;
+    const { x, y, level, angle, land } = label;
+    ctx.strokeStyle = land ? "#fff1d2" : "#e3efdf";
+    ctx.fillStyle = land ? "#573925" : "#203f49";
     ctx.save(); ctx.translate(x,y);
     ctx.rotate(Math.abs(angle) > Math.PI/2 ? angle + Math.PI : angle);
-    const text = `${level.toLocaleString()} m`;
+    const text = `${land ? "+" : ""}${level.toLocaleString()} m`;
     ctx.strokeText(text,0,0); ctx.fillText(text,0,0); ctx.restore();
   }
   return canvas;
