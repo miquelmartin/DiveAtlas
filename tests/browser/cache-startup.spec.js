@@ -48,6 +48,19 @@ test.describe("map admission", () => {
       await page.waitForLoadState();
       await expectSplash(page);
       await capture(page, info, "Mobile splash");
+      const logo = page.locator(`${gate} img`);
+      await logo.evaluate(img => img.decode());
+      expect(await logo.evaluate(img => img.naturalWidth)).toBeGreaterThanOrEqual(400);
+      for (const [width, height, compact] of [[390,844,false],[1280,720,false],[568,240,true],[260,480,true]]) {
+        await page.setViewportSize({width, height});
+        const box = await logo.boundingBox();
+        if (compact) expect(box.width).toBeLessThan(200);
+        else expect(box.width).toBe(200);
+        expect(box.height).toBeCloseTo(box.width, 0);
+        expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
+        await expect(page.locator("#field-gate-title")).toBeInViewport({ratio:1});
+      }
+      await page.setViewportSize({width:390, height:844});
       session.resolve();
       await expect(page.locator("#field-gate-login")).toBeVisible();
       await capture(page, info, "Mobile sign in");

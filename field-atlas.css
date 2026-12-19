@@ -128,7 +128,12 @@
   padding: 0;
   text-align: center;
 }
-#field-gate[data-working] img { display: block; margin: 0 auto 18px; }
+#field-gate[data-working] img {
+  display: block;
+  max-width: min(64vw, 65dvh);
+  height: auto;
+  margin: 0 auto 18px;
+}
 #field-gate[data-working] h2 {
   margin: 0;
   font-size: 18px;
