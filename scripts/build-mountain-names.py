@@ -26,7 +26,7 @@ def summits(rows):
         # in each cell, breaking height ties by stable GeoNames identifier.
         x = int((lon+180)/360*2048) % 2048
         y = int((1-asinh(tan(radians(lat)))/pi)*1024)
-        candidate = (height, -int(fields[0]), lon, lat, name)
+        candidate = (height, -int(fields[0]), lon, lat, name, not fields[15])
         best[x, y] = max(best.get((x, y), ()), candidate)
 
     # Each coarser cell inherits one winner, so labels accumulate with zoom.
@@ -50,9 +50,12 @@ def main():
         peaks = summits(rows)
     span = 10
     cells = defaultdict(list)
-    for (height, _, lon, lat, name), zoom in sorted(peaks.items(), reverse=True):
+    for (height, _, lon, lat, name, estimate), zoom in sorted(peaks.items(), reverse=True):
         x, y = int((lon+180)//span) % 36, int((lat+90)//span)
-        cells[f"{x}_{y}"].append([lon, lat, name, height, zoom])
+        label = [lon, lat, name, height, zoom]
+        if estimate:
+            label.append(1)
+        cells[f"{x}_{y}"].append(label)
     with args.archive.open("rb") as source:
         index = dict(source="GeoNames https://download.geonames.org/export/dump/allCountries.zip",
                      licence="CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",

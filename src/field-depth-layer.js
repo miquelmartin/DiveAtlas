@@ -1,5 +1,5 @@
 import { MercatorCoordinate } from "../vendor/maplibre-gl.mjs";
-import { bathymetryGrids, depthColours, paintWaterMask, terrainStops } from "./field-bathymetry.js";
+import { bathymetryGrids, depthColours, paintWaterMask, terrainStops, tileAt } from "./field-bathymetry.js";
 import { contourLabels, indexContourWidth, mayHaveContours, ordinaryContourWidth } from "./field-contours.js";
 import { extremeMarkers } from "./field-extrema.js";
 
@@ -647,6 +647,14 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
     id: "field-bathymetry",
     type: "custom",
     getCoverage: () => coverage,
+    depthAt(lng, lat) {
+      const {z,x,y,u,v} = tileAt(lng, lat, Math.round(map.getZoom()));
+      const key = `${z}/${x}/${y}`;
+      if (!coverage.keys.has(key)) return;
+      const samples = tiles.get(key)?.data?.samples;
+      const i = 2 * (Math.floor(v*size)*size + Math.floor(u*size));
+      if (samples?.[i] > 0 && samples[i+1]) return samples[i];
+    },
     onAdd(_, gl) {
       panProgram = imageProgram(gl);
       panRect = gl.getUniformLocation(panProgram,"rect");

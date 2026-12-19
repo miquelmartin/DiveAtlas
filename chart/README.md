@@ -18,11 +18,13 @@ IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.g
 
 Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line) or z2 (400 km). Other ridges and broad features enter at z4, seamounts and canyons at z6, smaller features at z7. MapLibre suppresses colliding names, including conflicts with basemap place labels. Only the switch requests the worldwide file, from DiveAtlas; it is not precached with the shell and does not require the Gazetteer service at runtime.
 
+When the chart settles, labels can include an approximate negative depth from the already displayed NOAA grid at the original Gazetteer point. No per-label request or coastal estimate contributes. This is neither a feature's relief nor its extreme depth.
+
 ### Optional mountain names
 
 The [regional index](mountain-names/v1-20261219/index.json) records the SHA-256 of the 19 December 2026 [GeoNames worldwide export](https://download.geonames.org/export/dump/allCountries.zip), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). DiveAtlas filtered and ranked this data to select 95,921 labels across 360 nonempty 10° cells. To rebuild with Python 3.11+, run `python scripts/build-mountain-names.py allCountries.zip chart/mountain-names/<new-edition>`; the upstream download changes daily. Keep editions immutable and update `MOUNTAIN_EDITION`, the shell version and attribution date on refresh.
 
-At zooms 6–9, the highest named mountain, peak or volcano (MT, PK, VLC) per Mercator tile two levels finer is eligible. Ranking uses recorded elevation, falling back to GeoNames DEM, with a 400 m floor. This is a spacing rule, not prominence. The files contain `[longitude, latitude, name, rank height, first zoom]` rows. Only visible cells are requested and cached. At zoom 10 the overview is replaced by `mountain_peaks` from the existing VersaTiles OpenStreetMap tiles, using the same language preference as places. Names and coverage may differ. Collisions suppress some labels; neither source changes the NOAA readings.
+At zooms 6–9, the highest named mountain, peak or volcano (MT, PK, VLC) per Mercator tile two levels finer is eligible. Ranking uses recorded elevation, falling back to GeoNames DEM, with a 400 m floor. This is a spacing rule, not prominence. The files contain `[longitude, latitude, name, height, first zoom]` rows with a trailing `1` for DEM estimates (marked ≈). Only visible cells are requested and cached. At zoom 10 the overview is replaced by `mountain_peaks` from the existing VersaTiles OpenStreetMap tiles, using the same language preference as places and a valid `ele` where available. Names and coverage may differ. Collisions suppress some labels; neither source changes the NOAA readings.
 
 ### Optional ferry routes
 

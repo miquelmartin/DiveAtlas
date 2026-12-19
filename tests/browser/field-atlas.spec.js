@@ -156,7 +156,7 @@ test("Mountain names hands off regional summits to translated OSM detail without
   await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value:["ca-ES"] }));
   await page.route("**/osm-vector/10/518/378", r => r.fulfill({
     contentType:"application/vnd.mapbox-vector-tile",
-    body: Buffer.from(summitTile({name:"Default summit", name_ca:"Cim local"})),
+    body: Buffer.from(summitTile({name:"Default summit", name_ca:"Cim local", ele:"2881"})),
   }));
   await open(page,980,720,[],[]);
   const go = zoom => page.evaluate(zoom => {chartUnderTest.jumpTo({center:[2.23,42.4],zoom});}, zoom);
@@ -170,21 +170,27 @@ test("Mountain names hands off regional summits to translated OSM detail without
   await expect(toggle).not.toBeChecked();
   expect(requests).toEqual([]);
   await toggle.check();
-  await expect.poll(names).toContain("▲\nPuigmal");
+  await expect.poll(names).toContain("▲\nPuigmal\n+2910 m");
   expect(requests.map(url=>url.split("/").pop())).toEqual(["index.json","18_13.json"]);
   await go(10);
-  await expect.poll(names).toEqual(["▲\nCim local"]);
+  await expect.poll(names).toEqual(["▲\nCim local\n+2881 m"]);
   await expect(page.locator("#field-terrain")).not.toBeChecked();
   await expect(page.locator("#field-extrema")).not.toBeChecked();
   await toggle.uncheck();
   await expect.poll(names).toEqual([]);
   await go(7.88);
   await toggle.check();
-  await expect.poll(names).toContain("▲\nPuigmal");
+  await expect.poll(names).toContain("▲\nPuigmal\n+2910 m");
   expect(requests).toHaveLength(2);
 });
 
 test("Undersea landmarks loads only on demand and reveals actual Gazetteer labels by scale", async ({ page }) => {
+  await mockChartSources(page, z => z === 7 ? oceanTile() : new Uint8Array());
+  let exports = 0;
+  await page.route("**/ImageServer/exportImage?*", r => {
+    exports++;
+    return r.fulfill({contentType:"application/octet-stream",body:Buffer.from(numeric(-1783))});
+  });
   const requests = [];
   page.on("request", r => {
     if (/undersea[-_]landmarks|gazetteer|services2\.arcgis\.com/i.test(r.url())) requests.push(r.url());
@@ -204,13 +210,22 @@ test("Undersea landmarks loads only on demand and reveals actual Gazetteer label
   expect(requests).toEqual([]);
   await toggle.press("Space");
   await expect.poll(names).toContain("Mariana Trench");
+  const labels = () => page.evaluate(() => chartUnderTest.queryRenderedFeatures({layers:["landmarks"]})
+    .map(f=>f.layer.layout["text-field"].toString()));
+  await expect.poll(labels).toContain("Mariana Trench");
   expect(await names()).not.toContain("Mariana Trough");
   await go([-122.4, 36.6], 5);
   await page.waitForFunction(() => chartUnderTest.loaded());
   expect(await names()).not.toContain("Monterey Canyon");
   await go([-122.4, 36.6], 7);
   await expect.poll(names).toEqual(expect.arrayContaining(["Monterey Canyon", "Davidson Seamount"]));
-  expect(requests).toEqual([new URL("/chart/undersea-landmarks.json", page.url()).href]);
+  await expect.poll(labels).toContain("Monterey Canyon\n≈−1783 m");
+  const loaded = exports;
+  await toggle.uncheck();
+  await toggle.check();
+  await expect.poll(labels).toContain("Monterey Canyon\n≈−1783 m");
+  expect(exports).toBe(loaded);
+  expect(new Set(requests)).toEqual(new Set([new URL("/chart/undersea-landmarks.json", page.url()).href]));
   await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
   await expect(page.getByRole("switch", { name: "Fit to view" })).not.toBeChecked();
   await page.keyboard.press("Escape");

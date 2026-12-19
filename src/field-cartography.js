@@ -510,7 +510,35 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     wreckDivesFailed = value;
     updateStatus();
   });
-  let landmarksFailed = false;
+  let landmarksFailed = false, landmarkKey, depthLabels = "";
+  async function labelLandmarkDepths() {
+    if (!landmarks?.checked || lost || landmarksFailed || !oceanVisible || map.isMoving()) return;
+    const source = map.getSource("landmarks");
+    if (!source || !map.isSourceLoaded("landmarks")) return;
+    const zoom = map.getZoom(), bounds = map.getBounds();
+    const key = `${zoom}:${bounds.toArray()}:${relative.getCoverage().keys.size}`;
+    if (key === landmarkKey) return;
+    // Use the original Gazetteer coordinates, not quantized vector-tile
+    // positions. A cold or masked cell stays unnamed by depth, never fetched.
+    const {features} = await source.getData();
+    if (lost || map.getSource("landmarks") !== source || map.isMoving() || zoom !== map.getZoom()) return;
+    const labels = [], anchor = map.getCenter().lng;
+    for (const {id, properties, geometry} of features) {
+      if (properties.z > zoom) continue;
+      const [lng,lat] = geometry.coordinates;
+      if (Math.abs(lat) > latitudeLimit || !bounds.contains([near(lng,anchor),lat])) continue;
+      const depth = relative.depthAt(lng,lat);
+      if (depth >= .5) labels.push(id, `\n≈−${Math.round(depth)} m`);
+    }
+    const next = labels.join(",");
+    if (next !== depthLabels) {
+      depthLabels = next;
+      map.setLayoutProperty("landmarks", "text-field", labels.length
+        ? ["concat", ["get","name"], ["match",["id"],...labels,""]] : ["get","name"]);
+    }
+    if (!relativePending) landmarkKey = key;
+  }
+  map.on("idle", labelLandmarkDepths);
   function updateLandmarks() {
     if (!ready || lost || !landmarks) return;
     if (landmarks.checked && navigator.onLine && !map.getSource("landmarks")) {
@@ -531,6 +559,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
         paint: { "text-color": "#355657", "text-halo-color": "#e9f1e7", "text-halo-width": 1.2 },
       }, "osm-places");
     } else if (!landmarks.checked && map.getSource("landmarks")) {
+      landmarkKey = undefined;
+      depthLabels = "";
       map.removeLayer("landmarks");
       map.removeSource("landmarks");
       landmarksFailed = false;
@@ -732,6 +762,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     }, Math.max(0, nextPanSample - performance.now()));
   });
   map.on("webglcontextlost", () => {
+    landmarkKey = undefined;
     if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
     updateWreckDives();

@@ -22,14 +22,18 @@ export function ferryLayer(map, ready, reportFailure) {
 }
 
 export function summitLabels(font, name) {
+  const metres = ["to-number", ["get","ele"], 0];
   return {
     type: "symbol",
     layout: {
-      "text-field": ["concat", "▲\n", name],
+      "text-field": ["concat", "▲\n", name,
+        ["case", ["all", [">=",metres,.5], ["<=",metres,9000]],
+          ["concat", ["case", ["==", ["get","estimated"], true], "\n≈+", "\n+"],
+            ["to-string", ["round",metres]], " m"], ""]],
       "text-font": font, "text-size": 11, "text-line-height": 1.05, "text-max-width": 13,
       "text-anchor": "top", "text-offset": [0,-.5],
       "text-padding": ["interpolate", ["linear"], ["zoom"], 10, 21, 13, 8],
-      "symbol-sort-key": ["-", 0, ["to-number", ["get","ele"], 0]],
+      "symbol-sort-key": ["-", 0, metres],
     },
     paint: { "text-color": "#623e2a", "text-halo-color": "#fcf6e2", "text-halo-width": 1.4 },
   };
@@ -39,8 +43,8 @@ export function mountainLayer(map, ready, font, reportFailure) {
   return regionalLayer(map, ready, reportFailure, {
     toggle: document.getElementById("field-mountains"),
     id: "mountain-names", edition: MOUNTAIN_EDITION, maxzoom: 10,
-    features: rows => rows.map(([x,y,name,ele,z]) => ({
-      type: "Feature", properties: { name,ele,z }, geometry: { type: "Point", coordinates: [x,y] },
+    features: rows => rows.map(([x,y,name,ele,z,estimate]) => ({
+      type: "Feature", properties: { name,ele,z,estimated:!!estimate }, geometry: { type: "Point", coordinates: [x,y] },
     })),
     layers: [{ ...summitLabels(font, ["get","name"]), id: "mountain-names",
       filter: ["<=", ["get","z"], ["zoom"]] }],
