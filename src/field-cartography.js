@@ -419,7 +419,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     nextPanSample = 0,
     panning = false,
     lastSample = false,
-    depthLabel = "",
+    centreLabel = "",
     readout = "",
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
@@ -603,9 +603,9 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     const details = (lastSample && readoutAt ? `Last pan sample: ${readout}` : readout) ||
       message || "No centre reading yet.";
     if (status.textContent !== details) status.textContent = details;
-    const label = depthLabel ? `${lastSample ? "Last: " : ""}${depthLabel}` : panning ? "—" : "";
+    const label = centreLabel ? `${lastSample ? "Last: " : ""}${centreLabel}` : panning ? "—" : "";
     if (sounding.textContent !== label) sounding.textContent = label;
-    reticle.hidden = lost || !oceanVisible || (!panning && readoutAt !== "depth");
+    reticle.hidden = lost || !oceanVisible || (!panning && !centreLabel);
   }
   const roads = document.getElementById("field-roads"), rivers = document.getElementById("field-rivers");
   const overlays = new Map([["osm-roads", roads], ["osm-rivers", rivers], ["osm-streams", rivers],
@@ -629,7 +629,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     panTimer = undefined;
   }
   function clearReading() {
-    depthLabel = readout = readoutAt = "";
+    centreLabel = readout = readoutAt = "";
     lastSample = false;
     clearGrid();
   }
@@ -637,7 +637,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     reading?.abort();
     const request = (reading = new AbortController());
     const center = map.getCenter(), z = map.getZoom();
-    const result = await ocean.sample(center, z, { signal: request.signal, memoryOnly });
+    const result = await ocean.sample(center, z, { signal: request.signal, memoryOnly, includeLand: true });
     if (request.signal.aborted) return;
     const now = map.getCenter();
     if (center.lng !== now.lng || center.lat !== now.lat ||
@@ -649,13 +649,18 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     }
     readoutAt = result.state;
     lastSample = panning;
-    depthLabel = "";
+    centreLabel = "";
     switch (result.state) {
-      case "depth": {
-        const subMetre = result.depth < 1;
-        const depth = `${subMetre ? "<1" : Math.round(result.depth).toLocaleString()} m`;
-        depthLabel = `${subMetre ? "" : "≈"}${depth}${result.beyondDisplay ? " · coarse" : ""}`;
-        readout = `${depth} below ${result.datum}${panning ? "" : " at centre"} · ${result.source} · ${result.resolution}`;
+      case "depth":
+      case "elevation": {
+        const below = result.state === "depth";
+        const value = below ? result.depth : result.elevation;
+        const subMetre = value > 0 && value < 1;
+        const metres = `${subMetre ? "<1" : Math.round(Math.abs(value)).toLocaleString()} m`;
+        const sign = value === 0 ? "" : below ? "−" : "+";
+        centreLabel = `${subMetre ? "" : "≈"}${sign}${metres}${result.beyondDisplay ? " · coarse" : ""}`;
+        const direction = value === 0 ? "relative to" : below ? "below" : "above";
+        readout = `${metres} ${direction} ${result.datum}${panning ? "" : " at centre"} · ${result.source} · ${result.resolution}`;
         let description = `${result.source} · ${result.resolution}. Approximate north–south source-cell spacing at map centre only; not water depth, survey accuracy or screen pixel size.`;
         if (result.sampleSpacingM > result.nativeSpacingM)
           description += ` This overview is sampled more coarsely, about ${gridMetres.format(result.sampleSpacingM)} apart here.`;
@@ -670,18 +675,18 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
         if (!panning) {
           grid.textContent = `Grid ≈${gridMetres.format(result.nativeSpacingM)}`;
           grid.title = description;
-          grid.setAttribute("aria-description", description);
+          grid.setAttribute("aria-description", `${metres} ${direction} ${result.datum} at centre. ${description}`);
         }
         break;
       }
       case "no-data":
-        readout = "No submerged grid value at centre";
+        readout = "No matching grid value at centre";
         break;
-      case "not-ocean":
-        readout = "Centre outside ocean mask";
+      case "inland-water":
+        readout = "No centre reading over inland water";
         break;
       default:
-        readout = "Ocean bathymetry unavailable";
+        readout = "Centre grid unavailable";
     }
     updateStatus();
   }
@@ -707,7 +712,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     cancelReading();
     if (!showOcean || keepPanReading !== true) clearReading();
     if (showOcean) {
-      if (!readout) readout = "Loading ocean grid…";
+      if (!readout) readout = "Loading centre grid…";
       sampleCentre();
     }
     updateStatus();

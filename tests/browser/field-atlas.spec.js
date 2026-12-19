@@ -524,7 +524,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   const before = await pixels(points), sounding = page.locator("#field-sounding");
   const transect = Array.from({length: 640}, (_,x) => [x,120]);
   const withoutLines = await pixels(transect);
-  await expect(sounding).toHaveText("≈100 m");
+  await expect(sounding).toHaveText("≈−100 m");
   await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
   await page.evaluate(() => {
     globalThis.contourText = [];
@@ -540,7 +540,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect.poll(() => page.evaluate(() => contourText.length)).toBeGreaterThan(0);
   await expect.poll(async () => (await pixels(transect)).filter((rgb,i) =>
     rgb.some((v,c) => Math.abs(v-withoutLines[i][c]) > 5)).length).toBeGreaterThan(1);
-  await expect(sounding).toHaveText("≈100 m");
+  await expect(sounding).toHaveText("≈−100 m");
   await expect(window).toHaveText("20 – 180 m");
   await expect.poll(() => pixels([land])).toEqual([before[2]]);
   // The 250 m line at x=487.67 brackets 249/252 m. Its lighter sample
@@ -801,29 +801,32 @@ test("Land elevation shares cached grids and contour control without changing ma
   const shared = await row();
   expect(shared[270]).toEqual(shared[48]); // +250 m and -250 m
   expect(shared[270]).not.toEqual(fitted[270]);
-  expect(shared[219][1]).toBeLessThan(shared[218][1] - 30);
   expect(shared[340]).toEqual(plain[340]); // no added ink inside the lake
-  const coastWidth = () => page.evaluate(origin => new Promise(resolve => {
+  const coastPixels = () => page.evaluate(origin => new Promise(resolve => {
     const map = chartUnderTest;
     map.once("render", () => {
       const gl = map.getCanvas().getContext("webgl2");
-      const pixels = new Uint8Array(48*4), dpr = gl.drawingBufferWidth / map.getCanvas().clientWidth;
-      gl.readPixels(Math.round(map.project(origin).x*dpr)-24, gl.drawingBufferHeight/2, 48, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-      const green = Array.from({length:48},(_,i)=>pixels[i*4+1]);
-      const ink = Math.min(...green);
-      resolve(green.reduce((sum,g,i) => {
-        const paper = green[i<24 ? 0 : 47];
-        return sum + (paper-g)/(paper-ink);
-      },0)/dpr);
+      const pixels = new Uint8Array(4*4), dpr = gl.drawingBufferWidth / map.getCanvas().clientWidth;
+      gl.readPixels(Math.round(map.project(origin).x*dpr)-2, gl.drawingBufferHeight/2, 4, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      resolve(Array.from({length:4},(_,i)=>Array.from(pixels.slice(i*4,i*4+3))));
     });
     map.triggerRepaint();
   }),at(110));
   await page.evaluate(()=>{chartUnderTest.setPixelRatio(4);});
-  expect(await coastWidth()).toBeCloseTo(1.875,1);
-  await page.evaluate(()=>{chartUnderTest.setPixelRatio(1);});
+  // At 4x density a 0.625 CSS px stroke covers two pixels and two quarter pixels.
+  const hairline = await coastPixels();
+  for (const [i,coverage] of [.25,1,1,.25].entries()) {
+    const base = i < 2 ? [176,209,201] : [238,230,205];
+    for (const [c,ink] of [33,84,97].entries()) {
+      const expected = base[c] + (ink-base[c]) * .32 * coverage;
+      expect(Math.abs(hairline[i][c]-expected)).toBeLessThan(2);
+    }
+  }
   const fitBoth = page.getByRole("switch",{name:"Fit colours to view"});
   await fitBoth.check();
   await expect(page.locator("#field-shared-window")).toHaveText("0 – 1,450 m");
+  expect(await coastPixels()).toEqual(hairline);
+  await page.evaluate(()=>{chartUnderTest.setPixelRatio(1);});
   const scaled = await row();
   expect(scaled[270]).toEqual(scaled[48]);
   expect(scaled[270]).not.toEqual(shared[270]);
@@ -848,15 +851,34 @@ test("Land elevation shares cached grids and contour control without changing ma
   expect(exports).toBe(requests);
   await expect(page.locator("#field-depth-window")).toHaveText(range);
   await expect(status).toContainText("1,060 m below EGM2008");
-  await page.evaluate(center=>{chartUnderTest.jumpTo({center,zoom:9});}, at(256+135));
-  await expect(status).toHaveText("Centre outside ocean mask");
+  const probe = x => page.evaluate(center=>{chartUnderTest.jumpTo({center,zoom:9});}, at(x+.5));
+  const reading = page.locator("#field-sounding");
+  await probe(45);
+  await expect(reading).toHaveText("≈0 m");
+  await expect(status).toContainText("0 m relative to EGM2008");
+  await probe(170);
+  await expect(status).toHaveText("No centre reading over inland water");
+  await expect(reading).toBeHidden();
+  for (const x of [75,186,194]) {
+    await probe(x);
+    await expect(status).toHaveText("No matching grid value at centre");
+    await expect(reading).toBeHidden();
+  }
+  await probe(256+135);
+  await expect(reading).toHaveText("≈+250 m");
+  await expect(status).toContainText("250 m above EGM2008 at centre");
+  await expect(page.locator(".field-grid-spacing")).toHaveAccessibleDescription(/250 m above EGM2008/);
   await expect(page.locator("#field-depth-window")).toHaveText("No visible depths");
-  expect(exports).toBe(requests);
+  expect(exports).toBe(requests+1);
   await land.check();
   await expect.poll(async()=> (await gpuPixel(page)).slice(0,3)).toEqual(fitted[270]);
   expect(exports).toBe(requests+1);
   await expect(page.locator("#field-depth-window")).toHaveText("No visible depths");
   await context.setOffline(true);
+  await probe(256+136);
+  await expect(reading).toHaveText("≈+260 m");
+  await probe(256+135);
+  await expect(reading).toHaveText("≈+250 m");
   await fitLand.check();
   // Here the vector tile is entirely land, so the same 7,000 m cell is valid.
   await expect(ticks).toHaveText("0 – 7,000 m");
@@ -932,10 +954,10 @@ test("regional land, ocean and depths use one mask below the full basemap transi
   for(const zoom of [3.74,4.05]) {
     await go(135,zoom);
     await expect.poll(()=>gpuPixel(page)).toEqual(land);
-    await expect(page.locator("#field-chart-status")).toHaveText("Centre outside ocean mask");
+    await expect(page.locator("#field-chart-status")).toHaveText("No matching grid value at centre");
     await go(123,zoom);
     await expect.poll(()=>gpuPixel(page)).toEqual(sea);
-    await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
+    await expect(page.locator("#field-chart-status")).toHaveText("No matching grid value at centre");
     await go(114,zoom);
     await expect.poll(()=>gpuPixel(page)).toEqual(depth);
     await expect(page.locator("#field-chart-status")).toContainText("12,000 m below EGM2008");
@@ -981,7 +1003,7 @@ test.describe("device-resolution shoreline", () => {
       chartUnderTest.setPaintProperty("sea","background-color","#000000");
     },at(64.4,90.5));
     const status=page.locator("#field-chart-status");
-    await expect(status).toHaveText("No submerged grid value at centre");
+    await expect(status).toHaveText("No matching grid value at centre");
     const points=[[63.5,90.5],[64.4,90.5],[64.9,90.5],[64.45,92.5],[64.28,95.5],
       [64.55,95.5],[64.4,99.5],[65.95,99.5],[59.5,90.5]];
     const locations=points.map(([x,y])=>at(x,y));
@@ -1540,7 +1562,7 @@ test("Fit to view follows clipped wet cells during a held pan and as a late tile
   await expect(lo).toHaveValue("68.25");
   await expect(hi).toHaveValue("727.25");
   await go(longitude + 360/512);
-  await expect(page.locator("#field-sounding")).toHaveText("≈901 m");
+  await expect(page.locator("#field-sounding")).toHaveText("≈−901 m");
   await expect(label).toHaveText("68.25 – 727.25 m");
   await expect.poll(() => gpuPixel(page)).toEqual([13,35,58,255]);
   await fit.check();
@@ -1869,7 +1891,7 @@ test("a missing Genoa tile, its contours and the centre sounding recover without
     await page.waitForFunction(() => recovery.pixels?.[0] === "176,209,201" && recovery.pixels[1] !== recovery.pixels[0]);
     await expect(page.locator("#field-sounding")).toBeEmpty();
   } finally { resume.resolve(); }
-  await expect(page.locator("#field-sounding")).toHaveText(`≈${expectedDepth} m`);
+  await expect(page.locator("#field-sounding")).toHaveText(`≈−${expectedDepth} m`);
   await expect(page.locator("#field-chart-status")).toContainText("below EGM2008 at centre");
   await expect(tileStatus).toBeEmpty();
   await page.waitForFunction(() => recovery.pixels[0] !== "176,209,201" && recovery.labels.includes("500 m"));
@@ -1933,11 +1955,11 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     await expect(grid).toHaveAccessibleDescription(/ETOPO.*15″.*north–south.*more coarsely/);
     await jump(page, 13);
     await expect(grid).toHaveAccessibleDescription(/ETOPO.*Beyond mapped detail/);
-    await expect(sounding).toHaveText("≈29 m · coarse");
+    await expect(sounding).toHaveText("≈−29 m · coarse");
     await go(11.6);
     await expect(grid).toHaveText("Grid ≈10 m");
     await expect(grid).toHaveAccessibleDescription(/Monterey DEM.*⅓″/);
-    await expect(sounding).toHaveText("<1 m");
+    await expect(sounding).toHaveText("−<1 m");
     await expect(page.locator("#field-chart-status")).toContainText("<1 m below MHW");
     await checkScaleStatus(page);
     await page.evaluate(() => {
@@ -1953,7 +1975,7 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
   await go(13);
   await expect(grid).toHaveText("Grid ≈31 m");
   await expect(grid).toHaveAccessibleDescription(/Southern California v2.*1″/);
-  await expect(sounding).toHaveText("≈29 m");
+  await expect(sounding).toHaveText("≈−29 m");
   for (const width of [320, 960]) {
     await page.setViewportSize({ width, height: 700 });
     // The reticle follows CSS layout; MapLibre sizes its canvas in a ResizeObserver.
@@ -1980,31 +2002,34 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     await expect(sounding).toBeEmpty();
     await expect(sounding).toBeHidden();
     await go(11.6);
-    await expect(sounding).toHaveText("<1 m");
+    await expect(sounding).toHaveText("−<1 m");
   } finally { resume.resolve(); }
   await page.waitForFunction(() => chartUnderTest.loaded());
-  await expect(sounding).toHaveText("<1 m");
+  await expect(sounding).toHaveText("−<1 m");
   await go(14);
-  await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
+  await expect(page.locator("#field-chart-status")).toHaveText("No matching grid value at centre");
   await expect(grid).toBeHidden();
   await expect(sounding).toBeHidden();
   await expect(sounding).toBeEmpty();
   await go(13);
   await expect(grid).toHaveText("Grid ≈31 m");
   await go(7);
-  await expect(page.locator("#field-chart-status")).toHaveText("Centre outside ocean mask");
+  await expect(page.locator("#field-chart-status")).toHaveText("No matching grid value at centre");
   await expect(grid).toBeHidden();
   await expect(grid).not.toHaveAttribute("title");
   await expect(sounding).toBeHidden();
   await expect(sounding).toBeEmpty();
 });
 
-test("a held pan updates the fixed sounding across depths and clears it on land before release", async ({ page }, info) => {
+test("a held pan updates the signed crosshair across depths and onto land before release", async ({ page }, info) => {
   const sounding = page.locator("#field-sounding"), status = page.locator("#field-chart-status");
   const start = [(104.25 / 256) * 360 - 180, -2];
   const bytes = numeric(-23);
   const cells = new Float32Array(bytes, 0, 256 * 256);
-  for (let y = 0; y < 256; y++) cells.fill(-81, y * 256 + 84, (y + 1) * 256);
+  for (let y = 0; y < 256; y++) {
+    cells.fill(-81, y * 256 + 84, y * 256 + 128);
+    cells.fill(450, y * 256 + 128, (y + 1) * 256);
+  }
   const exports = [];
   await page.route("**/ImageServer/exportImage?*", async route => {
     exports.push(route.request().url());
@@ -2014,7 +2039,7 @@ test("a held pan updates the fixed sounding across depths and clears it on land 
   await mockChartSources(page, z => oceanTile(z === 7 ? 1024 : 2048));
   await open(page, 860, 540, [], []);
   await page.evaluate(center => chartUnderTest.jumpTo({ center, zoom: 8 }), start);
-  await expect(sounding).toHaveText("≈23 m");
+  await expect(sounding).toHaveText("≈−23 m");
   const url = numericTileURL(1, tileAt(...start, 8));
   const target = await sounding.boundingBox();
   const x = target.x + target.width / 2, y = target.y + target.height / 2;
@@ -2023,7 +2048,7 @@ test("a held pan updates the fixed sounding across depths and clears it on land 
   await page.mouse.down();
   try {
     await page.mouse.move(x - 70, y, { steps: 12 });
-    await expect(sounding).toHaveText("Last: ≈81 m");
+    await expect(sounding).toHaveText("Last: ≈−81 m");
     await expect(status).toContainText("81 m below EGM2008");
     await expect(page.locator(".field-grid-spacing")).toBeHidden();
     expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
@@ -2033,16 +2058,16 @@ test("a held pan updates the fixed sounding across depths and clears it on land 
     })).toEqual([x, target.y]);
     await page.screenshot({ path: info.outputPath("pan-depth.png") });
     await page.mouse.move(x - 155, y, { steps: 12 });
-    await expect(status).toContainText("Centre outside ocean mask");
-    await expect(sounding).toHaveText("—");
+    await expect(status).toContainText("450 m above EGM2008");
+    await expect(sounding).toHaveText("Last: ≈+450 m");
     await expect(page.locator("#field-reticle")).toBeVisible();
     await page.screenshot({ path: info.outputPath("pan-land.png") });
     await page.mouse.move(x - 14, y, { steps: 12 });
-    await expect(sounding).toHaveText("Last: ≈23 m");
+    await expect(sounding).toHaveText("Last: ≈−23 m");
     // Let the held drag come to rest without a fling on mouseup.
     await page.waitForTimeout(200);
   } finally { await page.mouse.up(); }
-  await expect(sounding).toHaveText("≈23 m");
+  await expect(sounding).toHaveText("≈−23 m");
   await expect(status).toContainText("23 m below EGM2008 at centre");
   await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
   expect(exports.filter(u => u === url)).toHaveLength(1);
@@ -2063,7 +2088,7 @@ test("a cold pan pause cannot put a late depth under the crosshair at a differen
   await open(page, 700, 500, [], []);
   await page.evaluate(center => chartUnderTest.jumpTo({ center, zoom: 14 }), start);
   const sounding = page.locator("#field-sounding");
-  await expect(sounding).toHaveText("≈27 m · coarse");
+  await expect(sounding).toHaveText("≈−27 m · coarse");
   await page.evaluate(edge => {
     const label = document.querySelector("#field-sounding");
     window.stalePanDepth = false;
@@ -2076,19 +2101,19 @@ test("a cold pan pause cannot put a late depth under the crosshair at a differen
   try {
     await page.mouse.move(255, 266, { steps: 10 });
     await expect.poll(() => coldRequests).toBe(1);
-    await expect(sounding).toHaveText("Last: ≈27 m · coarse");
+    await expect(sounding).toHaveText("Last: ≈−27 m · coarse");
     await page.mouse.move(365, 266, { steps: 10 });
     await page.waitForFunction(edge => chartUnderTest.getCenter().lng < edge, edge);
     gate.resolve();
     await page.waitForTimeout(300);
-    await expect(sounding).toHaveText("Last: ≈27 m · coarse");
+    await expect(sounding).toHaveText("Last: ≈−27 m · coarse");
     expect(await page.evaluate(() => window.stalePanDepth)).toBe(false);
     await page.mouse.move(255, 266, { steps: 12 });
-    await expect(sounding).toHaveText("Last: ≈910 m · coarse");
+    await expect(sounding).toHaveText("Last: ≈−910 m · coarse");
     expect(await page.evaluate(() => chartUnderTest.dragPan.isActive())).toBe(true);
     await page.waitForTimeout(200);
   } finally { gate.resolve(); await page.mouse.up(); }
-  await expect(sounding).toHaveText("≈910 m · coarse");
+  await expect(sounding).toHaveText("≈−910 m · coarse");
   expect(coldRequests).toBeLessThanOrEqual(2);
 });
 
@@ -2100,7 +2125,7 @@ test("the phone crosshair stays visible during a one-finger swipe and its inerti
   await open(page, 390, 720, [], []);
   await jump(page, 8);
   const sounding = page.locator("#field-sounding");
-  await expect(sounding).toHaveText("≈42 m");
+  await expect(sounding).toHaveText("≈−42 m");
   await page.evaluate(async () => {
     const map = chartUnderTest;
     // Keep the simulated finger speed independent of a software GPU's frame
@@ -2131,7 +2156,7 @@ test("the phone crosshair stays visible during a one-finger swipe and its inerti
   await touch("touchStart", 195);
   try {
     await touch("touchMove", 170);
-    await expect(sounding).toHaveText("Last: ≈42 m");
+    await expect(sounding).toHaveText("Last: ≈−42 m");
     // Inertia needs separate camera samples, not a burst of touch events
     // that a slower renderer can coalesce into one drag frame.
     for (const x of [140, 110, 75, 35]) {
@@ -2141,7 +2166,7 @@ test("the phone crosshair stays visible during a one-finger swipe and its inerti
     }
   } finally { await touch("touchEnd"); }
   await expect.poll(() => page.evaluate(() => glide.frames)).toBeGreaterThan(0);
-  await expect(sounding).toHaveText("≈42 m");
+  await expect(sounding).toHaveText("≈−42 m");
   expect(await page.evaluate(() => glide.hidden)).toBe(0);
 });
 
@@ -2776,6 +2801,10 @@ test("phone site flags select directly; only explicit Find opens full-screen sea
 test("world chart restores after context loss; changing account clears the detail, location and readout", async ({
   page,
 }) => {
+  await mockChartSources(page, () => []);
+  await page.route("**/ImageServer/exportImage?*", route => route.fulfill({
+    contentType: "application/octet-stream", body: Buffer.from(numeric(.4)),
+  }));
   const api = await open(
     page,
     1000,
@@ -2784,8 +2813,9 @@ test("world chart restores after context loss; changing account clears the detai
     [0],
   );
   await expect(page.locator("#field-chart-status")).toContainText(
-    "Centre outside ocean mask",
+    "<1 m above EGM2008",
   );
+  await expect(page.locator("#field-sounding")).toContainText("+<1 m");
   await expect(page.locator("#field-map .maplibregl-canvas")).toBeVisible();
   await page.evaluate(() => {
     const gl = chartUnderTest.getCanvas().getContext("webgl2");
@@ -2798,7 +2828,7 @@ test("world chart restores after context loss; changing account clears the detai
   await expect(page.locator("#field-chart-warning")).toBeVisible();
   await page.evaluate(() => lossUnderTest.restoreContext());
   await expect(page.locator("#field-chart-status")).toContainText(
-    "Centre outside ocean mask",
+    "<1 m above EGM2008",
   );
   await page.locator("#field-area").click();
   await page.locator("#field-open-detail").click();
@@ -2886,7 +2916,7 @@ test("a failed tile is not invented land or depth", async ({
     { timeout:15000 },
   );
   await expect(page.locator("#field-chart-status")).toContainText(
-    "Ocean bathymetry unavailable",
+    "Centre grid unavailable",
   );
   await page.context().setOffline(true);
   await expect(page.locator("#field-chart-warning")).toContainText("Offline");

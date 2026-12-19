@@ -53,6 +53,7 @@ function cachedCoast() {
   const catalog = bathymetryGrids.map((g,i)=>({attributes:{Name:g.name,OBJECTID:i+1,LowPS:g.arcsec/3600}}));
   // These are the previous shell's raw byte recipes, not renderer output.
   return {
+    catalog,
     urls: [vector,numericTileURL(1,{z:9,x:256,y:255})],
     entries: [
       [`catalog-v1:${noaa}:${JSON.stringify(bathymetryGrids.map(g=>[g.name,g.arcsec,g.datum]))}`, Buffer.from(JSON.stringify({features:catalog}))],
@@ -84,6 +85,8 @@ for (const upgrade of [false, true]) {
       if (!upgrade) api.session = { status: "unauthenticated", user: null, csrfToken: null };
       const coast = upgrade ? cachedCoast() : null, downloads = [];
       if (upgrade) {
+        // The opening inland centre may refresh the catalog before we visit the saved coast.
+        await page.route("**/ImageServer/query?*", r => r.fulfill({ json: { features: coast.catalog } }));
         await page.setViewportSize({width:320,height:280});
         page.on("request",r=>{if(coast.urls.includes(r.url())) downloads.push(r.url());});
         await page.goto(`${origin}/chart/README.md`);
@@ -143,7 +146,7 @@ for (const upgrade of [false, true]) {
         await page.evaluate(()=>{upgradedChart.jumpTo({zoom:9.4,center:[
           (256+128.1/256)*360/512-180, Math.atan(Math.sinh(Math.PI*(1-2*255.5/512)))*180/Math.PI,
         ]});});
-        await expect(page.locator("#field-chart-status")).toHaveText("No submerged grid value at centre");
+        await expect(page.locator("#field-chart-status")).toHaveText("No matching grid value at centre");
         await expect.poll(()=>page.evaluate(()=>new Promise(resolve=>{
           upgradedChart.once("render",()=>{
             const gl=upgradedChart.getCanvas().getContext("webgl2"), rgba=new Uint8Array(4);
@@ -152,6 +155,10 @@ for (const upgrade of [false, true]) {
           });
           upgradedChart.triggerRepaint();
         }))).toEqual([225,239,218,255]); // painted from the adjacent cached 37 m cell
+        await page.evaluate(()=>{upgradedChart.panBy([20,0],{animate:false});});
+        await expect(page.locator("#field-sounding")).toHaveText("≈+2 m");
+        await page.evaluate(()=>{upgradedChart.panBy([-40,0],{animate:false});});
+        await expect(page.locator("#field-sounding")).toHaveText("≈−37 m");
         expect(downloads).toEqual([]);
         await page.locator("#field-settings").click();
         await page.locator("#field-go-maintenance").click();

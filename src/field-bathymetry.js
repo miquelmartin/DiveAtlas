@@ -513,8 +513,8 @@ const catalogKey = `catalog-v1:${NOAA}:${JSON.stringify(bathymetryGrids.map(g =>
 let nextProvider = 0;
 
 /** URL requests contain only fixed catalog criteria or canonical XYZ tile footprints.
- * sample() returns {state, depth?, source?, datum?, resolution?, nativeZoom?, beyondDisplay?}.
- * depth is positive metres below the named datum, not a sounding or a dive depth.
+ * sample() reports a positive depth below the named datum or, with includeLand,
+ * a non-negative elevation on dry land. Neither is a surveyed sounding.
  */
 export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
   const schema = `atlasbathy${++nextProvider}`,
@@ -698,7 +698,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
         paint: { "raster-resampling": "nearest", "raster-fade-duration": 0 },
       },
     ],
-    async sample({ lng, lat }, zoom, { ocean, signal, memoryOnly = false } = {}) {
+    async sample({ lng, lat }, zoom, { ocean, signal, memoryOnly = false, includeLand = false } = {}) {
       if (ocean === false) return { state: "not-ocean" };
       if (
         destroyed ||
@@ -714,9 +714,12 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
         point = [lon, lat, lon, lat];
       try {
         const mask = await maskFor(t, signal, memoryOnly),
-          m = parentTile(t, MASK_MAX_Z);
-        if (!isOcean(mask, (m.dx + t.u) / m.scale, (m.dy + t.v) / m.scale))
-          return { state: "not-ocean" };
+          m = parentTile(t, MASK_MAX_Z),
+          u = (m.dx + t.u) / m.scale, v = (m.dy + t.v) / m.scale;
+        const atSea = isOcean(mask, u, v);
+        if (!atSea && !includeLand) return { state: "not-ocean" };
+        if (mask.inland && isOcean(mask.lakes ??= polygons(mask.inland), u, v))
+          return { state: "inland-water" };
         const grids = bathymetryGrids
           .filter((g) => z >= g.minZoom && overlaps(point, g.bounds))
           .reverse();
@@ -732,11 +735,12 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
           );
           const h = elevation(data, row * SIZE + col);
           if (!Number.isFinite(h)) continue;
-          if (h >= 0) break;
+          // A valid cell on the wrong side of the shoreline is not a hole.
+          // Do not substitute a coarser grid or the renderer's coastal tint.
+          if ((h < 0) !== atSea) break;
           const spacing = g.arcsec === 1 / 3 ? "⅓" : String(g.arcsec);
           return {
-            state: "depth",
-            depth: -h,
+            ...(atSea ? { state: "depth", depth: -h } : { state: "elevation", elevation: h }),
             source: g.source,
             datum: g.datum,
             resolution: `${spacing}″ grid`,
