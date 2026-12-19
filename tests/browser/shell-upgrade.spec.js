@@ -124,14 +124,14 @@ for (const upgrade of [false, true]) {
       if (!upgrade) expect(requests.some(p => p.startsWith("/chart/"))).toBe(false);
       expect(assets).toContain("/src/public-chart-cache.js");
       expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js",
-        "/src/field-contour-worker.js", "/src/field-chart-tiles.js"]));
+        "/src/field-contour-worker.js", "/src/field-chart-tiles.js", "/src/field-ferries.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       await expect(page.locator("#field-access, #field-centres, a[href*='dive-facilities']")).toHaveCount(0);
       if (upgrade) {
         await page.waitForFunction(()=>window.upgradedChart?.getLayer("field-bathymetry"));
         await page.getByRole("button",{name:"Layers",exact:true}).click();
-        for (const name of ["Wrecks", "Undersea landmarks", "Roads", "Rivers", "Land elevation", "Contour lines"])
+        for (const name of ["Wrecks", "Undersea landmarks", "Roads", "Rivers", "Land elevation", "Contour lines", "Ferry routes"])
           await expect(page.getByRole("switch", { name, exact: true })).toBeVisible();
         const fit=page.getByRole("switch",{name:"Fit to view",exact:true});
         await expect(fit).not.toBeChecked();
@@ -176,6 +176,7 @@ for (const upgrade of [false, true]) {
       await expect(page.locator("#field-map canvas")).toHaveCount(0);
       await expect(page.locator("#field-layers")).toBeHidden();
       expect(requests.some(p => p.startsWith("/chart/wreck-dives/"))).toBe(false);
+      expect(requests.some(p => p.startsWith("/chart/ferry-routes/"))).toBe(false);
       expect(requests.some(p => p.startsWith("/chart/dive-facilities/"))).toBe(false);
       expect(requests).not.toContain("/chart/undersea-landmarks.json");
       expect(requests.some(p => p.startsWith("/chart/obstructions/"))).toBe(false);

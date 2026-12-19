@@ -18,6 +18,14 @@ IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.g
 
 Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line) or z2 (400 km). Other ridges and broad features enter at z4, seamounts and canyons at z6, smaller features at z7. MapLibre suppresses colliding names, including conflicts with basemap place labels. Only the switch requests the worldwide file, from DiveAtlas; it is not precached with the shell and does not require the Gazetteer service at runtime.
 
+### Optional ferry routes
+
+Worldwide ways tagged `route=ferry`, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived database is available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/): credit the contributors and share adapted databases under the same terms. Download [index.json](ferry-routes/v1-20261219/index.json) and each `<cell>.json` beside it for the keys in `cells`. Each row is `[path ID, [[longitude, latitude], …]]`; keep each ID once. Complete paths are repeated in the 5° cells touched by their segment bounds. The chart requests only visible indexed cells, from zoom 6, via the public chart cache.
+
+The 2026-12-19T16:03:39Z snapshot contains 31,248 ways and 541,751 unique undirected segments. Ways may be parts of several routes. Relation-only geometry without the way tag is omitted; separate near-parallel paths are not merged. These are not sailing directions, schedules or live traffic.
+
+To rebuild, save the JSON result of `[out:json][timeout:180][date:"2026-12-19T16:03:39Z"];way["route"="ferry"];out skel geom;` from [Overpass](https://overpass-api.de/api/interpreter) to `ferries.json`, then run `node scripts/build-ferry-routes.mjs ferries.json chart/ferry-routes/<new-edition>`. For a refresh omit the date, review the totals, and update `FERRY_EDITION`, credits and shell version together. Clients never query Overpass.
+
 ### Optional wrecks
 
 The [v13 discovery catalogue](wreck-dives/v13-20261215/credits.html) has **81,532 mapped records**. The open database (ODbL) and the separate MaSS adaptation (CC BY-SA 4.0) have independent downloads, indexes, point tiles and summaries. Only the renderer groups them together. Below zoom 8 it loads summary tiles; singleton cells keep the wreck and its sources. From zoom 8 it uses 1° detail tiles and groups overlapping symbols across tile boundaries. Groups anchor on published points. Neither logbook flags nor records without a public location contribute. Visited tiles use the public chart cache; the complete downloads are never required to pan or reload offline.

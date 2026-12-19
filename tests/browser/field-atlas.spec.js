@@ -109,6 +109,47 @@ async function gpuPixel(page) {
   );
 }
 
+test.describe("Regional crossings", () => {
+  // Preserve the instrumented chart module across reload; use only the public tile cache.
+  test.use({ serviceWorkers: "block" });
+  test("Ferry routes loads only visible crossings, independently and from cache offline", async ({ page, context }) => {
+    const requests = [];
+    page.on("request", r => { if (r.url().includes("/chart/ferry-routes/")) requests.push(r.url()); });
+    await open(page, 1100, 740, [["Port", 2.17, 41.38]], [0]);
+    const go = (center, zoom) => page.evaluate(camera => { chartUnderTest.jumpTo(camera); }, {center,zoom});
+    const visible = () => page.evaluate(() => !!chartUnderTest.getLayer("ferry-routes") &&
+      chartUnderTest.queryRenderedFeatures({ layers: ["ferry-routes"] }).length > 0);
+    const toggle = page.getByRole("switch", { name: "Ferry routes" });
+    await go([2.17,41.38], 7.88);
+    await page.locator("#field-layers").click();
+    await expect(toggle).not.toBeChecked();
+    await go([0,0], 3);
+    await toggle.check();
+    await expect(page.locator("#field-ferries-hint")).toBeVisible();
+    expect(requests).toEqual([]);
+    await go([2.17,41.38], 7.88);
+    await expect.poll(visible).toBe(true);
+    expect(requests.map(url => url.split("/").pop())).toEqual(["index.json","36_26.json"]);
+    await page.locator("#field-rivers").uncheck();
+    await page.locator("#field-terrain").check();
+    await go([2.18,41.36], 11);
+    await expect.poll(visible).toBe(true);
+    await go([151.21,-33.86], 10);
+    await expect.poll(visible).toBe(true);
+    await page.reload();
+    await page.waitForFunction(() => window.chartUnderTest?.getLayer("field-bathymetry"), null, { timeout: 10000 });
+    await page.locator("#field-layers").click();
+    await expect(toggle).toBeChecked();
+    await context.setOffline(true);
+    await go([2.17,41.38], 7.88);
+    await expect.poll(visible).toBe(true);
+    await toggle.uncheck();
+    await expect.poll(visible).toBe(false);
+    await expect(page.locator("#field-rivers")).not.toBeChecked();
+    await expect(page.locator("#field-terrain")).toBeChecked();
+  });
+});
+
 test("Undersea landmarks loads only on demand and reveals actual Gazetteer labels by scale", async ({ page }) => {
   const requests = [];
   page.on("request", r => {

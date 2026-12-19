@@ -11,6 +11,7 @@ import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
+import { ferryLayer } from "./field-ferries.js";
 import { publicChartCache } from "./public-chart-cache.js";
 
 const sea = "#b0d1c9",
@@ -491,8 +492,13 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     reticle = document.getElementById("field-reticle"),
     sounding = document.getElementById("field-sounding");
   const landmarks = document.getElementById("field-landmarks");
-  let wreckDivesFailed = false;
-  const updateWreckDives = wreckDiveLayer(map, labelFont, () => ready && !lost && !deferDetail, value => {
+  const detailReady = () => ready && !lost && !deferDetail;
+  let wreckDivesFailed = false, ferriesFailed = false;
+  const updateFerries = ferryLayer(map, detailReady, value => {
+    ferriesFailed = value;
+    updateStatus();
+  });
+  const updateWreckDives = wreckDiveLayer(map, labelFont, detailReady, value => {
     wreckDivesFailed = value;
     updateStatus();
   });
@@ -535,6 +541,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (failedWorld) warnings.push("World overview unavailable");
     if (!navigator.onLine) warnings.push("Offline · saved map tiles only");
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
+    if (ferriesFailed) warnings.push("Some ferry routes unavailable · switch off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (
@@ -640,6 +647,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   function update(keepPanReading = false) {
     if (!ready || lost) return;
     updateWreckDives();
+    updateFerries();
     const showOcean = !deferDetail;
     const visible = showOcean && map.getZoom() >= 4;
     if (visible !== detailVisible) {
@@ -715,6 +723,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
     updateWreckDives();
+    updateFerries();
     panning = false;
     cancelReading();
     clearReading();
