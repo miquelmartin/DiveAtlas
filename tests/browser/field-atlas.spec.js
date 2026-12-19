@@ -1165,9 +1165,12 @@ test("the moving world chart paints newly arrived depths without waiting for rel
     });
     const band=page.locator("#field-depth-window");
     await expect(band).toHaveText("120 m");
-    await page.mouse.move(72,158);
+    // At this height the notice can wrap on Linux and the GPS toolbar
+    // spans two columns. Start below the notice and finish left of the tools.
+    expect(await page.evaluate(()=>document.elementFromPoint(72,195)?.tagName)).toBe("CANVAS");
+    await page.mouse.move(72,195);
     await page.mouse.down();
-    await page.mouse.move(303,158,{steps:5});
+    await page.mouse.move(285,195,{steps:5});
     await page.waitForFunction(()=>chartUnderTest.getCenter().lng<0 && chartUnderTest.dragPan.isActive());
     late.resolve();
     await expect(band).toHaveText("120 – 900 m");
