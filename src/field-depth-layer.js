@@ -271,7 +271,7 @@ function depthProgram(gl, terrain) {
         // Equal heights and depths meet in the same pale shade. Trace only
         // the ocean edge, never a tile boundary or the inland water mask.
         if (terrain && sharedScale && pass == 0 && textureSize(shoreline,0).x > 1) {
-          float radius = ${ordinaryContourWidth} * 1.5 * shoreMap.x/(256.*cssScale);
+          float radius = ${ordinaryContourWidth} * .5 * shoreMap.x/(256.*cssScale);
           float lo = wet, hi = wet;
           const vec2 rays[4] = vec2[4](vec2(1,0),vec2(0,1),vec2(.707107),vec2(.707107,-.707107));
           for (int i=0;i<4;i++) {
@@ -280,7 +280,7 @@ function depthProgram(gl, terrain) {
             lo = min(lo,min(a,b));
             hi = max(hi,max(a,b));
           }
-          float alpha = (hi-lo) * .76;
+          float alpha = (hi-lo) * .32;
           if (alpha > 0.) {
             colour = vec4((vec3(33.,84.,97.)/255.)*alpha,alpha);
             return;
