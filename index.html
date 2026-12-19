@@ -214,24 +214,22 @@
             <div class="field-layers">
               <button type="button" id="field-layers" aria-expanded="false" aria-controls="field-layer-options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5Zm0 4 9 5 9-5m-18 4 9 5 9-5"/></svg>Layers</button>
               <div id="field-layer-options" role="group" aria-labelledby="field-layers" hidden>
-                <div class="field-band-heading"><strong>Depth colours</strong><span id="field-depth-window"></span></div>
-                <div id="field-depth-band">
-                  <input id="field-shallow" type="range" min="0" max="12000" step="any" value="0" aria-label="Shallow colour limit" aria-describedby="field-depth-hint" autocomplete="off">
-                  <input id="field-deep" type="range" min="0" max="12000" step="any" value="12000" aria-label="Deep colour limit" aria-describedby="field-depth-hint" autocomplete="off">
-                </div>
-                <small class="visually-hidden" id="field-depth-hint">Fit to view uses the shallowest and deepest visible water for the map colours. The handles stay locked at the rail ends while on. Turn it off to adjust the current limits.</small>
-                <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
-                <hr>
+                <template id="field-colour-scale">
+                  <div class="field-band-heading"><strong></strong><span></span></div>
+                  <div class="field-band">
+                    <input type="range" min="0" step="any" autocomplete="off">
+                    <input type="range" min="0" step="any" autocomplete="off">
+                  </div>
+                </template>
                 <label>Land elevation<input id="field-terrain" type="checkbox" role="switch" aria-controls="field-terrain-options" aria-describedby="field-terrain-hint" autocomplete="off"></label>
                 <div id="field-terrain-options" hidden>
-                  <div id="field-terrain-key"></div>
-                  <label>Fit land to view<input id="field-fit-terrain" type="checkbox" role="switch" aria-controls="field-terrain-key" aria-describedby="field-terrain-fit-hint field-terrain-key" autocomplete="off"></label>
-                  <small class="visually-hidden" id="field-terrain-fit-hint">Use the lowest and highest visible land elevations for the colours. Turn off to restore the fixed scale.</small>
+                  <label>Use sea colours<input id="field-sea-colours" type="checkbox" role="switch" aria-describedby="field-shared-hint" autocomplete="off"></label>
+                  <div id="field-terrain-scale">
+                    <label>Fit land to view<input id="field-fit-terrain" type="checkbox" role="switch" aria-controls="field-terrain-band" aria-describedby="field-terrain-fit-hint" autocomplete="off"></label>
+                    <small id="field-terrain-fit-hint" hidden>Fit to visible land elevations. Turn off to adjust the current limits.</small>
+                  </div>
                 </div>
                 <small class="visually-hidden" id="field-terrain-hint">Metres above the grid datum. Contour lines also show elevation with a plus sign.</small>
-                <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
-                <label>Highest &amp; lowest<input id="field-extrema" type="checkbox" role="switch" aria-describedby="field-extrema-hint" autocomplete="off"></label>
-                <small id="field-extrema-hint" hidden>Visible land and seabed samples, in metres.</small>
                 <label>Mountain names<input id="field-mountains" type="checkbox" role="switch" aria-describedby="field-mountains-hint" autocomplete="off"></label>
                 <small id="field-mountains-hint" hidden>Regional summits from zoom 6, more names from zoom 10.</small>
                 <label>Roads<input id="field-roads" type="checkbox" role="switch" aria-describedby="field-roads-hint" autocomplete="off" checked></label>
@@ -240,9 +238,22 @@
                 <small id="field-rivers-hint" hidden>Zoom in for smaller waterways. Lines appear from zoom 9.</small>
                 <label>Ferry routes<input id="field-ferries" type="checkbox" role="switch" aria-describedby="field-ferries-hint" autocomplete="off"></label>
                 <small id="field-ferries-hint" hidden>Mapped crossings appear from zoom 6. Not live traffic.</small>
+                <hr>
+                <div id="field-depth-scale">
+                  <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
+                  <small id="field-depth-hint" hidden>Fit to visible water depths. Turn off to adjust the current limits.</small>
+                </div>
                 <label>Undersea landmarks<input id="field-landmarks" type="checkbox" role="switch" autocomplete="off"></label>
                 <label>Wrecks<input id="field-wreck-dives" type="checkbox" role="switch" aria-describedby="field-wreck-hint" autocomplete="off"></label>
                 <small class="visually-hidden" id="field-wreck-hint">Numbers count nearby mapped wrecks, not dives. Select a group to inspect it or zoom in. A pin does not imply diving access.</small>
+                <hr>
+                <div id="field-shared-scale" hidden>
+                  <label>Fit colours to view<input id="field-fit-shared" type="checkbox" role="switch" aria-controls="field-shared-band" aria-describedby="field-shared-hint" autocomplete="off"></label>
+                  <small id="field-shared-hint" hidden>Equal heights and depths use the same colour. Fit from sea level to the greatest visible height or depth. Turn off to adjust the limits.</small>
+                </div>
+                <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
+                <label>Highest &amp; lowest<input id="field-extrema" type="checkbox" role="switch" aria-describedby="field-extrema-hint" autocomplete="off"></label>
+                <small id="field-extrema-hint" hidden>Visible land and seabed samples, in metres.</small>
               </div>
             </div>
           </div>
@@ -411,7 +422,7 @@
       <div id="field-about-page" hidden>
         <section><h3>At map centre</h3><p id="field-chart-status">No centre reading yet.</p></section>
         <section><h3>Map layers</h3>
-          <p><strong>Land elevation</strong> colours land in metres above the grid datum. Each fit switch adjusts only its own colours. Contour labels with a + show elevation; unsigned labels show depth.</p>
+          <p><strong>Land elevation</strong> colours land in metres above the grid datum. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Use sea colours</strong> gives equal heights and depths the same shade. Its single fit runs from sea level to the greatest visible height or depth. Contour labels with a + show elevation; unsigned labels show depth.</p>
           <p><strong>Highest &amp; lowest</strong> marks the highest and lowest visible NOAA grid samples across land and seabed, even with land colours off. Signed metres are rounded. Zoom, missing tiles and different local datums can affect the result. A flat view has one marker; a view without samples has none.</p>
           <p><strong>Roads</strong> remembers separate settings with land elevation on and off. <strong>Rivers</strong> shows mapped river areas. Zoom in for smaller waterways: lines appear from zoom 9.</p>
         </section>

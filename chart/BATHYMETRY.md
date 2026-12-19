@@ -34,7 +34,7 @@ lightest colour; deeper water keeps the darkest. Neither mode changes the
 centre depth, grid spacing, land mask, or source data.
 
 **Layers → Land elevation** is off by default. It colours valid non-negative
-heights outside both Shortbread `ocean` and `water_polygons` on a fixed scale
+heights outside both Shortbread `ocean` and `water_polygons`, initially
 from 0 to 5,000+ metres above each source's datum. Below-datum land, gaps and
 cells where the grid and shoreline disagree get no terrain tint. Water
 features omitted or simplified by the basemap at a given zoom cannot be
@@ -56,8 +56,17 @@ the same native cell may be repeated when the display grid is enlarged.
 valid visible land cells to the ends of the same palette, with equal elevation
 steps between colours. The key follows the viewport as it moves and tiles
 arrive. A flat view shows one colour and height; a view without valid land
-shows no elevation range. Switching fit off restores the fixed scale. Neither
-fit changes contour levels, source resolution or the other surface's colours.
+shows no elevation range. As with depth, switching fit off unlocks the current
+limits for dragging or keyboard adjustment. Until first fitted, the terrain
+scale retains its closer lowland colour stops. Neither independent fit changes
+contour levels, source resolution or the other surface's colours.
+
+**Use sea colours** temporarily replaces both controls with a single scale
+(initially 0–12,000 m) for absolute metres from each grid's zero. **Fit colours
+to view** anchors the light end at zero and follows the largest valid visible
+height or depth, even with only one surface present. Turning fit off keeps
+those limits for adjustment. Turning off shared colours or land restores the
+independent settings. No additional grid requests are needed.
 
 While panning the world overview (XYZ 0–1), the chart can reuse a full-density
 image of each visible depth tile, including its shore mask, contours and metre

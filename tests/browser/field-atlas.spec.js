@@ -265,7 +265,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
   async function checkRestored(page) {
     await menu(page);
     await expect(toggle(page, "Land elevation")).toBeChecked();
-    await expect(page.locator("#field-terrain-key")).toBeVisible();
+    await expect(page.locator("#field-terrain-window")).toBeVisible();
     await expect(toggle(page, "Fit land to view")).not.toBeChecked();
     await expect(toggle(page, "Contour lines")).toBeChecked();
     await expect(toggle(page, "Highest & lowest")).toBeChecked();
@@ -380,6 +380,7 @@ for (const width of [960, 375]) {
     }
     await overlapsAndWins(layers);
     await layers.click();
+    await contours.scrollIntoViewIfNeeded();
     await overlapsAndWins(contours);
     await contours.click();
     await expect(contours).toBeChecked();
@@ -463,6 +464,10 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(toggle).not.toBeChecked();
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
+  for (const id of ["terrain", "mountains", "roads", "rivers", "ferries"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.locator(`#field-${id}`)).toBeFocused();
+  }
   await page.keyboard.press("Tab");
   await expect(lo).toBeFocused();
   const set = (slider,value) => slider.evaluate((el,v) => {
@@ -733,7 +738,7 @@ test("Land elevation shares cached grids and contour control without changing ma
   await page.locator("#field-layers").click();
   const land = page.getByRole("switch",{name:"Land elevation"}), lines = page.getByRole("switch",{name:"Contour lines"});
   await expect(land).not.toBeChecked();
-  await expect(page.locator("#field-terrain-key")).toBeHidden();
+  await expect(page.locator("#field-terrain-window")).toBeHidden();
   await page.locator("#field-fit-depths").check();
   const range = await page.locator("#field-depth-window").textContent();
   const row = () => page.evaluate(origin=>new Promise(resolve=>{
@@ -747,7 +752,7 @@ test("Land elevation shares cached grids and contour control without changing ma
   }),at(0));
   const plain = await row(), requests = exports;
   await land.check();
-  await expect(page.locator("#field-terrain-key")).toContainText("5,000+");
+  await expect(page.locator("#field-terrain-window")).toHaveText("0 – 5,000 m");
   const coloured = await row();
   expect(coloured[90]).toEqual([193,209,150]); // zero elevation on an island
   expect(coloured[270]).toEqual([157,181,125]);
@@ -756,20 +761,47 @@ test("Land elevation shares cached grids and contour control without changing ma
   const fitLand = page.getByRole("switch",{name:"Fit land to view"});
   await fitLand.check();
   // The clipped left tile also contributes five visible columns at 1,410–1,450 m.
-  const ticks = page.locator("#field-terrain-key span");
-  await expect(ticks).toHaveText(["0 m","1,450 m"]);
+  const ticks = page.locator("#field-terrain-window");
+  await expect(ticks).toHaveText("0 – 1,450 m");
   const fitted = await row();
   expect(fitted[270]).not.toEqual(coloured[270]);
   expect(fitted.slice(0,80)).toEqual(coloured.slice(0,80));
   await expect(page.locator("#field-depth-window")).toHaveText(range);
   await page.locator("#field-fit-depths").uncheck();
-  await expect(ticks).toHaveText(["0 m","1,450 m"]);
+  await expect(ticks).toHaveText("0 – 1,450 m");
   expect((await row())[270]).toEqual(fitted[270]);
   await page.locator("#field-fit-depths").check();
   await fitLand.uncheck();
-  expect(await row()).toEqual(coloured);
+  expect(await row()).toEqual(fitted);
+  const high = page.getByRole("slider",{name:"High land colour limit"});
+  await high.press("ArrowLeft");
+  await expect(ticks).toHaveText("0 – 1,449 m");
+  await high.press("ArrowRight");
+  const sea = page.getByRole("switch",{name:"Use sea colours"});
+  await sea.check();
+  await expect(page.locator("#field-fit-depths")).toBeDisabled();
+  await expect(page.locator("#field-fit-terrain")).toBeDisabled();
+  await expect(page.getByRole("slider")).toHaveCount(2);
+  await expect(page.locator("#field-shared-window")).toHaveText("0 – 12,000 m");
+  const shared = await row();
+  expect(shared[270]).toEqual(shared[48]); // +250 m and -250 m
+  expect(shared[270]).not.toEqual(fitted[270]);
+  const fitBoth = page.getByRole("switch",{name:"Fit colours to view"});
+  await fitBoth.check();
+  await expect(page.locator("#field-shared-window")).toHaveText("0 – 1,450 m");
+  const scaled = await row();
+  expect(scaled[270]).toEqual(scaled[48]);
+  expect(scaled[270]).not.toEqual(shared[270]);
+  await land.uncheck();
+  await expect(page.locator("#field-fit-depths")).toBeChecked();
+  await expect(page.locator("#field-depth-window")).toHaveText(range);
+  await land.check();
+  await expect(fitBoth).toBeChecked();
+  await sea.uncheck();
+  await expect(fitLand).not.toBeChecked();
+  expect(await row()).toEqual(fitted);
   await lines.check();
-  await expect.poll(async()=> (await row()).slice(266,276)).not.toEqual(coloured.slice(266,276));
+  await expect.poll(async()=> (await row()).slice(266,276)).not.toEqual(fitted.slice(266,276));
   const both = await row();
   expect(both.slice(144,150)).not.toEqual(plain.slice(144,150));
   await land.uncheck();
@@ -786,18 +818,57 @@ test("Land elevation shares cached grids and contour control without changing ma
   await expect(page.locator("#field-depth-window")).toHaveText("No visible depths");
   expect(exports).toBe(requests);
   await land.check();
-  await expect.poll(async()=> (await gpuPixel(page)).slice(0,3)).toEqual([157,181,125]);
+  await expect.poll(async()=> (await gpuPixel(page)).slice(0,3)).toEqual(fitted[270]);
   expect(exports).toBe(requests+1);
   await expect(page.locator("#field-depth-window")).toHaveText("No visible depths");
   await context.setOffline(true);
   await fitLand.check();
   // Here the vector tile is entirely land, so the same 7,000 m cell is valid.
-  await expect(ticks).toHaveText(["0 m","7,000 m"]);
+  await expect(ticks).toHaveText("0 – 7,000 m");
+  await sea.check();
+  await expect(page.locator("#field-shared-window")).toHaveText("0 – 7,000 m");
+  await sea.uncheck();
+  const inland = await gpuPixel(page);
   await fitLand.uncheck();
   await land.uncheck();
   await expect.poll(async()=> (await gpuPixel(page)).slice(0,3)).toEqual([238,230,205]);
   await land.check();
-  await expect.poll(async()=> (await gpuPixel(page)).slice(0,3)).toEqual([157,181,125]);
+  await expect.poll(()=>gpuPixel(page)).toEqual(inland);
+});
+
+test("shared sea colours remember the palette, not the fit, and follow a single surface or no samples", async ({page}) => {
+  await mockChartSources(page, z => z===9 ? oceanTile() : new Uint8Array());
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({
+    contentType:"application/octet-stream",body:Buffer.from(numeric(-750)),
+  }));
+  await open(page,390,844,[],[]);
+  await page.locator("#field-layers").click();
+  await page.locator("#field-terrain").check();
+  const sea = page.locator("#field-sea-colours");
+  await expect(sea).not.toBeChecked();
+  await sea.check();
+  const fit = page.getByRole("switch",{name:"Fit colours to view"});
+  await fit.check();
+  const camera = z => page.evaluate(zoom=>{chartUnderTest.jumpTo({center:[0,0],zoom});},z);
+  await camera(9);
+  const output = page.locator("#field-shared-window");
+  await expect(output).toHaveText("0 – 750 m");
+  await camera(10);
+  await expect(output).toHaveText("No visible samples");
+  await page.reload();
+  await page.locator("#field-layers").click();
+  await expect(sea).toBeChecked();
+  await expect(fit).not.toBeChecked();
+  await expect(output).toHaveText("0 – 12,000 m");
+  await expect(page.getByRole("switch",{name:/^Fit/})).toHaveCount(1);
+  await sea.uncheck();
+  await expect(page.getByRole("slider")).toHaveCount(4);
+  const rails = page.locator(".field-band:visible");
+  const [land, depth] = await rails.evaluateAll(elements=>elements.map(el=>{
+    const {width,height}=el.getBoundingClientRect();
+    return [width,height,getComputedStyle(el.firstElementChild,"::-webkit-slider-thumb").width];
+  }));
+  expect(land).toEqual(depth);
 });
 
 test("regional land, ocean and depths use one mask below the full basemap transition", async ({page,context}) => {
@@ -1010,10 +1081,10 @@ test("a held world pan reuses contour drawing across the wrap and honours live s
   await page.locator("#field-terrain").evaluate(el=>el.click());
   const terrain=await frame();
   await page.locator("#field-fit-terrain").evaluate(el=>el.click());
-  await expect(page.locator("#field-terrain-key")).toHaveText("750 m");
+  await expect(page.locator("#field-terrain-window")).toHaveText("750 m");
   const fitted=await frame();
   await page.locator("#field-fit-terrain").evaluate(el=>el.click());
-  expect((await frame()).pixels).toBe(terrain.pixels);
+  expect((await frame()).pixels).toBe(fitted.pixels);
   await page.locator("#field-terrain").evaluate(el=>el.click());
   expect((await frame()).pixels).toBe(plain.pixels);
   await limit(2200);
@@ -1336,7 +1407,7 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   await open(page,320,480,[],[]);
   await page.waitForFunction(()=>window.chartUnderTest?.loaded());
   const go = (lng,zoom=9) => page.evaluate(([lng,zoom])=>{chartUnderTest.jumpTo({center:[lng,0],zoom});},[lng,zoom]);
-  const key = page.locator("#field-terrain-key"), ticks = key.locator("span");
+  const key = page.locator("#field-terrain-window");
   await go(longitude);
   await page.locator("#field-layers").click();
   const markers = page.locator(".field-extreme:visible b");
@@ -1346,22 +1417,22 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   const fit = page.getByRole("switch",{name:"Fit land to view"});
   try {
     await fit.check();
-    await expect(ticks).toHaveText(["68.25 m","227.25 m"]);
+    await expect(key).toHaveText("68.25 – 227.25 m");
   } finally { late.resolve(); }
-  await expect(ticks).toHaveText(["68.25 m","727.25 m"]);
+  await expect(key).toHaveText("68.25 – 727.25 m");
   await expect(markers).toHaveText(["+727","+68"]);
   await page.keyboard.press("Escape");
   await page.mouse.move(240,190);
   await page.mouse.down();
   try {
     await page.mouse.move(200,190,{steps:8});
-    await expect(ticks).toHaveText(["88.25 m","747.25 m"]);
+    await expect(key).toHaveText("88.25 – 747.25 m");
     expect(await page.evaluate(()=>chartUnderTest.dragPan.isActive())).toBe(true);
     await page.evaluate(()=>{window.dragSettled=chartUnderTest.once("moveend").then(()=>{});});
   } finally { await page.mouse.up(); }
   await page.evaluate(()=>window.dragSettled);
   await go(longitude,10);
-  await expect(ticks).toHaveText(["108.25 m","687.25 m"]);
+  await expect(key).toHaveText("108.25 – 687.25 m");
   await go(longitude + 360/512);
   await expect(key).toHaveText("900.5 m");
   await expect(markers).toHaveText(["+901"]);
@@ -1371,13 +1442,14 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   await expect(markers).toHaveCount(0);
   await go(180);
   // Only columns 176–255 of x511 and 0–79 of x0 are visible across the wrap.
-  await expect(ticks).toHaveText(["176 m","579 m"]);
+  await expect(key).toHaveText("176 – 579 m");
   await expect(markers).toHaveText(["+579","+176"]);
   await go(longitude);
-  await expect(ticks).toHaveText(["68.25 m","727.25 m"]);
+  await expect(key).toHaveText("68.25 – 727.25 m");
   await page.locator("#field-layers").click();
   await fit.uncheck();
-  await expect(key).toContainText("5,000+");
+  await expect(key).toHaveText("68.25 – 727.25 m");
+  await expect(page.getByRole("slider",{name:"Low land colour limit"})).toHaveValue("68.25");
 });
 
 test("Fit to view follows clipped wet cells during a held pan and as a late tile arrives", async ({ page }) => {
@@ -1567,7 +1639,8 @@ test("My location takes one fix per tap, anchors a single dot and leaves Fit ind
   await locate.click();
   await expect(dot).toHaveCount(1);
   await expect(centre).toBeVisible();
-  await expect(centre).toHaveCSS("fill", "rgb(20, 105, 212)");
+  await expect(centre).toHaveCSS("fill", await page.locator("#field-fit").evaluate(el=>getComputedStyle(el).color));
+  await expect(dot).toHaveCSS("background-color", "rgb(24, 119, 242)");
   expect(await camera(page)).toEqual([-15, 28, 6]);
   await expect(dot).toHaveCSS("pointer-events", "none");
   await expect(dot).toHaveAttribute("aria-hidden", "true");

@@ -183,6 +183,7 @@ function depthProgram(gl, terrain) {
       uniform vec3 colours[${depthColours.length}];
       const bool terrain = ${terrain};
       uniform vec2 heights;
+      uniform bool sharedScale, linearLand;
       uniform vec4 ramp[${terrainStops.length}];
       in vec2 uv;
       in vec2 offset;
@@ -200,12 +201,14 @@ function depthProgram(gl, terrain) {
         return mix(colours[i], colours[min(i+1, ${depthColours.length - 1})], fract(pos));
       }
       vec3 ground(float height) {
-        if (heights.x >= 0.) {
-          if (heights.x == heights.y) return ramp[0].yzw;
-          float t = clamp((height-heights.x)/(heights.y-heights.x),0.,1.) * float(${terrainStops.length-1});
+        if (sharedScale) return water(height);
+        float ratio = heights.y > heights.x ? clamp((height-heights.x)/(heights.y-heights.x),0.,1.) : float(height > heights.y);
+        if (linearLand) {
+          float t = ratio * float(${terrainStops.length-1});
           int i = int(t);
           return mix(ramp[i].yzw,ramp[min(i+1,${terrainStops.length-1})].yzw,fract(t));
         }
+        height = ratio * ramp[${terrainStops.length-1}].x;
         vec4 a = ramp[0];
         for (int i=1; i<${terrainStops.length}; i++) {
           vec4 b = ramp[i];
@@ -289,12 +292,12 @@ function depthProgram(gl, terrain) {
           float u = clamp(dot(offset,delta)/max(dot(delta,delta),1e-14),0.,1.);
           float distance = length(offset-u*delta);
           float alpha = clamp(.5+(stroke.y*.5-distance)/pixel,0.,1.) * wet * ringOpacity(stroke.w,stroke.y);
-          if (land) {
+          if (land && !sharedScale) {
             vec3 line = mix(ground(-1.-depth),vec3(.32,.20,.12),.42);
             colour = vec4(line*alpha,alpha);
             return;
           }
-          vec3 fill = water(depth);
+          vec3 fill = water(land ? -1.-depth : depth);
           // Choose the lighter or darker contour ink by post-blend contrast
           // against this fragment's current depth fill. In near ties, anchor to
           // the contour sample's own fill luma so neighbouring middle tones
@@ -304,7 +307,7 @@ function depthProgram(gl, terrain) {
           const float baseOpacity = .30;
           float darkContrast = abs(dot(mix(fill,darkInk,baseOpacity)-fill,luma));
           float lightContrast = abs(dot(mix(fill,lightInk,baseOpacity)-fill,luma));
-          float fillLuma = dot(fill,luma), sampleLuma = dot(water(stroke.x),luma);
+          float fillLuma = dot(fill,luma), sampleLuma = dot(water(abs(stroke.x)),luma);
           float chooseLight = fillLuma <= .44 ? 1. : fillLuma >= .56 ? 0. : float(sampleLuma < .5);
           float preferredContrast = mix(darkContrast, lightContrast, chooseLight);
           float alternateContrast = mix(lightContrast, darkContrast, chooseLight);
@@ -365,7 +368,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
   const programs = new Map();
   let panFrame, panProgram, panRect, panCacheFailed = false;
   const transparent = new Float32Array(4);
-  let program, quad, rect, depths, heights, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
+  let program, quad, rect, depths, heights, sharedScale, linearLand, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
   let worker, job, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fittingLand, fitTimer, nextFit = 0;
@@ -620,6 +623,8 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       rect = gl.getUniformLocation(program, "rect");
       depths = gl.getUniformLocation(program, "depths");
       heights = gl.getUniformLocation(program, "heights");
+      sharedScale = gl.getUniformLocation(program, "sharedScale");
+      linearLand = gl.getUniformLocation(program, "linearLand");
       colours = gl.getUniformLocation(program, "colours");
       pass = gl.getUniformLocation(program, "pass");
       cssScale = gl.getUniformLocation(program, "cssScale");
@@ -752,8 +757,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
           for (const { tile, x, y } of draw) includeVisible(tile.data,
             Math.max(0, west - x * size), Math.max(0, north - y * size),
             Math.min(size, east - x * size), Math.min(size, south - y * size), range);
-          band.observe(range[0], range[1], pending);
-          if (band.fittingLand) band.observeLand(range[2], range[3], pending);
+          band.observe(range, pending);
           lastFit = boundsKey;
           nextFit = now + 100;
         } else if (fitTimer === undefined) {
@@ -772,7 +776,11 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       gl.bindVertexArray(quad);
       gl.uniform2fv(depths, band.range);
       const landRange = band.landRange;
-      if (band.terrain) gl.uniform2f(heights, landRange?.[0] ?? -1, landRange?.[1] ?? -1);
+      if (band.terrain) {
+        gl.uniform2fv(heights, landRange);
+        gl.uniform1i(sharedScale, band.shared);
+        gl.uniform1i(linearLand, band.linearLand);
+      }
       gl.uniform3fv(colours, ramp);
       gl.activeTexture(gl.TEXTURE0);
       gl.disable(gl.CULL_FACE);
@@ -848,7 +856,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
         gl.activeTexture(gl.TEXTURE5);
         gl.bindTexture(gl.TEXTURE_2D,neighbours ? tile.estimates : openWater);
         const cached = pan && !panCacheFailed && paintPanImage(gl,tile,resolution,showContours,
-          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${band.terrain}:${landRange}:${showContours}`);
+          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${band.terrain}:${landRange}:${band.linearLand}:${band.shared}:${showContours}`);
         if (cached) gl.useProgram(panProgram);
         gl.uniform4f(cached ? panRect : rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
           (x+1-left)*side*2/w-1, 1-(y+1-top)*side*2/h);
@@ -873,8 +881,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       coverage = { keys: new Set(), loaded: false };
       clearTimeout(fitTimer);
       fitTimer = undefined;
-      band.observe(Infinity, -Infinity, false);
-      band.observeLand(Infinity, -Infinity, false);
+      band.observe([Infinity, -Infinity, Infinity, -Infinity], false);
       for (const compiled of programs.values()) gl.deleteProgram(compiled);
       programs.clear();
       program = null;
