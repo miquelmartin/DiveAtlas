@@ -268,6 +268,24 @@ function depthProgram(gl, terrain) {
           colour = vec4(packedOffset,0.,1.);
           return;
         }
+        // Equal heights and depths meet in the same pale shade. Trace only
+        // the ocean edge, never a tile boundary or the inland water mask.
+        if (terrain && sharedScale && pass == 0 && textureSize(shoreline,0).x > 1) {
+          float radius = ${ordinaryContourWidth} * 1.5 * shoreMap.x/(256.*cssScale);
+          float lo = wet, hi = wet;
+          const vec2 rays[4] = vec2[4](vec2(1,0),vec2(0,1),vec2(.707107),vec2(.707107,-.707107));
+          for (int i=0;i<4;i++) {
+            float a = texture(shoreline,maskUV+radius*rays[i]).r;
+            float b = texture(shoreline,maskUV-radius*rays[i]).r;
+            lo = min(lo,min(a,b));
+            hi = max(hi,max(a,b));
+          }
+          float alpha = (hi-lo) * .76;
+          if (alpha > 0.) {
+            colour = vec4((vec3(33.,84.,97.)/255.)*alpha,alpha);
+            return;
+          }
+        }
         bool land = terrain && wet == 0.;
         if (land) {
           if (depth >= 0. || mask.g > 0.) discard;

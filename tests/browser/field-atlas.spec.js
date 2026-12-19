@@ -801,6 +801,26 @@ test("Land elevation shares cached grids and contour control without changing ma
   const shared = await row();
   expect(shared[270]).toEqual(shared[48]); // +250 m and -250 m
   expect(shared[270]).not.toEqual(fitted[270]);
+  expect(shared[219][1]).toBeLessThan(shared[218][1] - 30);
+  expect(shared[340]).toEqual(plain[340]); // no added ink inside the lake
+  const coastWidth = () => page.evaluate(origin => new Promise(resolve => {
+    const map = chartUnderTest;
+    map.once("render", () => {
+      const gl = map.getCanvas().getContext("webgl2");
+      const pixels = new Uint8Array(48*4), dpr = gl.drawingBufferWidth / map.getCanvas().clientWidth;
+      gl.readPixels(Math.round(map.project(origin).x*dpr)-24, gl.drawingBufferHeight/2, 48, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      const green = Array.from({length:48},(_,i)=>pixels[i*4+1]);
+      const ink = Math.min(...green);
+      resolve(green.reduce((sum,g,i) => {
+        const paper = green[i<24 ? 0 : 47];
+        return sum + (paper-g)/(paper-ink);
+      },0)/dpr);
+    });
+    map.triggerRepaint();
+  }),at(110));
+  await page.evaluate(()=>{chartUnderTest.setPixelRatio(4);});
+  expect(await coastWidth()).toBeCloseTo(1.875,1);
+  await page.evaluate(()=>{chartUnderTest.setPixelRatio(1);});
   const fitBoth = page.getByRole("switch",{name:"Fit colours to view"});
   await fitBoth.check();
   await expect(page.locator("#field-shared-window")).toHaveText("0 – 1,450 m");
