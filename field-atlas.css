@@ -77,12 +77,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  max-width: 100px;
+  white-space: normal;
+  overflow-wrap: anywhere;
   gap: 3px;
   font-size: 10px;
   line-height: 12px;
 }
 .field-extreme-card strong::before {
   content: "";
+  flex-shrink: 0;
   width: 7px;
   height: 6px;
   background: var(--accent);
@@ -94,12 +98,6 @@
   .field-extreme-card { min-width: 54px; min-height: 27px; padding: 1px 2px; font-size: 10px; line-height: 13px; }
   .field-extreme-card strong { font-size: 9px; line-height: 10px; }
   .field-extreme-card b { font-size: 12px; }
-}
-/* Only the anchored tips fit beside an open Layers panel on narrow phones. */
-@media (max-width: 380px) {
-  #field-stage:has(#field-layer-options:not([hidden])) .field-extreme :is(.field-extreme-card, svg > path) {
-    visibility: hidden;
-  }
 }
 #field-gate {
   position: absolute;

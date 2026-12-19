@@ -6,7 +6,7 @@ export function ferryLayer(map, ready, reportFailure) {
   const line = { type: "line", layout: { "line-join": "round" } };
   return regionalLayer(map, ready, reportFailure, {
     toggle: document.getElementById("field-ferries"),
-    id: "ferry-routes", edition: FERRY_EDITION,
+    id: "ferry-routes", load: regionalTiles(map, "ferry-routes", FERRY_EDITION),
     features: rows => Array.from(new Map(rows), ([id, coordinates]) => ({
       type: "Feature", id, properties: {}, geometry: { type: "LineString", coordinates },
     })),
@@ -39,23 +39,41 @@ export function summitLabels(font, name) {
   };
 }
 
-export function mountainLayer(map, ready, font, reportFailure) {
+export function mountainTiles(map) {
+  return regionalTiles(map, "mountain-names", MOUNTAIN_EDITION);
+}
+
+// Use the gazetteer coordinates and name to identify a survey correction,
+// never proximity to a rendered label. See chart/BATHYMETRY.md.
+export const surveyedSummits = [
+  [86.92529, 27.98791, "Mount Everest", 8848.86], // Nepal–China, 2020
+];
+
+export function mountainLayer(map, load, ready, font, reportFailure) {
   return regionalLayer(map, ready, reportFailure, {
     toggle: document.getElementById("field-mountains"),
-    id: "mountain-names", edition: MOUNTAIN_EDITION, maxzoom: 10,
-    features: rows => rows.map(([x,y,name,ele,z,estimate]) => ({
-      type: "Feature", properties: { name,ele,z,estimated:!!estimate }, geometry: { type: "Point", coordinates: [x,y] },
-    })),
+    id: "mountain-names", load, maxzoom: 10,
+    features: rows => rows.map(([x,y,name,ele,z,estimate]) => {
+      const survey = surveyedSummits.find(([lng,lat,title]) => x === lng && y === lat && name === title);
+      return {
+        type: "Feature", properties: { name, z, ele:survey?.[3] ?? ele, estimated:!survey && !!estimate },
+        geometry: { type: "Point", coordinates: [x,y] },
+      };
+    }),
     layers: [{ ...summitLabels(font, ["get","name"]), id: "mountain-names",
       filter: ["<=", ["get","z"], ["zoom"]] }],
   });
 }
 
-function regionalLayer(map, ready, reportFailure, {toggle, id, edition, features, layers, maxzoom = 24}) {
+function regionalTiles(map, id, edition) {
   const root = new URL(`../chart/${id}/${edition}/`, import.meta.url);
-  const minzoom = 6;
   const memory = sharedCache(24);
-  const load = (key, signal) => loadChartJson(memory, new URL(`${key}.json`, root).href, signal);
+  map.once("remove", () => memory.clear());
+  return (key, signal) => loadChartJson(memory, new URL(`${key}.json`, root).href, signal);
+}
+
+function regionalLayer(map, ready, reportFailure, {toggle, id, load, features, layers, maxzoom = 24}) {
+  const minzoom = 6;
   let index, request, signature;
 
   function draw(rows) {
@@ -115,7 +133,6 @@ function regionalLayer(map, ready, reportFailure, {toggle, id, edition, features
   document.addEventListener("visibilitychange", refresh);
   map.once("remove", () => {
     request?.abort();
-    memory.clear();
     toggle.removeEventListener("change", refresh);
     document.removeEventListener("visibilitychange", refresh);
   });

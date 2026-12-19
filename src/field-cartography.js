@@ -11,7 +11,9 @@ import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
-import { ferryLayer, mountainLayer, summitLabels } from "./field-regional.js";
+import { ferryLayer, mountainLayer, mountainTiles, summitLabels } from "./field-regional.js";
+import { near } from "./field-chart-tiles.js";
+import { extremeMarkers } from "./field-extrema.js";
 import { publicChartCache } from "./public-chart-cache.js";
 
 const sea = "#b0d1c9",
@@ -21,7 +23,6 @@ export const latitudeLimit = 85.0511287798066;
 export const diagonalMetres = ([sw, ne]) =>
   LngLat.convert(sw).distanceTo(LngLat.convert(ne));
 const wrap = (lng) => ((((lng + 180) % 360) + 360) % 360) - 180;
-const near = (lng, anchor) => lng + 360 * Math.round((anchor - lng) / 360);
 
 // Use the shortest longitude interval, not a nearly world-wide box for neighbours across 180°.
 export function siteBounds(points) {
@@ -424,7 +425,14 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
   const band = depthBand(() => map.triggerRepaint());
-  const relative = viewportDepthLayer(map, ocean, band, (pending, failed) => {
+  const summits = mountainTiles(map);
+  let extremaFailed = false;
+  const markers = extremeMarkers(map, summits, failed => {
+    if (failed === extremaFailed) return;
+    extremaFailed = failed;
+    updateStatus();
+  });
+  const relative = viewportDepthLayer(map, ocean, band, markers, (pending, failed) => {
     if (pending !== relativePending) {
       relativePending = pending;
       updateLoading();
@@ -498,7 +506,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   const landmarks = document.getElementById("field-landmarks");
   const detailReady = () => ready && !lost && !deferDetail;
   let wreckDivesFailed = false, ferriesFailed = false, mountainsFailed = false;
-  const updateMountains = mountainLayer(map, detailReady, labelFont, value => {
+  const updateMountains = mountainLayer(map, summits, detailReady, labelFont, value => {
     mountainsFailed = value;
     updateStatus();
   });
@@ -581,6 +589,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
     if (ferriesFailed) warnings.push("Some ferry routes unavailable · switch off and on to retry");
     if (mountainsFailed) warnings.push("Some mountain names unavailable · switch off and on to retry");
+    if (extremaFailed) warnings.push("Some summit records unavailable · switch Highest & lowest off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (
