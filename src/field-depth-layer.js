@@ -183,7 +183,7 @@ function depthProgram(gl, terrain) {
       uniform vec3 colours[${depthColours.length}];
       const bool terrain = ${terrain};
       uniform vec2 heights;
-      uniform bool sharedScale, linearLand;
+      uniform bool sharedScale, sharedLand, linearLand;
       uniform vec4 ramp[${terrainStops.length}];
       in vec2 uv;
       in vec2 offset;
@@ -194,20 +194,23 @@ function depthProgram(gl, terrain) {
       float ringOpacity(float diameter, float width) {
         return diameter == 0. ? 1. : smoothstep(2.,6.,diameter*cssScale-width);
       }
+      vec3 landPalette(float ratio) {
+        float t = ratio * float(${terrainStops.length-1});
+        int i = int(t);
+        return mix(ramp[i].yzw,ramp[min(i+1,${terrainStops.length-1})].yzw,fract(t));
+      }
       vec3 water(float depth) {
         float t = depths.y > depths.x ? (depth - depths.x) / (depths.y - depths.x) : float(depth > depths.y);
-        float pos = clamp(t, 0., 1.) * float(${depthColours.length - 1});
+        t = clamp(t, 0., 1.);
+        if (terrain && sharedLand) return landPalette(1.-t);
+        float pos = t * float(${depthColours.length - 1});
         int i = int(pos);
         return mix(colours[i], colours[min(i+1, ${depthColours.length - 1})], fract(pos));
       }
       vec3 ground(float height) {
-        if (sharedScale) return water(height);
+        if (sharedScale) return water(-height);
         float ratio = heights.y > heights.x ? clamp((height-heights.x)/(heights.y-heights.x),0.,1.) : float(height > heights.y);
-        if (linearLand) {
-          float t = ratio * float(${terrainStops.length-1});
-          int i = int(t);
-          return mix(ramp[i].yzw,ramp[min(i+1,${terrainStops.length-1})].yzw,fract(t));
-        }
+        if (linearLand) return landPalette(ratio);
         height = ratio * ramp[${terrainStops.length-1}].x;
         vec4 a = ramp[0];
         for (int i=1; i<${terrainStops.length}; i++) {
@@ -268,8 +271,8 @@ function depthProgram(gl, terrain) {
           colour = vec4(packedOffset,0.,1.);
           return;
         }
-        // Equal heights and depths meet in the same pale shade. Trace only
-        // the ocean edge, never a tile boundary or the inland water mask.
+        // A shoreline pixel straddles both surfaces. Paint its signed grid
+        // colour once under the hairline so the paper cannot bleed through.
         if (terrain && sharedScale && pass == 0 && textureSize(shoreline,0).x > 1) {
           float radius = ${ordinaryContourWidth} * .5 * shoreMap.x/(256.*cssScale);
           float lo = wet, hi = wet;
@@ -282,7 +285,9 @@ function depthProgram(gl, terrain) {
           }
           float alpha = (hi-lo) * .32;
           if (alpha > 0.) {
-            colour = vec4((vec3(33.,84.,97.)/255.)*alpha,alpha);
+            vec3 ink = vec3(33.,84.,97.)/255.;
+            if (depth == 0. || mask.g > 0.) colour = vec4(ink*alpha,alpha);
+            else colour = vec4(mix(water(depth < 0. ? 1.+depth : depth),ink,alpha),1.);
             return;
           }
         }
@@ -315,7 +320,7 @@ function depthProgram(gl, terrain) {
             colour = vec4(line*alpha,alpha);
             return;
           }
-          vec3 fill = water(land ? -1.-depth : depth);
+          vec3 fill = water(land ? 1.+depth : depth);
           // Choose the lighter or darker contour ink by post-blend contrast
           // against this fragment's current depth fill. In near ties, anchor to
           // the contour sample's own fill luma so neighbouring middle tones
@@ -325,7 +330,7 @@ function depthProgram(gl, terrain) {
           const float baseOpacity = .30;
           float darkContrast = abs(dot(mix(fill,darkInk,baseOpacity)-fill,luma));
           float lightContrast = abs(dot(mix(fill,lightInk,baseOpacity)-fill,luma));
-          float fillLuma = dot(fill,luma), sampleLuma = dot(water(abs(stroke.x)),luma);
+          float fillLuma = dot(fill,luma), sampleLuma = dot(water(land ? -stroke.x : stroke.x),luma);
           float chooseLight = fillLuma <= .44 ? 1. : fillLuma >= .56 ? 0. : float(sampleLuma < .5);
           float preferredContrast = mix(darkContrast, lightContrast, chooseLight);
           float alternateContrast = mix(lightContrast, darkContrast, chooseLight);
@@ -386,7 +391,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
   const programs = new Map();
   let panFrame, panProgram, panRect, panCacheFailed = false;
   const transparent = new Float32Array(4);
-  let program, quad, rect, depths, heights, sharedScale, linearLand, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
+  let program, quad, rect, depths, heights, sharedScale, sharedLand, linearLand, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
   let worker, job, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fittingLand, fitTimer, nextFit = 0;
@@ -642,6 +647,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       depths = gl.getUniformLocation(program, "depths");
       heights = gl.getUniformLocation(program, "heights");
       sharedScale = gl.getUniformLocation(program, "sharedScale");
+      sharedLand = gl.getUniformLocation(program, "sharedLand");
       linearLand = gl.getUniformLocation(program, "linearLand");
       colours = gl.getUniformLocation(program, "colours");
       pass = gl.getUniformLocation(program, "pass");
@@ -800,11 +806,15 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
 
       useDepthProgram(gl);
       gl.bindVertexArray(quad);
-      gl.uniform2fv(depths, band.range);
+      // The sea palette runs light to dark in depth coordinates. A shared
+      // elevation range [lowest, highest] runs the other way.
+      if (band.shared) gl.uniform2f(depths, -band.range[1], -band.range[0]);
+      else gl.uniform2fv(depths, band.range);
       const landRange = band.landRange;
       if (band.terrain) {
         gl.uniform2fv(heights, landRange);
         gl.uniform1i(sharedScale, band.shared);
+        gl.uniform1i(sharedLand, band.sharedLand);
         gl.uniform1i(linearLand, band.linearLand);
       }
       gl.uniform3fv(colours, ramp);
@@ -882,7 +892,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
         gl.activeTexture(gl.TEXTURE5);
         gl.bindTexture(gl.TEXTURE_2D,neighbours ? tile.estimates : openWater);
         const cached = pan && !panCacheFailed && paintPanImage(gl,tile,resolution,showContours,
-          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${band.terrain}:${landRange}:${band.linearLand}:${band.shared}:${showContours}`);
+          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${band.terrain}:${landRange}:${band.linearLand}:${band.shared}:${band.sharedLand}:${showContours}`);
         if (cached) gl.useProgram(panProgram);
         gl.uniform4f(cached ? panRect : rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
           (x+1-left)*side*2/w-1, 1-(y+1-top)*side*2/h);

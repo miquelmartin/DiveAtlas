@@ -62,14 +62,20 @@ limits for dragging or keyboard adjustment. Until first fitted, the terrain
 scale retains its closer lowland colour stops. Neither independent fit changes
 contour levels, source resolution or the other surface's colours.
 
-**Use sea colours** temporarily replaces both controls with a single scale
-(initially 0–12,000 m) for absolute metres from each grid's zero. **Fit colours
-to view** anchors the light end at zero and follows the largest valid visible
-height or depth, even with only one surface present. Turning fit off keeps
-those limits for adjustment. Turning off shared colours or land restores the
-independent settings. No additional grid requests are needed. In both shared
-modes a fine ocean edge (0.625 CSS px, `#215461` at 32% opacity) separates the
-two surfaces even with **Contour lines** off.
+**Use sea colours** and **Use land colours** are mutually exclusive. Either
+replaces both controls with one signed elevation scale, initially −12,000 to
++9,000 m. From lowest to highest, sea colours run from dark blue to the pale
+shallows colour, and land colours from lowland green to summit white. Neither
+restarts at zero. Values are relative to each grid's datum, as on the crosshair.
+Switching palettes keeps the range and fit. The browser remembers the palette
+on reload, not the limits or fit.
+**Fit colours to view** uses the lowest and highest valid visible samples.
+An ocean-only range can be entirely negative, a land-only range entirely
+positive. A uniform view has one value and colour. Missing or masked cells
+do not contribute. Turning fit off keeps the limits for adjustment. Turning
+off shared colours or land restores the independent settings. No additional
+grid requests are needed. A fine ocean edge (0.625 CSS px, `#215461` at 32%
+opacity) overlays the shared ramp even with **Contour lines** off.
 
 While panning the world overview (XYZ 0–1), the chart can reuse a full-density
 image of each visible depth tile, including its shore mask, contours and metre

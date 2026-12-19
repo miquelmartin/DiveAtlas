@@ -464,7 +464,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 .field-band-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 5px; padding-top: 6px; font-size: 13px; }
 .field-band-heading span { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .field-band { position: relative; height: 44px; --thumb: 24px; touch-action: none; }
-.field-band:has(input:disabled) { filter: grayscale(1) contrast(.12) brightness(1.74); }
+.field-band:not(.field-band-key):has(input:disabled) { filter: grayscale(1) contrast(.12) brightness(1.74); }
 .field-band::before, .field-band::after {
   content: ""; position: absolute; top: 17px; height: 10px; border-radius: 6px;
 }

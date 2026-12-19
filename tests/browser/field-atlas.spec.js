@@ -797,39 +797,88 @@ test("Land elevation shares cached grids and contour control without changing ma
   await expect(page.locator("#field-fit-depths")).toBeDisabled();
   await expect(page.locator("#field-fit-terrain")).toBeDisabled();
   await expect(page.getByRole("slider")).toHaveCount(2);
-  await expect(page.locator("#field-shared-window")).toHaveText("0 – 12,000 m");
+  const sharedLabel = page.locator("#field-shared-window");
+  await expect(sharedLabel).toHaveText("−12,000 – +9,000 m");
   const shared = await row();
-  expect(shared[270]).toEqual(shared[48]); // +250 m and -250 m
+  expect(shared[270][0]).toBeGreaterThan(shared[48][0]); // +250 m is lighter than −250 m
   expect(shared[270]).not.toEqual(fitted[270]);
   expect(shared[340]).toEqual(plain[340]); // no added ink inside the lake
   const coastPixels = () => page.evaluate(origin => new Promise(resolve => {
     const map = chartUnderTest;
     map.once("render", () => {
       const gl = map.getCanvas().getContext("webgl2");
-      const pixels = new Uint8Array(4*4), dpr = gl.drawingBufferWidth / map.getCanvas().clientWidth;
-      gl.readPixels(Math.round(map.project(origin).x*dpr)-2, gl.drawingBufferHeight/2, 4, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-      resolve(Array.from({length:4},(_,i)=>Array.from(pixels.slice(i*4,i*4+3))));
+      const pixels = new Uint8Array(6*4), dpr = gl.drawingBufferWidth / map.getCanvas().clientWidth;
+      gl.readPixels(Math.round(map.project(origin).x*dpr)-3, gl.drawingBufferHeight/2, 6, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      resolve(Array.from({length:6},(_,i)=>Array.from(pixels.slice(i*4,i*4+3))));
     });
     map.triggerRepaint();
   }),at(110));
   await page.evaluate(()=>{chartUnderTest.setPixelRatio(4);});
   // At 4x density a 0.625 CSS px stroke covers two pixels and two quarter pixels.
-  const hairline = await coastPixels();
-  for (const [i,coverage] of [.25,1,1,.25].entries()) {
-    const base = i < 2 ? [176,209,201] : [238,230,205];
-    for (const [c,ink] of [33,84,97].entries()) {
-      const expected = base[c] + (ink-base[c]) * .32 * coverage;
-      expect(Math.abs(hairline[i][c]-expected)).toBeLessThan(2);
+  async function checkHairline() {
+    const pixels = await coastPixels();
+    for (const [i,coverage] of [.25,1,1,.25].entries()) {
+      const base = pixels[i < 2 ? 0 : 5]; // adjacent ramp colour on that side
+      for (const [c,ink] of [33,84,97].entries()) {
+        const expected = base[c] + (ink-base[c]) * .32 * coverage;
+        expect(Math.abs(pixels[i+1][c]-expected)).toBeLessThan(2);
+      }
     }
   }
+  await checkHairline();
   const fitBoth = page.getByRole("switch",{name:"Fit colours to view"});
   await fitBoth.check();
-  await expect(page.locator("#field-shared-window")).toHaveText("0 – 1,450 m");
-  expect(await coastPixels()).toEqual(hairline);
+  await expect(sharedLabel).toHaveText("−1,100 – +1,450 m");
+  await checkHairline();
+  const landColours = page.getByRole("switch",{name:"Use land colours"});
+  await landColours.check();
+  await expect(sea).not.toBeChecked();
+  await expect(fitBoth).toBeChecked();
+  await expect(sharedLabel).toHaveText("−1,100 – +1,450 m");
+  await checkHairline();
+  await sea.check();
+  await expect(landColours).not.toBeChecked();
   await page.evaluate(()=>{chartUnderTest.setPixelRatio(1);});
   const scaled = await row();
-  expect(scaled[270]).toEqual(scaled[48]);
+  expect(scaled[218]).toEqual([13,35,58]);
+  expect(scaled[270][0]).toBeGreaterThan(scaled[48][0]);
   expect(scaled[270]).not.toEqual(shared[270]);
+  const lower = page.getByRole("slider",{name:"Lower shared colour limit"});
+  const upper = page.getByRole("slider",{name:"Upper shared colour limit"});
+  await expect(lower).toBeDisabled();
+  await expect(upper).toHaveAttribute("aria-valuetext","+1,450 metres");
+  await fitBoth.uncheck();
+  await expect(lower).toHaveValue("-1100");
+  await expect(upper).toHaveValue("1450");
+  expect(await row()).toEqual(scaled);
+  const set = (slider,value) => slider.evaluate((el,v)=>{
+    el.valueAsNumber = v;
+    el.dispatchEvent(new Event("input"));
+  },value);
+  await set(lower,-101);
+  await lower.press("ArrowRight");
+  await set(upper,100);
+  await expect(sharedLabel).toHaveText("−100 – +100 m");
+  const manual = await row();
+  expect(manual[18]).toEqual([13,35,58]); // −100 m
+  expect(manual[90]).toEqual([100,161,164]); // 0 m on the island
+  expect(manual[240]).toEqual([225,239,218]); // +100 m
+  expect(manual[2][0]).toBeLessThan(manual[90][0]);
+  expect(manual[222][0]).toBeGreaterThan(manual[90][0]);
+  await landColours.check();
+  await expect(sharedLabel).toHaveText("−100 – +100 m");
+  await expect(page.getByRole("slider")).toHaveCount(2);
+  const terrestrial = await row();
+  expect(terrestrial[18]).toEqual([193,209,150]); // −100 m
+  expect(terrestrial[90].slice(0,2)).toEqual([211,172]); // halfway between the middle stops
+  expect(terrestrial[240]).toEqual([248,243,227]); // +100 m
+  expect(terrestrial[2][1]).toBeGreaterThan(terrestrial[90][1]);
+  expect(terrestrial[222][1]).toBeLessThan(terrestrial[90][1]);
+  expect(terrestrial[340]).toEqual(plain[340]);
+  await sea.check();
+  expect(await row()).toEqual(manual);
+  await expect(page.locator("#field-sounding")).toHaveText("≈−1,060 m");
+  await fitBoth.check();
   await land.uncheck();
   await expect(page.locator("#field-fit-depths")).toBeChecked();
   await expect(page.locator("#field-depth-window")).toHaveText(range);
@@ -883,7 +932,7 @@ test("Land elevation shares cached grids and contour control without changing ma
   // Here the vector tile is entirely land, so the same 7,000 m cell is valid.
   await expect(ticks).toHaveText("0 – 7,000 m");
   await sea.check();
-  await expect(page.locator("#field-shared-window")).toHaveText("0 – 7,000 m");
+  await expect(sharedLabel).toHaveText("0 – +7,000 m");
   await sea.uncheck();
   const inland = await gpuPixel(page);
   await fitLand.uncheck();
@@ -893,10 +942,17 @@ test("Land elevation shares cached grids and contour control without changing ma
   await expect.poll(()=>gpuPixel(page)).toEqual(inland);
 });
 
-test("shared sea colours remember the palette, not the fit, and follow a single surface or no samples", async ({page}) => {
+test("shared colours remember the palette, not the fit, and follow a single surface or no samples", async ({page}) => {
   await mockChartSources(page, z => z===9 ? oceanTile() : new Uint8Array());
+  const slopes = new Map();
+  for (const z of [8,9]) {
+    const bytes = numeric(0), samples = new Float32Array(bytes,0,65536);
+    for (let i=0;i<samples.length;i++) samples[i]=(z===8 ? 1 : -1)*(100.25+i%256);
+    for (const y of [2**(z-1)-1,2**(z-1)])
+      slopes.set(numericTileURL(1,{z,x:2**(z-1),y}),bytes);
+  }
   await page.route("**/ImageServer/exportImage?*", r => r.fulfill({
-    contentType:"application/octet-stream",body:Buffer.from(numeric(-750)),
+    contentType:"application/octet-stream",body:Buffer.from(slopes.get(r.request().url()) ?? numeric(-750)),
   }));
   await open(page,390,844,[],[]);
   await page.locator("#field-layers").click();
@@ -906,19 +962,46 @@ test("shared sea colours remember the palette, not the fit, and follow a single 
   await sea.check();
   const fit = page.getByRole("switch",{name:"Fit colours to view"});
   await fit.check();
-  const camera = z => page.evaluate(zoom=>{chartUnderTest.jumpTo({center:[0,0],zoom});},z);
-  await camera(9);
+  const camera = (z,x=.5) => page.evaluate(c=>{chartUnderTest.jumpTo(c);},{center:[x*360/2**z,0],zoom:z});
   const output = page.locator("#field-shared-window");
-  await expect(output).toHaveText("0 – 750 m");
+  // Only columns 30–225 intersect the viewport. Neither range contains zero.
+  await camera(8);
+  await expect(output).toHaveText("+130.25 – +325.25 m");
+  await camera(9);
+  await expect(output).toHaveText("−325.25 – −130.25 m");
+  await fit.uncheck();
+  await expect(page.getByRole("slider",{name:"Upper shared colour limit"})).toHaveValue("-130.25");
+  await fit.check();
+  await camera(9,1.5);
+  await expect(output).toHaveText("−750 m");
+  await expect.poll(()=>gpuPixel(page)).toEqual([225,239,218,255]);
+  const ground = page.locator("#field-land-colours");
+  await ground.check();
+  await expect.poll(()=>gpuPixel(page)).toEqual([248,243,227,255]);
+  await camera(8);
+  await expect(output).toHaveText("+130.25 – +325.25 m");
+  await camera(9);
+  await expect(output).toHaveText("−325.25 – −130.25 m");
   await camera(10);
   await expect(output).toHaveText("No visible samples");
   await page.reload();
   await page.locator("#field-layers").click();
-  await expect(sea).toBeChecked();
+  await expect(ground).toBeChecked();
+  await expect(sea).not.toBeChecked();
   await expect(fit).not.toBeChecked();
-  await expect(output).toHaveText("0 – 12,000 m");
+  await expect(output).toHaveText("−12,000 – +9,000 m");
   await expect(page.getByRole("switch",{name:/^Fit/})).toHaveCount(1);
-  await sea.uncheck();
+  const key = page.locator("#field-shared-band");
+  const gradient = () => key.evaluate(el=>getComputedStyle(el,"::after").backgroundImage);
+  expect(await gradient()).toMatch(/193, 209, 150.*248, 243, 227/);
+  await sea.check();
+  await page.reload();
+  await page.locator("#field-layers").click();
+  await expect(sea).toBeChecked();
+  await expect(ground).not.toBeChecked();
+  expect(await gradient()).toMatch(/13, 35, 58.*225, 239, 218/);
+  await ground.check();
+  await ground.uncheck();
   await expect(page.getByRole("slider")).toHaveCount(4);
   const rails = page.locator(".field-band:visible");
   const [land, depth] = await rails.evaluateAll(elements=>elements.map(el=>{
