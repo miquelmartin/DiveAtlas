@@ -15,6 +15,25 @@ export function oceanPolygon(rings, layer = "ocean") {
   return vectorLayer(layer, [{rings}]);
 }
 
+export function summitTile(names) {
+  const v = new Pbf();
+  v.writeMessage(3, (_, layer) => {
+    layer.writeStringField(1, "mountain_peaks");
+    layer.writeVarintField(5, 4096);
+    layer.writeVarintField(15, 2);
+    for (const [key,name] of Object.entries(names)) {
+      layer.writeStringField(3, key);
+      layer.writeMessage(4, (_, value) => value.writeStringField(1,name), null);
+    }
+    layer.writeMessage(2, (_, f) => {
+      f.writePackedVarint(2, Object.keys(names).flatMap((_,i) => [i,i]));
+      f.writeVarintField(3, 1);
+      f.writePackedVarint(4, [9,4096,4096]);
+    }, null);
+  }, null);
+  return v.finish();
+}
+
 function geometry(rings, polygon) {
   let x=0, y=0;
   const commands=[], zigzag=v=>v<0 ? -2*v-1 : 2*v;

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
-import { numeric, oceanPolygon, oceanTile, vectorLayer } from "../fixtures/ocean-grid.js";
+import { numeric, oceanPolygon, oceanTile, summitTile, vectorLayer } from "../fixtures/ocean-grid.js";
 
 const sites = [
   ["El Cotillo", -14.022, 28.684],
@@ -150,6 +150,40 @@ test.describe("Regional crossings", () => {
   });
 });
 
+test("Mountain names hands off regional summits to translated OSM detail without terrain or extrema", async ({page}) => {
+  const requests = [];
+  page.on("request", r => { if (r.url().includes("/chart/mountain-names/")) requests.push(r.url()); });
+  await page.addInitScript(() => Object.defineProperty(navigator, "languages", { value:["ca-ES"] }));
+  await page.route("**/osm-vector/10/518/378", r => r.fulfill({
+    contentType:"application/vnd.mapbox-vector-tile",
+    body: Buffer.from(summitTile({name:"Default summit", name_ca:"Cim local"})),
+  }));
+  await open(page,980,720,[],[]);
+  const go = zoom => page.evaluate(zoom => {chartUnderTest.jumpTo({center:[2.23,42.4],zoom});}, zoom);
+  const names = () => page.evaluate(() => {
+    const layers = ["mountain-names","osm-mountains"].filter(id=>chartUnderTest.getLayer(id));
+    return chartUnderTest.queryRenderedFeatures({layers}).map(f=>f.layer.layout["text-field"].toString().trim());
+  });
+  await go(7.88);
+  await page.locator("#field-layers").click();
+  const toggle = page.getByRole("switch", {name:"Mountain names"});
+  await expect(toggle).not.toBeChecked();
+  expect(requests).toEqual([]);
+  await toggle.check();
+  await expect.poll(names).toContain("▲\nPuigmal");
+  expect(requests.map(url=>url.split("/").pop())).toEqual(["index.json","18_13.json"]);
+  await go(10);
+  await expect.poll(names).toEqual(["▲\nCim local"]);
+  await expect(page.locator("#field-terrain")).not.toBeChecked();
+  await expect(page.locator("#field-extrema")).not.toBeChecked();
+  await toggle.uncheck();
+  await expect.poll(names).toEqual([]);
+  await go(7.88);
+  await toggle.check();
+  await expect.poll(names).toContain("▲\nPuigmal");
+  expect(requests).toHaveLength(2);
+});
+
 test("Undersea landmarks loads only on demand and reveals actual Gazetteer labels by scale", async ({ page }) => {
   const requests = [];
   page.on("request", r => {
@@ -235,6 +269,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await expect(toggle(page, "Fit land to view")).not.toBeChecked();
     await expect(toggle(page, "Contour lines")).toBeChecked();
     await expect(toggle(page, "Highest & lowest")).toBeChecked();
+    await expect(toggle(page, "Mountain names")).toBeChecked();
     await expect(toggle(page, "Roads")).toBeChecked();
     await expect(toggle(page, "Rivers")).not.toBeChecked();
     await expect(toggle(page, "Undersea landmarks")).toBeChecked();
@@ -269,6 +304,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await toggle(page, "Fit land to view").check();
     await toggle(page, "Contour lines").check();
     await toggle(page, "Highest & lowest").check();
+    await toggle(page, "Mountain names").check();
     await toggle(page, "Undersea landmarks").check();
     await page.reload();
     await checkRestored(page);
@@ -1470,7 +1506,7 @@ test("Layers stays compact and About keeps all guidance and credits with overlay
     await page.setViewportSize({width,height});
     await page.locator("#field-layers").click();
     const initial = await layers.innerText();
-    for (const name of ["Highest & lowest","Ferry routes","Wrecks"]) {
+    for (const name of ["Highest & lowest","Mountain names","Ferry routes","Wrecks"]) {
       const control = layers.getByRole("switch", {name, exact:true});
       await control.check();
       expect(await layers.innerText()).toBe(initial);
@@ -1483,7 +1519,7 @@ test("Layers stays compact and About keeps all guidance and credits with overlay
     await page.locator("#field-settings").click();
     await page.getByRole("button",{name:"About",exact:true}).click();
     const about = page.locator("#field-about-page");
-    for (const text of ["Highest & lowest","zoom 9","zoom 6","UKHO · NMS · MaSS · Submersion · Scuba Guide"])
+    for (const text of ["Highest & lowest","GeoNames","zoom 10","zoom 9","zoom 6","UKHO · NMS · MaSS · Submersion · Scuba Guide"])
       await expect(about).toContainText(text);
     await expect(about.getByRole("link",{name:"Sources, licences and catalogue downloads"}))
       .toHaveAttribute("href",/chart\/wreck-dives\/.+\/credits\.html/);

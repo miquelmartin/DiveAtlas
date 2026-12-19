@@ -11,7 +11,7 @@ import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
-import { ferryLayer } from "./field-ferries.js";
+import { ferryLayer, mountainLayer, summitLabels } from "./field-regional.js";
 import { publicChartCache } from "./public-chart-cache.js";
 
 const sea = "#b0d1c9",
@@ -385,6 +385,12 @@ function installBase(map, scheme) {
   const updateRoads = () => map.setPaintProperty("osm-roads", "line-color", roadColours());
   terrain.addEventListener("change", updateRoads);
   map.once("remove", () => terrain.removeEventListener("change", updateRoads));
+  // Place labels take collision priority over both regional and local summits.
+  map.addLayer({
+    ...summitLabels(labelFont, placeLabel()),
+    id: "osm-mountains", source: "osm", "source-layer": "mountain_peaks", minzoom: 10,
+    filter: ["!=", ["coalesce", placeLabel(), ""], ""],
+  });
   osm(
     "places", "place_labels", "symbol",
     {
@@ -493,7 +499,11 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     sounding = document.getElementById("field-sounding");
   const landmarks = document.getElementById("field-landmarks");
   const detailReady = () => ready && !lost && !deferDetail;
-  let wreckDivesFailed = false, ferriesFailed = false;
+  let wreckDivesFailed = false, ferriesFailed = false, mountainsFailed = false;
+  const updateMountains = mountainLayer(map, detailReady, labelFont, value => {
+    mountainsFailed = value;
+    updateStatus();
+  });
   const updateFerries = ferryLayer(map, detailReady, value => {
     ferriesFailed = value;
     updateStatus();
@@ -542,6 +552,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (!navigator.onLine) warnings.push("Offline · saved map tiles only");
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
     if (ferriesFailed) warnings.push("Some ferry routes unavailable · switch off and on to retry");
+    if (mountainsFailed) warnings.push("Some mountain names unavailable · switch off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (
@@ -569,13 +580,14 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     reticle.hidden = lost || !oceanVisible || (!panning && readoutAt !== "depth");
   }
   const roads = document.getElementById("field-roads"), rivers = document.getElementById("field-rivers");
-  const overlays = new Map([["osm-roads", roads], ["osm-rivers", rivers], ["osm-streams", rivers]]);
+  const overlays = new Map([["osm-roads", roads], ["osm-rivers", rivers], ["osm-streams", rivers],
+    ["osm-mountains", document.getElementById("field-mountains")]]);
   function updateBasemap() {
     if (!ready || lost) return;
     for (const [id, control] of overlays)
       map.setLayoutProperty(id, "visibility", detailVisible && control.checked ? "visible" : "none");
   }
-  const baseControls = [roads, rivers, document.getElementById("field-terrain")];
+  const baseControls = new Set([...overlays.values(), document.getElementById("field-terrain")]);
   for (const control of baseControls) control.addEventListener("change", updateBasemap);
   function clearGrid() {
     grid.textContent = "";
@@ -649,6 +661,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (!ready || lost) return;
     updateWreckDives();
     updateFerries();
+    updateMountains();
     const showOcean = !deferDetail;
     const visible = showOcean && map.getZoom() >= 4;
     if (visible !== detailVisible) {
@@ -725,6 +738,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     lost = true;
     updateWreckDives();
     updateFerries();
+    updateMountains();
     panning = false;
     cancelReading();
     clearReading();
