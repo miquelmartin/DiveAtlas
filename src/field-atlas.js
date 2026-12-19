@@ -590,25 +590,42 @@ export function createFieldAtlas(navigate) {
   by("fit").onclick = () => fit();
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
-  for (const id of ["terrain", "contours", "landmarks", "wreck-dives", "centres", "access"]) {
+  function layerPreference(id, defaultOn = false) {
     // Keep the original browser preference across wreck catalogue editions.
-    const control = by(id), key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
+    const key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
+    const override = defaultOn ? "off" : "on";
+    let enabled = defaultOn;
     try {
       const saved = localStorage.getItem(key);
-      control.checked = saved === "on";
-      if (saved !== null && saved !== "on") console.warn(`Ignoring invalid ${id} layer preference`);
+      if (saved === override) enabled = !defaultOn;
+      else if (saved !== null) console.warn(`Ignoring invalid ${id} layer preference`);
     } catch (error) {
       console.warn(`Cannot read ${id} layer preference`, error);
     }
-    control.addEventListener("change", () => {
-      try {
-        if (control.checked) localStorage.setItem(key, "on");
-        else localStorage.removeItem(key);
-      } catch (error) {
-        console.warn(`Cannot save ${id} layer preference`, error);
-      }
-    });
+    return {
+      get enabled() { return enabled; },
+      set enabled(value) {
+        enabled = value;
+        try {
+          if (value === defaultOn) localStorage.removeItem(key);
+          else localStorage.setItem(key, override);
+        } catch (error) {
+          console.warn(`Cannot save ${id} layer preference`, error);
+        }
+      },
+    };
   }
+  for (const id of ["terrain", "contours", "rivers", "landmarks", "wreck-dives", "centres", "access"]) {
+    const control = by(id), preference = layerPreference(id, control.defaultChecked);
+    control.checked = preference.enabled;
+    control.addEventListener("change", () => { preference.enabled = control.checked; });
+  }
+  const roads = by("roads"), baseRoads = layerPreference("roads", true), terrainRoads = layerPreference("terrain-roads");
+  const roadPreference = () => by("terrain").checked ? terrainRoads : baseRoads;
+  const showRoadPreference = () => { roads.checked = roadPreference().enabled; };
+  showRoadPreference();
+  by("terrain").addEventListener("change", showRoadPreference);
+  roads.addEventListener("change", () => { roadPreference().enabled = roads.checked; });
   const wreckCredit = () => { by("wreck-credit").hidden = !by("wreck-dives").checked; };
   by("wreck-dives").addEventListener("change", wreckCredit);
   wreckCredit();

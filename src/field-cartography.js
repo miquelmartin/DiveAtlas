@@ -328,15 +328,15 @@ function installBase(map, scheme) {
     tiles: [`${scheme}://tile/{z}/{x}/{y}`],
     maxzoom: 14,
   });
-  const osm = (id, sourceLayer, type, paint, layout = {}, minzoom = 4) =>
+  const osm = (id, sourceLayer, type, paint, options = {}) =>
     map.addLayer({
       id: `osm-${id}`,
       source: "osm",
       "source-layer": sourceLayer,
       type,
-      minzoom,
+      minzoom: 4,
       paint,
-      layout,
+      ...options,
     });
   osm("paper", "atlas_paper", "fill", {
     "fill-color": land,
@@ -355,13 +355,20 @@ function installBase(map, scheme) {
       land,
     ],
   });
-  for (const layer of ["ocean", "water_polygons"])
-    osm(layer, layer, "fill", { "fill-color": sea, "fill-antialias": false });
+  const water = { "fill-color": sea, "fill-antialias": false };
+  osm("ocean", "ocean", "fill", water);
+  const river = ["==", ["get", "kind"], "river"];
+  osm("water_polygons", "water_polygons", "fill", water, { filter: ["!", river] });
+  // Wide rivers can be present several zooms before water_lines. Only
+  // filter the visible ink; the elevation mask still uses all water.
+  osm("rivers", "water_polygons", "fill", {
+    "fill-color": "#82babe", "fill-outline-color": "#237784",
+  }, { filter: river });
   osm("streams", "water_lines", "line", {
-    "line-color": "#8ab8b2",
-    "line-width": 0.8,
-  });
-  osm("buildings", "buildings", "fill", { "fill-color": "#d6cdb7" }, {}, 12);
+    "line-color": ["case", river, "#237784", "#5499a2"],
+    "line-width": ["case", river, 1.65, 1],
+  }, { minzoom: 9 });
+  osm("buildings", "buildings", "fill", { "fill-color": "#d6cdb7" }, { minzoom: 12 });
   const major = [
     "in",
     ["get", "kind"],
@@ -385,12 +392,12 @@ function installBase(map, scheme) {
       "text-halo-color": "#eee6cd",
       "text-halo-width": 1.2,
     },
-    {
+    { layout: {
       "text-field": placeLabel(),
       "text-size": 11,
       "text-font": labelFont,
       "text-max-width": 26,
-    },
+    } },
   );
 }
 
@@ -440,7 +447,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   });
   function updateDepthLayers() {
     if (!ready || lost) return;
-    if (oceanVisible && !map.getLayer(relative.id)) map.addLayer(relative, "osm-streams");
+    if (oceanVisible && !map.getLayer(relative.id)) map.addLayer(relative, "osm-rivers");
     else if (!oceanVisible && map.getLayer(relative.id)) map.removeLayer(relative.id);
     updateStatus();
   }
@@ -560,8 +567,15 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (sounding.textContent !== label) sounding.textContent = label;
     reticle.hidden = lost || !oceanVisible || (!panning && readoutAt !== "depth");
   }
-  const osmLayers = () =>
-    map.getStyle().layers.filter((l) => l.source === "osm");
+  const roads = document.getElementById("field-roads"), rivers = document.getElementById("field-rivers");
+  const overlays = new Map([["osm-roads", roads], ["osm-rivers", rivers], ["osm-streams", rivers]]);
+  function updateBasemap() {
+    if (!ready || lost) return;
+    for (const [id, control] of overlays)
+      map.setLayoutProperty(id, "visibility", detailVisible && control.checked ? "visible" : "none");
+  }
+  const baseControls = [roads, rivers, document.getElementById("field-terrain")];
+  for (const control of baseControls) control.addEventListener("change", updateBasemap);
   function clearGrid() {
     grid.textContent = "";
     grid.removeAttribute("title");
@@ -637,8 +651,10 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     const visible = showOcean && map.getZoom() >= 4;
     if (visible !== detailVisible) {
       detailVisible = visible;
-      for (const { id } of osmLayers())
-        map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+      for (const {id, source} of map.getStyle().layers)
+        if (source === "osm" && !overlays.has(id))
+          map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+      updateBasemap();
     }
     if (showOcean !== oceanVisible) {
       oceanVisible = showOcean;
@@ -717,6 +733,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     const restore = () => {
       lost = false;
       updateLandmarks();
+      updateBasemap();
       updateDepthLayers();
       update();
     };
@@ -728,6 +745,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   map.once("remove", () => {
     cancelReading();
     band.destroy();
+    for (const control of baseControls) control.removeEventListener("change", updateBasemap);
     landmarks?.removeEventListener("change", updateLandmarks);
     window.removeEventListener("offline", update);
     window.removeEventListener("online", update);

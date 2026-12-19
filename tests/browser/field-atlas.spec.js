@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
-import { numeric, oceanPolygon, oceanTile } from "../fixtures/ocean-grid.js";
+import { numeric, oceanPolygon, oceanTile, vectorLayer } from "../fixtures/ocean-grid.js";
 
 const sites = [
   ["El Cotillo", -14.022, 28.684],
@@ -193,6 +193,8 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await expect(page.locator("#field-terrain-key")).toBeVisible();
     await expect(toggle(page, "Fit land to view")).not.toBeChecked();
     await expect(toggle(page, "Contour lines")).toBeChecked();
+    await expect(toggle(page, "Roads")).toBeChecked();
+    await expect(toggle(page, "Rivers")).not.toBeChecked();
     await expect(toggle(page, "Undersea landmarks")).toBeChecked();
     await expect(toggle(page, "Fit to view")).not.toBeChecked();
     await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeEnabled();
@@ -217,12 +219,20 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     }
     await expect(page.locator("#field-depth-window")).toHaveText("505 – 510 m");
     expect(await stored()).toBe(before);
+    await expect(toggle(page, "Roads")).toBeChecked();
+    await toggle(page, "Roads").uncheck();
     await toggle(page, "Land elevation").check();
+    await toggle(page, "Roads").check();
+    await toggle(page, "Rivers").uncheck();
     await toggle(page, "Fit land to view").check();
     await toggle(page, "Contour lines").check();
     await toggle(page, "Undersea landmarks").check();
     await page.reload();
     await checkRestored(page);
+    await toggle(page, "Land elevation").uncheck();
+    await expect(toggle(page, "Roads")).not.toBeChecked();
+    await expect(toggle(page, "Rivers")).not.toBeChecked();
+    await toggle(page, "Land elevation").check();
     await context.close();
     context = await launch();
     page = context.pages()[0];
@@ -238,6 +248,8 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await menu(fresh);
     await expect(toggle(fresh, "Fit to view")).not.toBeChecked();
     await expect(toggle(fresh, "Land elevation")).not.toBeChecked();
+    await expect(toggle(fresh, "Roads")).toBeChecked();
+    await expect(toggle(fresh, "Rivers")).toBeChecked();
     await expect(toggle(fresh, "Contour lines")).not.toBeChecked();
     await expect(toggle(fresh, "Undersea landmarks")).not.toBeChecked();
     expect(await fresh.evaluate(() => !!chartUnderTest.getSource("landmarks"))).toBe(false);
@@ -555,6 +567,64 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   expect(options.y + options.height).toBeLessThan(button.y);
   expect(button.y + button.height).toBeLessThan(scale.y);
   expect(options.x + options.width).toBeLessThan(zoom.x);
+});
+
+test("Roads and Rivers toggle independently above elevation without changing lake or ocean pixels", async ({page}) => {
+  const strip = x => [[[x,0],[x+256,0],[x+256,4096],[x,4096]]];
+  const vector = Buffer.concat([
+    oceanTile(1024),
+    vectorLayer("water_polygons", [{kind:"water",rings:strip(1408)}, {kind:"river",rings:strip(1920)}]),
+    vectorLayer("water_lines", [{kind:"river",line:[[2560,0],[2560,4096]]}]),
+    vectorLayer("streets", [{kind:"primary",line:[[3072,0],[3072,4096]]}]),
+  ]);
+  const bytes = numeric(250), cells = new Float32Array(bytes,0,65536);
+  for (let i=0;i<cells.length;i++) if (i%256<64) cells[i] = -100;
+  await mockChartSources(page,()=>vector);
+  await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({contentType:"application/octet-stream",body:Buffer.from(bytes)}));
+  await open(page, 390, 640, [], []);
+  const jumpToCoast = () => page.evaluate(()=>{chartUnderTest.jumpTo({
+    center:[180/512,Math.atan(Math.sinh(Math.PI/512))*180/Math.PI],zoom:9,
+  });});
+  const pixels = () => page.evaluate(()=>new Promise(resolve=>{
+    const map = chartUnderTest, gl = map.getCanvas().getContext("webgl2");
+    map.once("render",()=>{
+      const row = new Uint8Array(390*4);
+      gl.readPixels(0,320,390,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+      // A 512 px tile centred in 390 px: sample ocean, lake, river area, stream and road.
+      const left = (390-512)/2;
+      resolve([80,192,256,320,384].map(x=>Array.from(row.slice((x+left)*4,(x+left)*4+3))));
+    });
+    map.triggerRepaint();
+  }));
+  await jumpToCoast();
+  await page.locator("#field-layers").click();
+  const terrain = page.getByRole("switch",{name:"Land elevation"});
+  const roads = page.getByRole("switch",{name:"Roads"}), rivers = page.getByRole("switch",{name:"Rivers"});
+  await expect.poll(async()=> (await pixels())[1]).toEqual([176,209,201]);
+  await terrain.check();
+  await expect(roads).not.toBeChecked();
+  await expect.poll(async()=> (await pixels())[4]).toEqual([157,181,125]);
+  const water = await pixels();
+  await roads.check();
+  await expect.poll(async()=> (await pixels())[4]).not.toEqual(water[4]);
+  const both = await pixels();
+  expect(both.slice(0,4)).toEqual(water.slice(0,4));
+  await rivers.uncheck();
+  await expect.poll(async()=> (await pixels())[3]).toEqual(water[4]);
+  const roadsOnly = await pixels();
+  expect(roadsOnly[2]).not.toEqual(water[2]);
+  expect(roadsOnly[2]).not.toEqual(water[4]); // no invented elevation in the river mask
+  expect(roadsOnly.slice(0,2)).toEqual(water.slice(0,2));
+  expect(roadsOnly[4]).toEqual(both[4]);
+  await roads.uncheck();
+  await page.evaluate(()=>{chartUnderTest.jumpTo({zoom:3});});
+  await jumpToCoast();
+  await expect.poll(pixels).toEqual([...roadsOnly.slice(0,4),water[4]]);
+  await terrain.uncheck();
+  await expect(roads).toBeChecked();
+  await expect(rivers).not.toBeChecked();
+  await terrain.check();
+  await expect(roads).not.toBeChecked();
 });
 
 test("Land elevation shares cached grids and contour control without changing marine colours or readings", async ({page,context}) => {
