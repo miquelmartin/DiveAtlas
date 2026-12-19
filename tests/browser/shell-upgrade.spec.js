@@ -15,6 +15,35 @@ const oldWorker = `
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 
+test("an open depth-only tab can start its contour worker after the shell upgrades", async ({page}) => {
+  await page.goto("/sw.js");
+  const result = await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+    const worker = new Worker("/src/field-contour-worker.js", {type:"module"});
+    try {
+      const samples = new Float32Array(256*256*2), sources = new Uint8Array(256*256);
+      for (const y of [71,72]) for (const x of [69,70]) {
+        const i = y*256+x;
+        sources[i] = 1;
+        samples.set([x === 69 ? 200 : 300, 1],i*2);
+      }
+      const keys = Array(9);
+      keys[4] = 1;
+      const reply = new Promise((resolve,reject) => {
+        worker.onmessage = ({data}) => resolve(data);
+        worker.onerror = event => reject(new Error(event.message));
+      });
+      worker.postMessage({z:8,keys,inputs:[{generation:1,samples,sources,gridIds:new Set([1])}]});
+      const {segments,labels} = await reply;
+      return {spans:segments.length/8,levels:labels.map(l=>l.level)};
+    } finally {
+      worker.terminate();
+    }
+  });
+  expect(result).toEqual({spans:1,levels:[250]});
+});
+
 function v64Coast() {
   const key = "9/256/255", grid = bathymetryGrids[0], data = numeric(-37);
   const values = new Float32Array(data,0,65536);
