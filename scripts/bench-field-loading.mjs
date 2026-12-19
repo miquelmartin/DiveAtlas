@@ -27,7 +27,8 @@ const html = `<link rel="stylesheet" href="/vendor/maplibre-gl.css">
   <div hidden id="field-depth-band"><input id="field-exaggerate" type="checkbox">
   <input id="field-shallow" type="range" step="any"><input id="field-deep" type="range" step="any"><input id="field-contours" type="checkbox">
   <span id="field-depth-window"></span><input id="field-fit-depths" type="checkbox" checked>
-  <input id="field-terrain" type="checkbox"><div id="field-terrain-key"></div></div>`;
+  <input id="field-terrain" type="checkbox"><div id="field-terrain-options">
+  <div id="field-terrain-key"></div><input id="field-fit-terrain" type="checkbox"></div></div>`;
 
 // No account, logbook, or analytics. Live/record use the normal browser HTTP cache.
 const server = createServer(async (req, res) => {

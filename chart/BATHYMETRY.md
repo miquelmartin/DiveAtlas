@@ -42,6 +42,13 @@ masked precisely. The same numeric tiles, native zoom caps and cache apply;
 only this option requests elevations for wholly inland tiles. No terrain
 value enters the depth slider or centre sounding.
 
+**Fit land to view** starts off. When on, it maps the lowest and highest
+valid visible land cells to the ends of the same palette, with equal elevation
+steps between colours. The key follows the viewport as it moves and tiles
+arrive. A flat view shows one colour and height; a view without valid land
+shows no elevation range. Switching fit off restores the fixed scale. Neither
+fit changes contour levels, source resolution or the other surface's colours.
+
 While panning the world overview (XYZ 0–1), the chart can reuse a full-density
 image of each visible depth tile, including its shore mask, contours and metre
 labels. Wrapped copies share the image. Changing the colour band or contour
