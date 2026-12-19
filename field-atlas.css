@@ -498,7 +498,6 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   #field-layer-options [role="switch"]::before { background: ButtonText; forced-color-adjust: none; }
   #field-layer-options [role="switch"]:checked::before { background: ButtonText; }
 }
-#field-layer-options small { color: var(--muted); }
 #field-map .maplibregl-popup { z-index: 2; }
 .field-wreck-details { max-height: min(45dvh, 310px); overflow-y: auto; overflow-wrap: anywhere; }
 .field-wreck-details div { margin: 4px 0; }

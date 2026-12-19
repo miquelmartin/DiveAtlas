@@ -125,7 +125,7 @@ test.describe("Regional crossings", () => {
     await expect(toggle).not.toBeChecked();
     await go([0,0], 3);
     await toggle.check();
-    await expect(page.locator("#field-ferries-hint")).toBeVisible();
+    await expect(toggle).toHaveAccessibleDescription(/zoom 6/);
     expect(requests).toEqual([]);
     await go([2.17,41.38], 7.88);
     await expect.poll(visible).toBe(true);
@@ -1463,6 +1463,34 @@ async function checkScaleStatus(page, reduced = false) {
   })).toEqual([reduced ? "none" : "field-tiles-spin", "CANVAS"]);
 }
 
+test("Layers stays compact and About keeps all guidance and credits with overlays off", async ({page}) => {
+  await open(page,1100,800,[],[]);
+  const layers = page.locator("#field-layer-options");
+  for (const [width,height] of [[1100,800],[360,640]]) {
+    await page.setViewportSize({width,height});
+    await page.locator("#field-layers").click();
+    const initial = await layers.innerText();
+    for (const name of ["Highest & lowest","Ferry routes","Wrecks"]) {
+      const control = layers.getByRole("switch", {name, exact:true});
+      await control.check();
+      expect(await layers.innerText()).toBe(initial);
+      await expect(layers.locator("a")).toHaveCount(0);
+      await control.uncheck();
+    }
+    await expect(layers.getByRole("switch",{name:"Rivers"})).toHaveAccessibleDescription(/smaller waterways/);
+    expect(initial).not.toContain("Zoom in");
+    await page.keyboard.press("Escape");
+    await page.locator("#field-settings").click();
+    await page.getByRole("button",{name:"About",exact:true}).click();
+    const about = page.locator("#field-about-page");
+    for (const text of ["Highest & lowest","zoom 9","zoom 6","UKHO · NMS · MaSS · Submersion · Scuba Guide"])
+      await expect(about).toContainText(text);
+    await expect(about.getByRole("link",{name:"Sources, licences and catalogue downloads"}))
+      .toHaveAttribute("href",/chart\/wreck-dives\/.+\/credits\.html/);
+    await page.getByRole("button",{name:"Close settings"}).click();
+  }
+});
+
 test("the browser title and startup map credit leave permanent licence and chart details in Settings", async ({ page }) => {
   await page.addInitScript(() => {
     document.addEventListener("animationend", e => {
@@ -1484,7 +1512,7 @@ test("the browser title and startup map credit leave permanent licence and chart
   await expect(page.locator("#field-credits")).toBeHidden({ timeout: 8000 });
   expect(await page.evaluate(() => window.creditDuration)).toBeGreaterThanOrEqual(5);
   await page.locator("#field-settings").click();
-  await page.getByRole("button", { name: "About & credits" }).click();
+  await page.getByRole("button", { name: "About", exact: true }).click();
   const about = page.locator("#field-about-page");
   await expect(about.getByRole("link", { name: "OpenStreetMap contributors" })).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
   await expect(about.getByRole("link", { name: "Open Database License" })).toHaveAttribute("href", "https://opendatacommons.org/licenses/odbl/1-0/");
@@ -1691,7 +1719,7 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     await expect(details).toBeHidden();
     await expect(page.locator("#field-chart-warning")).toBeHidden();
     await page.locator("#field-settings").click();
-    await page.getByRole("button", { name: "About & credits" }).click();
+    await page.getByRole("button", { name: "About", exact: true }).click();
     await expect(details).toBeVisible();
     await expect(details).toContainText("29 m below MSL at centre · NOAA CRM · Southern California v2 · 1″ grid");
     await page.getByRole("button", { name: "Close settings" }).click();
@@ -2484,7 +2512,7 @@ test("phone site flags select directly; only explicit Find opens full-screen sea
   await expect(page.locator("#field-find")).toBeFocused();
   await expect(page.locator("#field-explore")).toBeVisible();
   await page.locator("#field-settings").click();
-  await page.getByRole("button", { name: "About & credits" }).click();
+  await page.getByRole("button", { name: "About", exact: true }).click();
   await expect(page.locator("#field-settings-heading")).toHaveText(
     "About & credits",
   );

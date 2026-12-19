@@ -626,9 +626,6 @@ export function createFieldAtlas(navigate) {
   showRoadPreference();
   by("terrain").addEventListener("change", showRoadPreference);
   roads.addEventListener("change", () => { roadPreference().enabled = roads.checked; });
-  const wreckCredit = () => { by("wreck-credit").hidden = !by("wreck-dives").checked; };
-  by("wreck-dives").addEventListener("change", wreckCredit);
-  wreckCredit();
   function showLayers(open) {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));

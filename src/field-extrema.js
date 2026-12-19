@@ -36,7 +36,7 @@ function place({ x, y }, low, w, h, width, height, obstacles) {
 }
 
 export function extremeMarkers(map) {
-  const toggle = document.getElementById("field-extrema"), hint = document.getElementById("field-extrema-hint");
+  const toggle = document.getElementById("field-extrema");
   const container = map.getContainer();
   const controls = document.querySelectorAll(".field-brand, .field-actions, .field-utilities, .field-maptools, " +
     ".field-scale-row, #field-notice, #field-explore, #field-layers, #field-layer-options, #field-chart-warning");
@@ -70,13 +70,10 @@ export function extremeMarkers(map) {
     });
   }
   const observer = new ResizeObserver(layout);
-  function show(samples, pending) {
+  function show(samples) {
     if (!points.length && samples.length) for (const control of controls) observer.observe(control);
     if (!samples.length) observer.disconnect();
     points = samples;
-    hint.hidden = !toggle.checked || !!points.length || map.isMoving();
-    hint.textContent = points.length ? "Visible land and seabed samples, in metres." :
-      pending ? "Loading grid samples…" : "No visible grid samples at this zoom.";
     markers.forEach(({ node, card }, i) => {
       const point = points[i];
       node.hidden = !point;

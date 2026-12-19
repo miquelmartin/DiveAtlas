@@ -6,7 +6,7 @@ const root = new URL(`../chart/ferry-routes/${FERRY_EDITION}/`, import.meta.url)
 const id = "ferry-routes", minzoom = 6;
 
 export function ferryLayer(map, ready, reportFailure) {
-  const toggle = document.getElementById("field-ferries"), hint = document.getElementById("field-ferries-hint");
+  const toggle = document.getElementById("field-ferries");
   const memory = sharedCache(24);
   const load = (key, signal) => loadChartJson(memory, new URL(`${key}.json`, root).href, signal);
   let index, request, signature;
@@ -28,7 +28,6 @@ export function ferryLayer(map, ready, reportFailure) {
   }
 
   async function refresh() {
-    hint.hidden = !toggle.checked || map.getZoom() >= minzoom;
     if (!ready() || !toggle.checked || map.getZoom() < minzoom || document.hidden) {
       request?.abort();
       signature = undefined;

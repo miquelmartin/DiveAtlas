@@ -722,9 +722,9 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       }
       coverage = { keys: visible, loaded: !pending && !failed && !inlandFailed };
       const markerKey = markers.enabled && settled
-        ? `${zoom}:${left}:${top}:${w}:${h}:${generation}:${pending}` : null;
+        ? `${zoom}:${left}:${top}:${w}:${h}:${generation}` : null;
       if (lastExtrema !== markerKey) {
-        markers.show(markerKey ? visibleExtrema(draw,left,top,side,w,h) : [], pending);
+        markers.show(markerKey ? visibleExtrema(draw,left,top,side,w,h) : []);
         lastExtrema = markerKey;
       }
       let openingState;
@@ -867,7 +867,7 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
       worker=null; job=null; workerFailed=false; sent.clear();
       for (const tile of tiles.values()) release(gl, tile);
       tiles.clear();
-      markers.show([], false);
+      markers.show([]);
       lastExtrema = undefined;
       lastFit = undefined;
       coverage = { keys: new Set(), loaded: false };
