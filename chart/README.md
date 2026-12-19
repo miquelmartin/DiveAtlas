@@ -4,7 +4,7 @@ The startup map includes `world-land.json`: [Natural Earth 1:110m land](https://
 
 Basemap place labels follow the browser's preferred languages in order, falling back to each place's default `name`. Translations vary by feature: the `place_labels` layer carries fields such as `name_en`, `name_sr-Latn`, `name_zh-Hans` and `name_zh-Hant`, not raw OSM `name:…` tags. Label selection uses the tile already on the device; it does not request translations or change private dive or site names.
 
-The map shows the linked OpenStreetMap credit for at least five visible seconds at startup. **Settings → About & credits** always includes the contributors, licence, tile provider and chart details. See the [OSMF interactive map guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines#Interactive_maps) and [VersaTiles terms](https://versatiles.org/terms/).
+The map shows the linked OpenStreetMap credit for at least five visible seconds at startup. **Settings → About** always includes layer guidance, contributors, licences, tile provider and chart details. See the [OSMF interactive map guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines#Interactive_maps) and [VersaTiles terms](https://versatiles.org/terms/).
 
 At regional camera zooms **2 to below 4**, the map paints land and sea from the same Shortbread ocean polygons used to clip the depth colours. This brings bays, islands and headlands into the continental view without showing roads or labels, increasing NOAA resolution, or requesting finer child tiles. Regional and depth tiles both round the camera zoom to the nearest XYZ level. The land silhouette can appear before the depth grid arrives. Zoom 4 and above keeps the detailed vector basemap; the bundled Natural Earth overview remains underneath. A bound, approved offline library can open a previously visited area from cached tiles, but the overview alone is not evidence that depth coverage is ready.
 
@@ -18,11 +18,21 @@ IHO-IOC GEBCO Gazetteer of Undersea Feature Names, [www.gebco.net](https://www.g
 
 Long trenches, ridges and rises enter at z0 (at least 1,000 km of supplied line) or z2 (400 km). Other ridges and broad features enter at z4, seamounts and canyons at z6, smaller features at z7. MapLibre suppresses colliding names, including conflicts with basemap place labels. Only the switch requests the worldwide file, from DiveAtlas; it is not precached with the shell and does not require the Gazetteer service at runtime.
 
-### Optional dive centres and access points
+When the chart settles, labels can include an approximate negative depth from the already displayed NOAA grid at the original Gazetteer point. No per-label request or coastal estimate contributes. This is neither a feature's relief nor its extreme depth.
 
-Two independent switches reveal **Dive centres** and **Shore entries & boat departures** from zoom 8. The [coverage, source notices and downloadable data](dive-facilities/v1-20261212/credits.html) distinguish OSM-tagged facilities from Wikivoyage waypoints. The map requests only an enabled layer's small index and occupied 2° cells in view. Versioned tiles share the public chart cache; they are not shell assets and never require a runtime query to an operator or directory.
+### Optional mountain names
 
-To reproduce v1, download [Scuba Guide's licensed CSV](https://scuba.guide/spots/data/osm-dive-features.csv) and run `python scripts/build-dive-facilities.py <csv-path>`. The builder pins its SHA-256 and keeps only explicit centre tags and individually reviewed entry objects; the separate Cape Peninsula adaptations have permanent source links. Publish a new version when data change so offline tiles cannot change meaning.
+The [regional index](mountain-names/v1-20261219/index.json) records the SHA-256 of the 19 December 2026 [GeoNames worldwide export](https://download.geonames.org/export/dump/allCountries.zip), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). DiveAtlas filtered and ranked this data to select 95,921 labels across 360 nonempty 10° cells. To rebuild with Python 3.11+, run `python scripts/build-mountain-names.py allCountries.zip chart/mountain-names/<new-edition>`; the upstream download changes daily. Keep editions immutable and update `MOUNTAIN_EDITION`, the shell version and attribution date on refresh.
+
+At zooms 6–9, the highest named mountain, peak or volcano (MT, PK, VLC) per Mercator tile two levels finer is eligible. Ranking uses recorded elevation, falling back to GeoNames DEM, with a 400 m floor. This is a spacing rule, not prominence. The files contain `[longitude, latitude, name, height, first zoom]` rows with a trailing `1` for DEM estimates (marked ≈). Only visible cells are requested and cached. At zoom 10 the overview is replaced by `mountain_peaks` from the existing VersaTiles OpenStreetMap tiles, using the same language preference as places and a valid `ele` where available. Names and coverage may differ. Collisions suppress some labels; neither source changes the NOAA readings.
+
+### Optional ferry routes
+
+Worldwide ways tagged `route=ferry`, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived database is available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/): credit the contributors and share adapted databases under the same terms. Download [index.json](ferry-routes/v1-20261219/index.json) and each `<cell>.json` beside it for the keys in `cells`. Each row is `[path ID, [[longitude, latitude], …]]`; keep each ID once. Complete paths are repeated in the 5° cells touched by their segment bounds. The chart requests only visible indexed cells, from zoom 6, via the public chart cache.
+
+The 2026-12-19T16:03:39Z snapshot contains 31,248 ways and 541,751 unique undirected segments. Ways may be parts of several routes. Relation-only geometry without the way tag is omitted; separate near-parallel paths are not merged. These are not sailing directions, schedules or live traffic.
+
+To rebuild, save the JSON result of `[out:json][timeout:180][date:"2026-12-19T16:03:39Z"];way["route"="ferry"];out skel geom;` from [Overpass](https://overpass-api.de/api/interpreter) to `ferries.json`, then run `node scripts/build-ferry-routes.mjs ferries.json chart/ferry-routes/<new-edition>`. For a refresh omit the date, review the totals, and update `FERRY_EDITION`, credits and shell version together. Clients never query Overpass.
 
 ### Optional wrecks
 

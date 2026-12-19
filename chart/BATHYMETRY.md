@@ -34,20 +34,39 @@ lightest colour; deeper water keeps the darkest. Neither mode changes the
 centre depth, grid spacing, land mask, or source data.
 
 **Layers → Land elevation** is off by default. It colours valid non-negative
-heights outside both Shortbread `ocean` and `water_polygons` on a fixed scale
+heights outside both Shortbread `ocean` and `water_polygons`, initially
 from 0 to 5,000+ metres above each source's datum. Below-datum land, gaps and
 cells where the grid and shoreline disagree get no terrain tint. Water
 features omitted or simplified by the basemap at a given zoom cannot be
 masked precisely. The same numeric tiles, native zoom caps and cache apply;
-only this option requests elevations for wholly inland tiles. No terrain
+only this option or **Highest & lowest** requests elevations for wholly inland tiles. No terrain
 value enters the depth slider or centre sounding.
+
+**Highest & lowest** compares signed measurements across both surfaces, even
+when land colours, contour lines and both fits are off. The triangles mark
+centres of visible, valid display-grid cells, not interpolated peaks or
+surveyed coordinates. The chart compares unrounded values in each source's
+own datum, then rounds the labels to metres. It shows one representative per
+extreme (one shared marker for a uniform view), and none without coverage.
+Markers hide during camera movement and update as visible tiles arrive.
+Missing tiles may change either result. Zoom and source resolution matter:
+the same native cell may be repeated when the display grid is enlarged.
 
 **Fit land to view** starts off. When on, it maps the lowest and highest
 valid visible land cells to the ends of the same palette, with equal elevation
 steps between colours. The key follows the viewport as it moves and tiles
 arrive. A flat view shows one colour and height; a view without valid land
-shows no elevation range. Switching fit off restores the fixed scale. Neither
-fit changes contour levels, source resolution or the other surface's colours.
+shows no elevation range. As with depth, switching fit off unlocks the current
+limits for dragging or keyboard adjustment. Until first fitted, the terrain
+scale retains its closer lowland colour stops. Neither independent fit changes
+contour levels, source resolution or the other surface's colours.
+
+**Use sea colours** temporarily replaces both controls with a single scale
+(initially 0–12,000 m) for absolute metres from each grid's zero. **Fit colours
+to view** anchors the light end at zero and follows the largest valid visible
+height or depth, even with only one surface present. Turning fit off keeps
+those limits for adjustment. Turning off shared colours or land restores the
+independent settings. No additional grid requests are needed.
 
 While panning the world overview (XYZ 0–1), the chart can reuse a full-density
 image of each visible depth tile, including its shore mask, contours and metre
@@ -90,7 +109,7 @@ The publisher's [public NOAA ArcGIS item](https://www.arcgis.com/home/item.html?
 * In the MapLibre 512-pixel tile convention, the 256 exported samples provide a half-display-resolution thematic overlay. Numeric **source** XYZ caps: ETOPO **9**, CRMs **13**, Monterey/Guam **14**. These are chosen from the source's native angular spacing, respectively ~463 m, ~31 m and ~10 m north–south; east–west spacing decreases with latitude. At higher zoom, previously fetched numeric parents are reused, **not** re-requested at fictional resolution. Ocean geometry can still refine up to Shortbread z14; broad raster context disappears three levels past its numeric cap rather than covering the screen indefinitely with one enlarged cell. A readout can still identify the nearest available datum-labelled grid cell (`beyondDisplay: true`). No claim of survey accuracy follows from cell spacing.
 * Raster XYZ rounds the camera zoom to the nearest integer (halves round up). At rest, ETOPO shading stops at camera **11.5**; where covered, the 1″ coastal grids shade from **6.5 to below 15.5**, and the ⅓″ Monterey/Guam grids from **10.5 to below 16.5**. The centre readout can still report a real native grid cell beyond those cutoffs, labelled **beyond mapped detail**.
 * **Grid ≈…** beside the metric scale reports approximate north–south native cell spacing at the map centre (15″ ≈460 m, 1″ ≈31 m, ⅓″ ≈10 m). It uses the grid that supplied the valid centre reading, including a coarser fallback in a source hole. Hover or read its accessible description for the source, angular spacing and overview/overzoom context. It disappears while moving or without a valid submerged centre cell. It is not survey accuracy, water depth, a screen pixel measurement, or a claim about the whole viewport.
-* The unboxed number **below the crosshair** is the approximate modelled depth from that same centre sample. During a drag or its glide the crosshair stays fixed. **Last:** shows the most recently verified sample along the pan, updated from loaded tiles at most ten times per second; **—** means no reading. Confirmed land and missing data clear the number. Moving probes do not fetch tiles; a pause over an uncached cell can request the actual centre even while the pointer is down. On settling, the readout returns to the exact centre cell. Sub-metre depths read **<1 m**; **· coarse** means the grid is beyond its shading limit. Open the map credits or **Settings → About & credits → At map centre** for source, vertical datum and sampling details.
+* The unboxed number **below the crosshair** is the approximate modelled depth from that same centre sample. During a drag or its glide the crosshair stays fixed. **Last:** shows the most recently verified sample along the pan, updated from loaded tiles at most ten times per second; **—** means no reading. Confirmed land and missing data clear the number. Moving probes do not fetch tiles; a pause over an uncached cell can request the actual centre even while the pointer is down. On settling, the readout returns to the exact centre cell. Sub-metre depths read **<1 m**; **· coarse** means the grid is beyond its shading limit. Open the map credits or **Settings → About → At map centre** for source, vertical datum and sampling details.
 * The rectangular envelopes, display thresholds and source names are defined in `bathymetryGrids` in `src/field-bathymetry.js`. The BIP validity mask, not the rectangle, determines coverage. Display tiles start with the finest eligible grid and request coarser grids **only for unresolved cells**. Valid dry cells never supply depths. The renderer returns the finished tile, not a preliminary coarse estimate; the centre readout independently resolves its target cell and datum, never the depth from the previous camera position. A small ring beside the metric scale indicates that tiles for the current view are still loading, not that the centre reading or the logbook is pending. **Negative elevation alone does not establish ocean:** display tiles are additionally clipped against actual vector ocean polygons, including islands/holes, and the same mask vetoes centre samples. An unavailable mask fails closed.
 * The online worldwide layer starts its fixed, location-independent NOAA catalog lookup alongside the first ocean masks. Unless land elevation is on, it sends a numeric footprint only after confirming a tile has an ocean polygon. The basemap and water masks share the same original Shortbread response; the paper background is added only to the basemap copy. Numeric and vector caches each hold at most 40 entries per chart; the map and the readout share six cancellable download slots.
 * Catalogue, mask, basemap and numeric downloads share the same retry policy. A network failure, 20-second attempt timeout, or HTTP 408/429/500/502/503/504 gets up to **three retries**, about 1, 2 and 4 seconds apart with jitter. A provider's `Retry-After` takes precedence when longer; a 429 without a usable header pauses that origin for at least 60 seconds. Waits do not occupy download slots and stop when their last consumer leaves. Valid land/no-data, malformed payloads and permanent HTTP failures are not retried. Recovering a request repaints the current view without a pan; after the budget runs out the chart reports unavailable data rather than polling indefinitely.

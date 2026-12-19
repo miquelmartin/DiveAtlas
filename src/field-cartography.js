@@ -11,8 +11,8 @@ import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
+import { ferryLayer, mountainLayer, summitLabels } from "./field-regional.js";
 import { publicChartCache } from "./public-chart-cache.js";
-import { facilityLayers } from "./field-facilities.js";
 
 const sea = "#b0d1c9",
   land = "#eee6cd";
@@ -192,9 +192,7 @@ function addChartScale(map, viewportPending) {
   // touch: map gestures bubble to the canvas container, unlike the controls pane.
   row.append(scale.onAdd(map), grid, status);
   map.getCanvasContainer().append(row);
-  const message = document.createElement("span");
-  message.className = "visually-hidden";
-  message.textContent = "Loading map tiles";
+  const message = document.getElementById("field-tile-loading-template").content.firstElementChild.cloneNode(true);
   let visible = false, lost = false, frame = 0, timer = 0;
   const loading = () => visible && !document.hidden && !lost && (viewportPending() || !map.areTilesLoaded());
   function update() {
@@ -328,15 +326,15 @@ function installBase(map, scheme) {
     tiles: [`${scheme}://tile/{z}/{x}/{y}`],
     maxzoom: 14,
   });
-  const osm = (id, sourceLayer, type, paint, layout = {}, minzoom = 4) =>
+  const osm = (id, sourceLayer, type, paint, options = {}) =>
     map.addLayer({
       id: `osm-${id}`,
       source: "osm",
       "source-layer": sourceLayer,
       type,
-      minzoom,
+      minzoom: 4,
       paint,
-      layout,
+      ...options,
     });
   osm("paper", "atlas_paper", "fill", {
     "fill-color": land,
@@ -355,13 +353,20 @@ function installBase(map, scheme) {
       land,
     ],
   });
-  for (const layer of ["ocean", "water_polygons"])
-    osm(layer, layer, "fill", { "fill-color": sea, "fill-antialias": false });
+  const water = { "fill-color": sea, "fill-antialias": false };
+  osm("ocean", "ocean", "fill", water);
+  const river = ["==", ["get", "kind"], "river"];
+  osm("water_polygons", "water_polygons", "fill", water, { filter: ["!", river] });
+  // Wide rivers can be present several zooms before water_lines. Only
+  // filter the visible ink; the elevation mask still uses all water.
+  osm("rivers", "water_polygons", "fill", {
+    "fill-color": "#82babe", "fill-outline-color": "#237784",
+  }, { filter: river });
   osm("streams", "water_lines", "line", {
-    "line-color": "#8ab8b2",
-    "line-width": 0.8,
-  });
-  osm("buildings", "buildings", "fill", { "fill-color": "#d6cdb7" }, {}, 12);
+    "line-color": ["case", river, "#237784", "#5499a2"],
+    "line-width": ["case", river, 1.65, 1],
+  }, { minzoom: 9 });
+  osm("buildings", "buildings", "fill", { "fill-color": "#d6cdb7" }, { minzoom: 12 });
   const major = [
     "in",
     ["get", "kind"],
@@ -378,6 +383,12 @@ function installBase(map, scheme) {
   const updateRoads = () => map.setPaintProperty("osm-roads", "line-color", roadColours());
   terrain.addEventListener("change", updateRoads);
   map.once("remove", () => terrain.removeEventListener("change", updateRoads));
+  // Place labels take collision priority over both regional and local summits.
+  map.addLayer({
+    ...summitLabels(labelFont, placeLabel()),
+    id: "osm-mountains", source: "osm", "source-layer": "mountain_peaks", minzoom: 10,
+    filter: ["!=", ["coalesce", placeLabel(), ""], ""],
+  });
   osm(
     "places", "place_labels", "symbol",
     {
@@ -385,12 +396,12 @@ function installBase(map, scheme) {
       "text-halo-color": "#eee6cd",
       "text-halo-width": 1.2,
     },
-    {
+    { layout: {
       "text-field": placeLabel(),
       "text-size": 11,
       "text-font": labelFont,
       "text-max-width": 26,
-    },
+    } },
   );
 }
 
@@ -440,7 +451,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   });
   function updateDepthLayers() {
     if (!ready || lost) return;
-    if (oceanVisible && !map.getLayer(relative.id)) map.addLayer(relative, "osm-streams");
+    if (oceanVisible && !map.getLayer(relative.id)) map.addLayer(relative, "osm-rivers");
     else if (!oceanVisible && map.getLayer(relative.id)) map.removeLayer(relative.id);
     updateStatus();
   }
@@ -485,17 +496,49 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     reticle = document.getElementById("field-reticle"),
     sounding = document.getElementById("field-sounding");
   const landmarks = document.getElementById("field-landmarks");
-  const facilityFailures = new Set();
-  const updateFacilities = facilityLayers(map, () => ready && !lost && !deferDetail, inViewport, (id, failed) => {
-    if (failed) facilityFailures.add(id); else facilityFailures.delete(id);
+  const detailReady = () => ready && !lost && !deferDetail;
+  let wreckDivesFailed = false, ferriesFailed = false, mountainsFailed = false;
+  const updateMountains = mountainLayer(map, detailReady, labelFont, value => {
+    mountainsFailed = value;
     updateStatus();
   });
-  let wreckDivesFailed = false;
-  const updateWreckDives = wreckDiveLayer(map, labelFont, () => ready && !lost && !deferDetail, value => {
+  const updateFerries = ferryLayer(map, detailReady, value => {
+    ferriesFailed = value;
+    updateStatus();
+  });
+  const updateWreckDives = wreckDiveLayer(map, labelFont, detailReady, value => {
     wreckDivesFailed = value;
     updateStatus();
   });
-  let landmarksFailed = false;
+  let landmarksFailed = false, landmarkKey, depthLabels = "";
+  async function labelLandmarkDepths() {
+    if (!landmarks?.checked || lost || landmarksFailed || !oceanVisible || map.isMoving()) return;
+    const source = map.getSource("landmarks");
+    if (!source || !map.isSourceLoaded("landmarks")) return;
+    const zoom = map.getZoom(), bounds = map.getBounds();
+    const key = `${zoom}:${bounds.toArray()}:${relative.getCoverage().keys.size}`;
+    if (key === landmarkKey) return;
+    // Use the original Gazetteer coordinates, not quantized vector-tile
+    // positions. A cold or masked cell stays unnamed by depth, never fetched.
+    const {features} = await source.getData();
+    if (lost || map.getSource("landmarks") !== source || map.isMoving() || zoom !== map.getZoom()) return;
+    const labels = [], anchor = map.getCenter().lng;
+    for (const {id, properties, geometry} of features) {
+      if (properties.z > zoom) continue;
+      const [lng,lat] = geometry.coordinates;
+      if (Math.abs(lat) > latitudeLimit || !bounds.contains([near(lng,anchor),lat])) continue;
+      const depth = relative.depthAt(lng,lat);
+      if (depth >= .5) labels.push(id, `\n≈−${Math.round(depth)} m`);
+    }
+    const next = labels.join(",");
+    if (next !== depthLabels) {
+      depthLabels = next;
+      map.setLayoutProperty("landmarks", "text-field", labels.length
+        ? ["concat", ["get","name"], ["match",["id"],...labels,""]] : ["get","name"]);
+    }
+    if (!relativePending) landmarkKey = key;
+  }
+  map.on("idle", labelLandmarkDepths);
   function updateLandmarks() {
     if (!ready || lost || !landmarks) return;
     if (landmarks.checked && navigator.onLine && !map.getSource("landmarks")) {
@@ -516,6 +559,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
         paint: { "text-color": "#355657", "text-halo-color": "#e9f1e7", "text-halo-width": 1.2 },
       }, "osm-places");
     } else if (!landmarks.checked && map.getSource("landmarks")) {
+      landmarkKey = undefined;
+      depthLabels = "";
       map.removeLayer("landmarks");
       map.removeSource("landmarks");
       landmarksFailed = false;
@@ -533,8 +578,9 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
       );
     if (failedWorld) warnings.push("World overview unavailable");
     if (!navigator.onLine) warnings.push("Offline · saved map tiles only");
-    if (facilityFailures.size) warnings.push(`Some ${[...facilityFailures].map(id => id === "centres" ? "dive centres" : "access points").join(" and ")} unavailable · switch off and on to retry`);
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
+    if (ferriesFailed) warnings.push("Some ferry routes unavailable · switch off and on to retry");
+    if (mountainsFailed) warnings.push("Some mountain names unavailable · switch off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
     if (
@@ -547,7 +593,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
       oceanVisible &&
       relativeFailed
     )
-      warnings.push(band.terrain ? "Some depth or elevation tiles unavailable" : "Some bathymetry tiles unavailable");
+      warnings.push(band.terrain || document.getElementById("field-extrema").checked
+        ? "Some depth or elevation tiles unavailable" : "Some bathymetry tiles unavailable");
     if (!lost && oceanVisible && readoutAt === "unavailable") warnings.push(readout);
     if (Math.abs(lat) > 84) warnings.push("Mercator chart ends at 85.05° N/S");
     const message = warnings.join(" · ");
@@ -560,8 +607,16 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (sounding.textContent !== label) sounding.textContent = label;
     reticle.hidden = lost || !oceanVisible || (!panning && readoutAt !== "depth");
   }
-  const osmLayers = () =>
-    map.getStyle().layers.filter((l) => l.source === "osm");
+  const roads = document.getElementById("field-roads"), rivers = document.getElementById("field-rivers");
+  const overlays = new Map([["osm-roads", roads], ["osm-rivers", rivers], ["osm-streams", rivers],
+    ["osm-mountains", document.getElementById("field-mountains")]]);
+  function updateBasemap() {
+    if (!ready || lost) return;
+    for (const [id, control] of overlays)
+      map.setLayoutProperty(id, "visibility", detailVisible && control.checked ? "visible" : "none");
+  }
+  const baseControls = new Set([...overlays.values(), document.getElementById("field-terrain")]);
+  for (const control of baseControls) control.addEventListener("change", updateBasemap);
   function clearGrid() {
     grid.textContent = "";
     grid.removeAttribute("title");
@@ -633,12 +688,16 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   function update(keepPanReading = false) {
     if (!ready || lost) return;
     updateWreckDives();
+    updateFerries();
+    updateMountains();
     const showOcean = !deferDetail;
     const visible = showOcean && map.getZoom() >= 4;
     if (visible !== detailVisible) {
       detailVisible = visible;
-      for (const { id } of osmLayers())
-        map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+      for (const {id, source} of map.getStyle().layers)
+        if (source === "osm" && !overlays.has(id))
+          map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+      updateBasemap();
     }
     if (showOcean !== oceanVisible) {
       oceanVisible = showOcean;
@@ -651,7 +710,6 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
       if (!readout) readout = "Loading ocean grid…";
       sampleCentre();
     }
-    updateFacilities();
     updateStatus();
   }
   map.on("error", (event) => {
@@ -704,10 +762,12 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     }, Math.max(0, nextPanSample - performance.now()));
   });
   map.on("webglcontextlost", () => {
+    landmarkKey = undefined;
     if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
     updateWreckDives();
-    updateFacilities();
+    updateFerries();
+    updateMountains();
     panning = false;
     cancelReading();
     clearReading();
@@ -717,6 +777,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     const restore = () => {
       lost = false;
       updateLandmarks();
+      updateBasemap();
       updateDepthLayers();
       update();
     };
@@ -728,6 +789,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   map.once("remove", () => {
     cancelReading();
     band.destroy();
+    for (const control of baseControls) control.removeEventListener("change", updateBasemap);
     landmarks?.removeEventListener("change", updateLandmarks);
     window.removeEventListener("offline", update);
     window.removeEventListener("online", update);

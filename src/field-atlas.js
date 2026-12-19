@@ -488,10 +488,6 @@ export function createFieldAtlas(navigate) {
   function openAccount() {
     accountDialog.showModal();
   }
-  by("gate-login").onclick = () => {
-    openAccount();
-    document.getElementById("sign-in").focus();
-  };
   by("gate-account").onclick = () => {
     openAccount();
     document.getElementById("invitation-token").focus();
@@ -588,30 +584,93 @@ export function createFieldAtlas(navigate) {
   by("plus").onclick = () => map?.zoomIn({ duration: 200 });
   by("minus").onclick = () => map?.zoomOut({ duration: 200 });
   by("fit").onclick = () => fit();
+  const locate = by("locate"), locationStatus = by("location-status");
+  let locationRequest, locationMarker;
+  function endLocationRequest(message = "", announceOnly = false) {
+    locationRequest = null;
+    locate.removeAttribute("aria-busy");
+    locationStatus.classList.toggle("visually-hidden", announceOnly);
+    locationStatus.textContent = message;
+  }
+  function clearLocation(message) {
+    endLocationRequest(message);
+    locationMarker?.remove();
+    locationMarker = null;
+  }
+  window.addEventListener("pagehide", () => clearLocation());
+  locate.onclick = () => {
+    if (!map || locationRequest) return;
+    if (!navigator.geolocation?.getCurrentPosition) {
+      clearLocation("Location is unavailable in this browser.");
+      return;
+    }
+    const request = Symbol();
+    locationRequest = request;
+    locate.setAttribute("aria-busy", "true");
+    locationStatus.classList.remove("visually-hidden");
+    locationStatus.textContent = "Finding your location…";
+    navigator.geolocation.getCurrentPosition(({ coords: { latitude, longitude } }) => {
+      if (locationRequest !== request) return;
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+          Math.abs(latitude) > latitudeLimit || Math.abs(longitude) > 180) {
+        clearLocation("This position is outside the chart.");
+        return;
+      }
+      const center = [longitude, latitude];
+      map.jumpTo({ center, zoom: 6 });
+      if (locationMarker) locationMarker.setLngLat(center);
+      else {
+        const dot = document.createElement("span");
+        dot.className = "field-location-dot";
+        dot.setAttribute("aria-hidden", "true");
+        locationMarker = siteMarker(map, center, dot);
+      }
+      endLocationRequest("Map centred on your location.", true);
+    }, ({ code }) => {
+      if (locationRequest !== request) return;
+      if (code === 1) clearLocation("Location access denied. Allow location in your browser settings to try again.");
+      else if (code === 3) clearLocation("Location request timed out. Try again.");
+      else clearLocation("Location unavailable. Try again.");
+    }, { timeout: 10000, maximumAge: 0 });
+  };
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
-  for (const id of ["terrain", "contours", "landmarks", "wreck-dives", "centres", "access"]) {
+  function layerPreference(id, defaultOn = false) {
     // Keep the original browser preference across wreck catalogue editions.
-    const control = by(id), key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
+    const key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
+    const override = defaultOn ? "off" : "on";
+    let enabled = defaultOn;
     try {
       const saved = localStorage.getItem(key);
-      control.checked = saved === "on";
-      if (saved !== null && saved !== "on") console.warn(`Ignoring invalid ${id} layer preference`);
+      if (saved === override) enabled = !defaultOn;
+      else if (saved !== null) console.warn(`Ignoring invalid ${id} layer preference`);
     } catch (error) {
       console.warn(`Cannot read ${id} layer preference`, error);
     }
-    control.addEventListener("change", () => {
-      try {
-        if (control.checked) localStorage.setItem(key, "on");
-        else localStorage.removeItem(key);
-      } catch (error) {
-        console.warn(`Cannot save ${id} layer preference`, error);
-      }
-    });
+    return {
+      get enabled() { return enabled; },
+      set enabled(value) {
+        enabled = value;
+        try {
+          if (value === defaultOn) localStorage.removeItem(key);
+          else localStorage.setItem(key, override);
+        } catch (error) {
+          console.warn(`Cannot save ${id} layer preference`, error);
+        }
+      },
+    };
   }
-  const wreckCredit = () => { by("wreck-credit").hidden = !by("wreck-dives").checked; };
-  by("wreck-dives").addEventListener("change", wreckCredit);
-  wreckCredit();
+  for (const id of ["terrain", "sea-colours", "contours", "extrema", "mountains", "rivers", "ferries", "landmarks", "wreck-dives"]) {
+    const control = by(id), preference = layerPreference(id, control.defaultChecked);
+    control.checked = preference.enabled;
+    control.addEventListener("change", () => { preference.enabled = control.checked; });
+  }
+  const roads = by("roads"), baseRoads = layerPreference("roads", true), terrainRoads = layerPreference("terrain-roads");
+  const roadPreference = () => by("terrain").checked ? terrainRoads : baseRoads;
+  const showRoadPreference = () => { roads.checked = roadPreference().enabled; };
+  showRoadPreference();
+  by("terrain").addEventListener("change", showRoadPreference);
+  roads.addEventListener("change", () => { roadPreference().enabled = roads.checked; });
   function showLayers(open) {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));
@@ -661,7 +720,7 @@ export function createFieldAtlas(navigate) {
     if (mobile.matches && !detail.hidden) picker.hidden = true;
     sync();
   });
-  function cover(title, copy, action, error = false) {
+  function cover(title = "Getting things ready", copy = "", action, error = false) {
     stage.setAttribute("data-covered", "");
     stage.toggleAttribute("data-map-error", error);
     by("map").inert = true;
@@ -673,6 +732,8 @@ export function createFieldAtlas(navigate) {
   }
   function removeMap() {
     clearTimeout(startupTimer);
+    clearLocation();
+    if (map) stage.append(by("reticle"));
     const previous = map;
     map = enableDetail = null;
     for (const { marker } of markers.values()) marker.remove();
@@ -696,8 +757,8 @@ export function createFieldAtlas(navigate) {
     }
     if (!account) {
       const { status } = cloud.session;
-      if (cloud.busy || cloud.signingOut) cover("Checking map access", "Verifying access before opening the chart.");
-      else if (status === "unauthenticated") cover("Sign in to open the map", "Use your invited Microsoft account to explore the depth chart.", "login");
+      if (cloud.busy || cloud.signingOut) cover();
+      else if (status === "unauthenticated") cover("Sign in to DiveAtlas", "Use your invited Microsoft account to open the map and your dive library.", "login");
       else if (["uninvited", "denied"].includes(status)) cover("An invitation is required", "Redeem a token from the owner to open the depth chart.", "account");
       else if (!navigator.onLine) cover("Map unavailable offline", "Connect and verify an approved account on this device first.", "retry");
       else cover("Map access unavailable", "We couldn't verify access to this chart. Check your connection and try again.", "retry");
@@ -724,7 +785,7 @@ export function createFieldAtlas(navigate) {
   function show() {
     if (!mapAccount) return;
     if (!map && !unavailable) {
-      cover("Loading the depth chart", "Preparing the first depths in view. Finer detail will follow.");
+      cover();
       try {
         map = chartMap(by("map"));
       } catch (error) {
@@ -737,6 +798,9 @@ export function createFieldAtlas(navigate) {
         return;
       }
       const opening = map;
+      // Keep the centre cross behind the location dot and the sounding below it.
+      map.getCanvasContainer().append(by("reticle"));
+      map.on("movestart", () => endLocationRequest());
       const initialView = result => {
         if (map !== opening) return;
         clearTimeout(startupTimer);
@@ -749,6 +813,7 @@ export function createFieldAtlas(navigate) {
         } else {
           const returnFocus = by("gate").contains(document.activeElement);
           by("gate").hidden = true;
+          by("gate").removeAttribute("data-working");
           by("map").inert = false;
           stage.removeAttribute("data-covered");
           stage.removeAttribute("data-map-error");
@@ -773,11 +838,19 @@ export function createFieldAtlas(navigate) {
   return {
     openSettings,
     updateStatus,
+    startupFailed(message) {
+      if (!by("gate").hasAttribute("data-working")) return false;
+      clearTimeout(startupTimer);
+      cover("DiveAtlas could not start", message, "retry");
+      return true;
+    },
     show,
+    hide: clearLocation,
     update(records, mappings, profileRecords, cloud) {
       const hadSites = groups.size > 0;
       if (sessionKey !== cloud.epoch) {
         sessionKey = cloud.epoch;
+        clearLocation();
         picks.clear();
         picker.hidden = true;
         detail.hidden = true;

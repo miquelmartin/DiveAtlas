@@ -155,28 +155,35 @@
       <section id="atlas-workspace" class="workspace field-screen" aria-label="Field Atlas">
         <div id="field-stage" data-covered>
           <div id="field-map" inert aria-label="Field chart of your mapped dives"></div>
+          <template id="field-tile-loading-template">
+            <div><svg aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 13 13"><circle cx="6.5" cy="6.5" r="5" pathLength="100" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"/></svg><span class="visually-hidden">Loading map tiles</span></div>
+          </template>
+          <template id="field-extreme-template">
+            <div class="field-extreme">
+              <svg width="100%" height="100%" aria-hidden="true" fill="none" stroke-linejoin="round">
+                <path stroke="var(--paper)" stroke-width="4.5"/>
+                <path stroke="currentColor" stroke-width="2"/>
+                <g>
+                  <path d="M0 -10 L10 8 L-10 8 Z" fill="var(--accent)" stroke="var(--paper)" stroke-width="2.25"/>
+                  <circle r="3.4" fill="var(--paper)"/>
+                  <circle r="1.8" fill="currentColor"/>
+                </g>
+              </svg>
+              <div class="field-extreme-card"><strong></strong><b></b> m</div>
+            </div>
+          </template>
           <section id="field-gate" data-working aria-labelledby="field-gate-title">
             <div class="field-gate-card">
-              <span class="field-gate-kicker">Field Atlas · Depth chart</span>
+              <img src="icons/logo-192.png?v=e23" width="120" height="120" alt="DiveAtlas">
               <div role="status" aria-live="polite" aria-atomic="true">
-                <h2 id="field-gate-title" tabindex="-1">Checking map access</h2>
-                <p id="field-gate-copy">Verifying access before opening the chart.</p>
+                <h2 id="field-gate-title" tabindex="-1">Getting things ready</h2>
+                <p id="field-gate-copy"></p>
               </div>
-              <button type="button" id="field-gate-login" hidden>Sign in with Microsoft</button>
+              <a id="field-gate-login" href="api/auth/login" hidden>Sign in with Microsoft</a>
               <button type="button" id="field-gate-account" hidden>Redeem an invitation</button>
               <button type="button" id="field-gate-retry" hidden>Try again</button>
             </div>
           </section>
-          <svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
-            <defs>
-              <symbol id="field-symbol-centre" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="6" width="8" height="15" rx="3"/><path d="M11 6V3h4m-6 7h4m2-4c5 0 2 6 4 7"/></g></symbol>
-              <symbol id="field-symbol-shore" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V5a2 2 0 0 1 4 0m3 12V5a2 2 0 0 1 4 0M7 9h7m-7 4h7M2 19q2-3 5 0t5 0t5 0t5 0"/></g></symbol>
-              <symbol id="field-symbol-boat" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13h18l-4 5H7Zm4 0 2-6h6l3 6M12 7V4"/><path d="M3 20q2-2 5 0t5 0t5 0" stroke-linecap="round"/></g></symbol>
-            </defs>
-          </svg>
-          <template id="field-facility-template">
-            <button type="button" class="field-facility"><svg aria-hidden="true" viewBox="0 0 24 24"><use></use></svg><span aria-hidden="true"></span></button>
-          </template>
           <template id="field-flag-template">
             <button type="button" class="field-pin">
               <svg viewBox="-22 -22 44 44" aria-hidden="true" focusable="false">
@@ -207,34 +214,64 @@
             <div class="field-layers">
               <button type="button" id="field-layers" aria-expanded="false" aria-controls="field-layer-options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5Zm0 4 9 5 9-5m-18 4 9 5 9-5"/></svg>Layers</button>
               <div id="field-layer-options" role="group" aria-labelledby="field-layers" hidden>
-                <div class="field-band-heading"><strong>Depth colours</strong><span id="field-depth-window"></span></div>
-                <div id="field-depth-band">
-                  <input id="field-shallow" type="range" min="0" max="12000" step="any" value="0" aria-label="Shallow colour limit" aria-describedby="field-depth-hint" autocomplete="off">
-                  <input id="field-deep" type="range" min="0" max="12000" step="any" value="12000" aria-label="Deep colour limit" aria-describedby="field-depth-hint" autocomplete="off">
-                </div>
-                <small class="visually-hidden" id="field-depth-hint">Fit to view uses the shallowest and deepest visible water for the map colours. The handles stay locked at the rail ends while on. Turn it off to adjust the current limits.</small>
-                <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
-                <hr>
+                <template id="field-colour-scale">
+                  <div class="field-band-heading"><strong></strong><span></span></div>
+                  <div class="field-band">
+                    <input type="range" min="0" step="any" autocomplete="off">
+                    <input type="range" min="0" step="any" autocomplete="off">
+                  </div>
+                </template>
                 <label>Land elevation<input id="field-terrain" type="checkbox" role="switch" aria-controls="field-terrain-options" aria-describedby="field-terrain-hint" autocomplete="off"></label>
                 <div id="field-terrain-options" hidden>
-                  <div id="field-terrain-key"></div>
-                  <label>Fit land to view<input id="field-fit-terrain" type="checkbox" role="switch" aria-controls="field-terrain-key" aria-describedby="field-terrain-fit-hint field-terrain-key" autocomplete="off"></label>
-                  <small class="visually-hidden" id="field-terrain-fit-hint">Use the lowest and highest visible land elevations for the colours. Turn off to restore the fixed scale.</small>
+                  <label>Use sea colours<input id="field-sea-colours" type="checkbox" role="switch" aria-describedby="field-shared-hint" autocomplete="off"></label>
+                  <div id="field-terrain-scale">
+                    <label>Fit land to view<input id="field-fit-terrain" type="checkbox" role="switch" aria-controls="field-terrain-band" aria-describedby="field-terrain-fit-hint" autocomplete="off"></label>
+                    <small id="field-terrain-fit-hint" hidden>Fit to visible land elevations. Turn off to adjust the current limits.</small>
+                  </div>
                 </div>
                 <small class="visually-hidden" id="field-terrain-hint">Metres above the grid datum. Contour lines also show elevation with a plus sign.</small>
-                <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
+                <label>Mountain names<input id="field-mountains" type="checkbox" role="switch" aria-describedby="field-mountains-hint" autocomplete="off"></label>
+                <small id="field-mountains-hint" hidden>Regional summits from zoom 6, more names from zoom 10.</small>
+                <label>Roads<input id="field-roads" type="checkbox" role="switch" aria-describedby="field-roads-hint" autocomplete="off" checked></label>
+                <small class="visually-hidden" id="field-roads-hint">Remembered separately with land elevation on and off.</small>
+                <label>Rivers<input id="field-rivers" type="checkbox" role="switch" aria-describedby="field-rivers-hint" autocomplete="off" checked></label>
+                <small id="field-rivers-hint" hidden>Zoom in for smaller waterways. Lines appear from zoom 9.</small>
+                <label>Ferry routes<input id="field-ferries" type="checkbox" role="switch" aria-describedby="field-ferries-hint" autocomplete="off"></label>
+                <small id="field-ferries-hint" hidden>Mapped crossings appear from zoom 6. Not live traffic.</small>
+                <hr>
+                <div id="field-depth-scale">
+                  <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
+                  <small id="field-depth-hint" hidden>Fit to visible water depths. Turn off to adjust the current limits.</small>
+                </div>
                 <label>Undersea landmarks<input id="field-landmarks" type="checkbox" role="switch" autocomplete="off"></label>
                 <label>Wrecks<input id="field-wreck-dives" type="checkbox" role="switch" aria-describedby="field-wreck-hint" autocomplete="off"></label>
                 <small class="visually-hidden" id="field-wreck-hint">Numbers count nearby mapped wrecks, not dives. Select a group to inspect it or zoom in. A pin does not imply diving access.</small>
-                <small id="field-wreck-credit" hidden><a href="chart/wreck-dives/v13-20261215/credits.html" target="_blank" rel="noopener">UKHO · NMS · MaSS · Submersion · Scuba Guide · © OpenStreetMap contributors · source credits</a></small>
                 <hr>
-                <label><span class="field-symbol-key"><svg aria-hidden="true"><use href="#field-symbol-centre"></use></svg>Dive centres</span><input id="field-centres" type="checkbox" role="switch" aria-describedby="field-facility-hint" autocomplete="off"></label>
-                <label><span><span class="field-symbol-key"><svg aria-hidden="true"><use href="#field-symbol-shore"></use></svg>Shore entries</span> &amp; <span class="field-symbol-key"><svg aria-hidden="true"><use href="#field-symbol-boat"></use></svg>boat departures</span></span><input id="field-access" type="checkbox" role="switch" aria-describedby="field-facility-hint" autocomplete="off"></label>
-                <small id="field-facility-hint">Regional coverage from zoom 8. <a href="chart/dive-facilities/v1-20261212/credits.html" target="_blank" rel="noopener">Sources &amp; locations</a></small>
+                <div id="field-shared-scale" hidden>
+                  <label>Fit colours to view<input id="field-fit-shared" type="checkbox" role="switch" aria-controls="field-shared-band" aria-describedby="field-shared-hint" autocomplete="off"></label>
+                  <small id="field-shared-hint" hidden>Equal heights and depths use the same colour. Fit from sea level to the greatest visible height or depth. Turn off to adjust the limits.</small>
+                </div>
+                <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
+                <label>Highest &amp; lowest<input id="field-extrema" type="checkbox" role="switch" aria-describedby="field-extrema-hint" autocomplete="off"></label>
+                <small id="field-extrema-hint" hidden>Visible land and seabed samples, in metres.</small>
               </div>
             </div>
           </div>
-          <div class="field-maptools"><button type="button" id="field-plus" aria-label="Zoom in">+</button><button type="button" id="field-minus" aria-label="Zoom out">−</button><button type="button" id="field-fit" aria-label="Fit mapped dives">⌖</button></div>
+          <div class="field-maptools">
+            <button type="button" id="field-plus" aria-label="Zoom in">+</button>
+            <button type="button" id="field-minus" aria-label="Zoom out">−</button>
+            <button type="button" id="field-locate" aria-label="My location" title="My location">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8"/>
+                <path d="M12 1v3m0 16v3M1 12h3m16 0h3"/>
+                <circle class="field-fix" cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>
+              </svg>
+            </button>
+            <button type="button" id="field-fit" aria-label="Fit mapped dives" title="Fit mapped dives">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+            </button>
+            <span id="field-location-status" role="status"></span>
+          </div>
           <span id="field-reticle" aria-hidden="true" hidden>+<span id="field-sounding"></span></span>
           <a id="field-credits" href="https://www.openstreetmap.org/copyright" aria-haspopup="dialog" aria-label="© OpenStreetMap contributors · Chart details and credits" title="Chart details and credits">© OpenStreetMap contributors</a>
         </div>
@@ -380,17 +417,23 @@
         <p id="field-import-availability" role="status">Imports require a connected private library.</p>
         <section><h3>Dive logbook</h3><p>Archive original logs and add dives to your private library.</p><button type="button" id="field-go-upload" aria-haspopup="dialog">Import UDDF files</button></section>
         <section><h3>Dive-site coordinates</h3><p>Review saved sites, add coordinates from CSV, or remove a mapping.</p><button type="button" id="field-go-mappings" aria-haspopup="dialog">Manage locations</button></section>
-        <section class="field-settings-links"><button type="button" id="field-go-maintenance">Library data &amp; backups →</button><button type="button" id="field-go-account">Account &amp; access →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About &amp; credits →</button></section>
+        <section class="field-settings-links"><button type="button" id="field-go-maintenance">Library data &amp; backups →</button><button type="button" id="field-go-account">Account &amp; access →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About <span aria-hidden="true">→</span></button></section>
       </div>
       <div id="field-about-page" hidden>
         <section><h3>At map centre</h3><p id="field-chart-status">No centre reading yet.</p></section>
-        <section><h3>Map data</h3><p>Coastline, land cover, settlements and roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a>, supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p></section>
-        <section><h3>Undersea landmarks</h3><p>IHO-IOC GEBCO Gazetteer of Undersea Feature Names, <a href="https://www.gebco.net/data-products/undersea-feature-names">www.gebco.net</a>. Labels mark representative positions from the Gazetteer, not surveyed boundaries, depths or dive sites.</p></section>
-        <section><h3>Wrecks</h3><p>A liner marks a published location associated with a wreck. It can be a generalised position, a historical register point, a dive entry or a mooring. A numbered liner counts nearby mapped wrecks, not logbook dives. Select it to zoom in or inspect individual records at detail scale. Select a wreck for its point type and sources. A pin does not confirm a wreck is still there, grant access or establish dive suitability. Not for navigation. <a href="chart/wreck-dives/v13-20261215/credits.html">Sources, licences and catalogue downloads</a>.</p></section>
-        <section><h3>Dive centres and access points</h3><p>A cylinder marks a centre, a ladder a shore entry, and an upright boat a boarding or launch point. Select a symbol for its source and any reported access conditions. These regional records are not schedules or current permissions. © OpenStreetMap contributors via Scuba Guide (ODbL); Cape Peninsula records adapted from Wikivoyage contributors (CC BY-SA). <a href="chart/dive-facilities/v1-20261212/credits.html">Coverage, licences and downloads</a>.</p></section>
+        <section><h3>Map layers</h3>
+          <p><strong>Land elevation</strong> colours land in metres above the grid datum. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Use sea colours</strong> gives equal heights and depths the same shade. Its single fit runs from sea level to the greatest visible height or depth. Contour labels with a + show elevation; unsigned labels show depth.</p>
+          <p><strong>Highest &amp; lowest</strong> marks the highest and lowest visible NOAA grid samples across land and seabed, even with land colours off. Signed metres are rounded. Zoom, missing tiles and different local datums can affect the result. A flat view has one marker; a view without samples has none.</p>
+          <p><strong>Roads</strong> remembers separate settings with land elevation on and off. <strong>Rivers</strong> shows mapped river areas. Zoom in for smaller waterways: lines appear from zoom 9.</p>
+        </section>
+        <section><h3>Mountain names</h3><p>From zoom 6, triangles label selected high summits from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), filtered by height and spacing on 19 December 2026. From zoom 10, OpenStreetMap supplies local names and translations where available. Heights are in metres; ≈ marks a GeoNames terrain-model estimate. A named summit need not coincide with the highest grid sample.</p></section>
+        <section><h3>Ferry routes</h3><p>From zoom 6, dashed lines show mapped crossings, not live traffic or timetables. Coverage varies. The worldwide OpenStreetMap extract of 19 December 2026 includes ways tagged as ferries.</p><p><a href="chart/ferry-routes/v1-20261219/index.json">Regional database</a> · <a href="chart/README.md">Download and reuse instructions</a></p></section>
+        <section><h3>Wrecks</h3><p>A liner marks a wreck record. It may indicate a historical or generalised position, dive entry or mooring. Numbers count nearby records, not logbook dives. Select a group to zoom in or inspect its members. Select a wreck for its location type and sources. Pins do not confirm remains, access or dive suitability.</p><p>UKHO · NMS · MaSS · Submersion · Scuba Guide · © OpenStreetMap contributors<br><a href="chart/wreck-dives/v13-20261215/credits.html" target="_blank" rel="noopener">Sources, licences and catalogue downloads</a></p></section>
+        <section><h3>Undersea landmarks</h3><p>IHO-IOC GEBCO Gazetteer of Undersea Feature Names, <a href="https://www.gebco.net/data-products/undersea-feature-names">www.gebco.net</a>. Where available, ≈− marks the approximate NOAA grid depth in metres at the representative label point. It can change with zoom and is not the feature’s relief, summit or deepest point.</p></section>
+        <section><h3>Map data</h3><p>Ferry database and detailed basemap © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a> (ODbL 1.0). Basemap tiles supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p></section>
         <section><h3>Worldwide ocean grid</h3><p>MapLibre GL displays viewport tiles from <a href="https://doi.org/10.25921/fd45-gt74">NOAA NCEI ETOPO 2022</a> (CC0; 15 arc-seconds, about 460 m north–south; EGM2008). Selected <a href="https://www.ncei.noaa.gov/products/coastal-relief-model">NOAA coastal DEMs</a> refine coverage to 1 or ⅓ arc-second where available. DiveAtlas reprojects and colours the grids and masks land and inland water using OpenStreetMap ocean polygons. This is not a NOAA-endorsed product.</p><p>Zooming closer does not create soundings: the centre shows the source grid and its vertical datum, not a tide-corrected or survey-accuracy depth. Local datums differ. Unshaded water is not zero depth. The Mercator chart stops at 85.05° N/S.</p></section>
         <p>Small gaps at the shoreline may borrow nearby water colour. This estimated shading does not supply a depth or a contour.</p>
-        <p>Land elevation uses the same grids and zoom limits. Colours show metres above each grid’s datum, excluding mapped ocean and inland water. Contours marked + are elevations, not depths. Below-datum land and missing elevations remain unshaded.</p>
+        <p>Land elevation uses the same grids and zoom limits. Mapped water, below-datum land and missing elevations receive no land colour.</p>
         <p><strong>Not for navigation or safety at sea.</strong></p>
         <button type="button" id="field-settings-back">← Settings</button>
       </div>

@@ -158,6 +158,7 @@ function setWorkspace(name) {
   });
   document.getElementById("workspace").setAttribute("aria-busy", "false");
   if (name === "atlas") fieldAtlas.show();
+  else fieldAtlas.hide();
   if (name === "view") setTimeout(() => globalThis.dispatchEvent(new Event("resize")), 0);
   if (name === "view") syncDashboardMap();
   if (name === "view") refreshVisibleDashboard();
@@ -1155,6 +1156,7 @@ async function start() {
 start().catch((error) => {
   const notice = document.getElementById("field-notice");
   document.getElementById("workspace").setAttribute("aria-busy", "false");
+  if (fieldAtlas.startupFailed(error.message)) return;
   notice.hidden = false;
   notice.textContent = `DiveAtlas could not finish starting: ${error.message} · Account`;
   notice.onclick = () => document.getElementById("field-account-dialog").showModal();

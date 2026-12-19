@@ -12,6 +12,29 @@ export function oceanTile(east = 4096) {
 }
 
 export function oceanPolygon(rings, layer = "ocean") {
+  return vectorLayer(layer, [{rings}]);
+}
+
+export function summitTile(names) {
+  const v = new Pbf();
+  v.writeMessage(3, (_, layer) => {
+    layer.writeStringField(1, "mountain_peaks");
+    layer.writeVarintField(5, 4096);
+    layer.writeVarintField(15, 2);
+    for (const [key,name] of Object.entries(names)) {
+      layer.writeStringField(3, key);
+      layer.writeMessage(4, (_, value) => value.writeStringField(1,name), null);
+    }
+    layer.writeMessage(2, (_, f) => {
+      f.writePackedVarint(2, Object.keys(names).flatMap((_,i) => [i,i]));
+      f.writeVarintField(3, 1);
+      f.writePackedVarint(4, [9,4096,4096]);
+    }, null);
+  }, null);
+  return v.finish();
+}
+
+function geometry(rings, polygon) {
   let x=0, y=0;
   const commands=[], zigzag=v=>v<0 ? -2*v-1 : 2*v;
   for (const ring of rings) {
@@ -21,17 +44,27 @@ export function oceanPolygon(rings, layer = "ocean") {
       commands.push(zigzag(px-x),zigzag(py-y));
       x=px; y=py;
     });
-    commands.push(15);
+    if (polygon) commands.push(15);
   }
+  return commands;
+}
+
+export function vectorLayer(layer, features) {
   const v = new Pbf();
   v.writeMessage(3, (_, l) => {
     l.writeStringField(1, layer);
     l.writeVarintField(5, 4096);
     l.writeVarintField(15, 2);
-    l.writeMessage(2, (_, f) => {
-      f.writeVarintField(3, 3);
-      f.writePackedVarint(4, commands);
-    }, null);
+    const kinds = [...new Set(features.map(f => f.kind).filter(Boolean))];
+    if (kinds.length) l.writeStringField(3, "kind");
+    for (const kind of kinds) l.writeMessage(4, (_, value) => value.writeStringField(1,kind), null);
+    for (const {kind, rings, line} of features) {
+      l.writeMessage(2, (_, f) => {
+        if (kind) f.writePackedVarint(2, [0,kinds.indexOf(kind)]);
+        f.writeVarintField(3, line ? 2 : 3);
+        f.writePackedVarint(4, geometry(line ? [line] : rings, !line));
+      }, null);
+    }
   }, null);
   return v.finish();
 }

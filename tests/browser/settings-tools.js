@@ -4,7 +4,7 @@ export async function settingsTool(page, tool) {
   await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
   if (await page.locator("dialog[open]:not(#field-settings-dialog)").count()) await page.keyboard.press("Escape");
   if (!await page.locator("#field-settings-dialog").isVisible()) {
-    if (await page.locator("#field-settings").isVisible()) {
+    if (await page.locator("#atlas-workspace").isVisible()) {
       await page.locator("#field-settings").click();
     } else {
       await page.locator("#app-menu-button").click();

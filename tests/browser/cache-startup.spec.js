@@ -7,6 +7,15 @@ import { numeric, oceanTile } from "../fixtures/ocean-grid.js";
 const canvas = "#field-map canvas.maplibregl-canvas";
 const gate = "#field-gate";
 const guest = { status: "unauthenticated", user: null, csrfToken: null };
+async function expectSplash(page) {
+  await expect(page.locator(gate).getByRole("status")).toHaveText("Getting things ready");
+  await expect(page.getByRole("img", { name: "DiveAtlas" })).toBeVisible();
+  await expect(page.locator(gate)).toHaveJSProperty("innerText", "Getting things ready");
+  await expect(page.locator(".field-brand")).toBeHidden();
+  await expect(page.locator("#field-map")).toHaveCSS("opacity", "0");
+  await expect(page.locator(".field-utilities")).toBeHidden();
+  await expect(page.locator("#field-gate-login")).toBeHidden();
+}
 function watchTiles(page) {
   const requests = [];
   page.on("request", r => {
@@ -25,33 +34,50 @@ const catalog = JSON.stringify({ features: bathymetryGrids.map((g,i) =>
 
 test.describe("map admission", () => {
   test.use({ serviceWorkers: "block" });
+  test("the first mobile paint shows the splash before scripts, then the sign-in screen", async ({ page }, info) => {
+    await page.setViewportSize({width:390, height:844});
+    const api = await mockCloud(page);
+    api.session = guest;
+    const script = Promise.withResolvers(), session = Promise.withResolvers();
+    await page.route("**/src/app.js", async r => { await script.promise; await r.fallback(); });
+    await page.route("**/api/session", async r => { await session.promise; await r.fallback(); });
+    try {
+      await page.goto("/", {waitUntil:"commit"});
+      await expectSplash(page);
+      script.resolve();
+      await page.waitForLoadState();
+      await expectSplash(page);
+      await capture(page, info, "Mobile splash");
+      session.resolve();
+      await expect(page.locator("#field-gate-login")).toBeVisible();
+      await capture(page, info, "Mobile sign in");
+    } finally { script.resolve(); session.resolve(); }
+  });
   test("guest, pending identity, invitation and dashboard do not start maps; redemption opens the chart", async ({page}, info) => {
     const api = await mockCloud(page);
     api.session = guest;
     await page.addInitScript(() => {
       localStorage.setItem("diveatlas-layer-landmarks", "on");
       localStorage.setItem("diveatlas-layer-obstructions", "on");
-      localStorage.setItem("diveatlas-layer-centres", "on");
-      localStorage.setItem("diveatlas-layer-access", "on");
     });
     const hold = Promise.withResolvers(), requests = watchTiles(page);
     await page.route("**/api/session", async r => { await hold.promise; await r.fallback(); });
     try {
       await page.goto("/");
-      await expect(page.locator(gate)).toContainText("Checking map access");
+      await expectSplash(page);
+      await capture(page, info, "Splash");
       await expect(page.locator(canvas)).toHaveCount(0);
+      hold.resolve();
+      await expect(page.locator("#account-status")).toHaveText("Not signed in");
+      await expect(page.locator("#field-gate-login")).toBeVisible();
+      await capture(page, info, "Sign in");
       await page.locator("#field-settings").click();
       await page.locator("#field-go-view").click();
       await expect(page.locator("#map")).toContainText("Map locked");
       await expect(page.locator(".leaflet-tile")).toHaveCount(0);
-      hold.resolve();
-      await expect(page.locator("#account-status")).toHaveText("Not signed in");
       await page.locator(".return-atlas").click();
-      await expect(page.locator("#field-gate-login")).toBeVisible();
-      await capture(page, info, "Sign in");
-      await page.locator("#field-gate-login").click();
-      await expect(page.locator("#sign-in")).toBeFocused();
-      await expect(page.locator("#sign-in")).toHaveAttribute("href", "api/auth/login");
+      await expect(page.locator("#field-gate-login")).toHaveAttribute("href", "api/auth/login");
+      await page.locator("#field-account").click();
       api.session = { status: "uninvited", user: { id: "new", name: "New diver" }, csrfToken: "test-csrf" };
       await page.locator("#refresh-cloud").click();
       await page.getByRole("button", { name: "Close account" }).click();
@@ -80,7 +106,7 @@ test.describe("map admission", () => {
       api.offline = true; // API unreachable while the browser is still online.
       await page.reload();
       await expect(page.locator("#cloud-status")).toContainText("Viewing the saved library");
-      await expect(page.locator(gate)).toContainText("Checking map access");
+      await expectSplash(page);
       await expect(page.locator(canvas)).toHaveCount(0);
       hold.resolve();
       await expect(page.locator(gate)).toContainText("Map access unavailable");
@@ -143,7 +169,7 @@ test.describe("map admission", () => {
     try {
       await page.goto("/");
       await expect.poll(() => requests.includes(firstUrl)).toBe(true);
-      await expect(page.locator(gate)).toContainText("Loading the depth chart");
+      await expectSplash(page);
       await expect(page.locator("#field-map")).toHaveAttribute("inert", "");
       await capture(page, info, "Loading depth");
       first.resolve();

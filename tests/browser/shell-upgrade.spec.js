@@ -6,16 +6,45 @@ import { mockCloud } from "./cloud-api.js";
 import { bathymetryGrids, numericTileURL } from "../../src/field-bathymetry.js";
 import { numeric, oceanTile } from "../fixtures/ocean-grid.js";
 
-const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js"];
-const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-bathymetry.js", "/src/field-cartography.js"];
+const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js", "/src/field-facilities.js"];
+const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-bathymetry.js", "/src/field-cartography.js", "/src/field-facilities.js"];
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v64")
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v80")
     .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
-      url === "/index.html" ? '<input id="field-fit-depths" type="checkbox" checked>' : "/* previous contour renderer */")))))));
+      url === "/index.html" ? '<input id="field-centres" type="checkbox"><input id="field-access" type="checkbox">' : "/* previous shell module */")))))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 `;
 
-function v64Coast() {
+test("an open depth-only tab can start its contour worker after the shell upgrades", async ({page}) => {
+  await page.goto("/sw.js");
+  const result = await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+    const worker = new Worker("/src/field-contour-worker.js", {type:"module"});
+    try {
+      const samples = new Float32Array(256*256*2), sources = new Uint8Array(256*256);
+      for (const y of [71,72]) for (const x of [69,70]) {
+        const i = y*256+x;
+        sources[i] = 1;
+        samples.set([x === 69 ? 200 : 300, 1],i*2);
+      }
+      const keys = Array(9);
+      keys[4] = 1;
+      const reply = new Promise((resolve,reject) => {
+        worker.onmessage = ({data}) => resolve(data);
+        worker.onerror = event => reject(new Error(event.message));
+      });
+      worker.postMessage({z:8,keys,inputs:[{generation:1,samples,sources,gridIds:new Set([1])}]});
+      const {segments,labels} = await reply;
+      return {spans:segments.length/8,levels:labels.map(l=>l.level)};
+    } finally {
+      worker.terminate();
+    }
+  });
+  expect(result).toEqual({spans:1,levels:[250]});
+});
+
+function cachedCoast() {
   const key = "9/256/255", grid = bathymetryGrids[0], data = numeric(-37);
   const values = new Float32Array(data,0,65536);
   for (let y=0;y<256;y++) values.fill(2,y*256+128,(y+1)*256);
@@ -53,7 +82,7 @@ for (const upgrade of [false, true]) {
       const origin = `http://127.0.0.1:${server.address().port}`;
       const api = await mockCloud(page);
       if (!upgrade) api.session = { status: "unauthenticated", user: null, csrfToken: null };
-      const coast = upgrade ? v64Coast() : null, downloads = [];
+      const coast = upgrade ? cachedCoast() : null, downloads = [];
       if (upgrade) {
         await page.setViewportSize({width:320,height:280});
         page.on("request",r=>{if(coast.urls.includes(r.url())) downloads.push(r.url());});
@@ -61,6 +90,8 @@ for (const upgrade of [false, true]) {
         await page.evaluate(async entries => {
           await navigator.serviceWorker.register("/sw.js");
           await navigator.serviceWorker.ready;
+          localStorage.setItem("diveatlas-layer-centres", "on");
+          localStorage.setItem("diveatlas-layer-access", "on");
           const { CloudCache } = await import("/src/cloud-cache.js");
           const cache = new CloudCache(), user = { id: "fixture" };
           await cache.write({ user, revision: "fixture-revision" }, await cache.bind(user.id));
@@ -70,11 +101,11 @@ for (const upgrade of [false, true]) {
           await caches.open("unrelated-cache");
         },coast.entries);
         await page.waitForFunction(() => navigator.serviceWorker.controller);
-        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v64")).keys())
+        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v80")).keys())
           .map(r => new URL(r.url).pathname).sort())).toEqual([...priorShell].sort());
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v64"))).toBe(false);
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v80"))).toBe(false);
         expect(await page.evaluate(async () => {
           const { CloudCache } = await import("/src/cloud-cache.js");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
@@ -93,12 +124,18 @@ for (const upgrade of [false, true]) {
       if (!upgrade) expect(requests.some(p => p.startsWith("/chart/"))).toBe(false);
       expect(assets).toContain("/src/public-chart-cache.js");
       expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js",
-        "/src/field-contour-worker.js", "/src/field-chart-tiles.js", "/src/field-facilities.js"]));
+        "/src/field-contour-worker.js", "/src/field-chart-tiles.js", "/src/field-regional.js", "/src/field-extrema.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
+      await expect(page.locator("#field-access, #field-centres, a[href*='dive-facilities']")).toHaveCount(0);
       if (upgrade) {
         await page.waitForFunction(()=>window.upgradedChart?.getLayer("field-bathymetry"));
+        await expect(page.getByRole("button",{name:"My location"})).toBeVisible();
+        await expect(page.getByRole("button",{name:"Fit mapped dives"})).toBeVisible();
+        await expect(page.locator(".field-location-dot")).toHaveCount(0);
         await page.getByRole("button",{name:"Layers",exact:true}).click();
+        for (const name of ["Wrecks", "Undersea landmarks", "Roads", "Rivers", "Land elevation", "Contour lines", "Ferry routes", "Highest & lowest", "Mountain names"])
+          await expect(page.getByRole("switch", { name, exact: true })).toBeVisible();
         const fit=page.getByRole("switch",{name:"Fit to view",exact:true});
         await expect(fit).not.toBeChecked();
         await fit.check();
@@ -142,6 +179,9 @@ for (const upgrade of [false, true]) {
       await expect(page.locator("#field-map canvas")).toHaveCount(0);
       await expect(page.locator("#field-layers")).toBeHidden();
       expect(requests.some(p => p.startsWith("/chart/wreck-dives/"))).toBe(false);
+      expect(requests.some(p => p.startsWith("/chart/ferry-routes/"))).toBe(false);
+      expect(requests.some(p => p.startsWith("/chart/mountain-names/"))).toBe(false);
+      expect(requests.some(p => p.startsWith("/chart/dive-facilities/"))).toBe(false);
       expect(requests).not.toContain("/chart/undersea-landmarks.json");
       expect(requests.some(p => p.startsWith("/chart/obstructions/"))).toBe(false);
       await expect(page.locator("#field-exaggerate")).toHaveCount(0);
