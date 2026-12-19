@@ -155,6 +155,20 @@
       <section id="atlas-workspace" class="workspace field-screen" aria-label="Field Atlas">
         <div id="field-stage" data-covered>
           <div id="field-map" inert aria-label="Field chart of your mapped dives"></div>
+          <template id="field-extreme-template">
+            <div class="field-extreme">
+              <svg width="100%" height="100%" aria-hidden="true" fill="none" stroke-linejoin="round">
+                <path stroke="var(--paper)" stroke-width="4.5"/>
+                <path stroke="currentColor" stroke-width="2"/>
+                <g>
+                  <path d="M0 -10 L10 8 L-10 8 Z" fill="var(--accent)" stroke="var(--paper)" stroke-width="2.25"/>
+                  <circle r="3.4" fill="var(--paper)"/>
+                  <circle r="1.8" fill="currentColor"/>
+                </g>
+              </svg>
+              <div class="field-extreme-card"><strong></strong><b></b> m</div>
+            </div>
+          </template>
           <section id="field-gate" data-working aria-labelledby="field-gate-title">
             <div class="field-gate-card">
               <span class="field-gate-kicker">Field Atlas · Depth chart</span>
@@ -213,6 +227,8 @@
                 </div>
                 <small class="visually-hidden" id="field-terrain-hint">Metres above the grid datum. Contour lines also show elevation with a plus sign.</small>
                 <label>Contour lines<input id="field-contours" type="checkbox" role="switch" autocomplete="off"></label>
+                <label>Highest &amp; lowest<input id="field-extrema" type="checkbox" role="switch" aria-describedby="field-extrema-hint" autocomplete="off"></label>
+                <small id="field-extrema-hint" hidden>Visible land and seabed samples, in metres.</small>
                 <label>Roads<input id="field-roads" type="checkbox" role="switch" aria-describedby="field-roads-hint" autocomplete="off" checked></label>
                 <small class="visually-hidden" id="field-roads-hint">Remembered separately with land elevation on and off.</small>
                 <label>Rivers<input id="field-rivers" type="checkbox" role="switch" aria-describedby="field-rivers-hint" autocomplete="off" checked></label>

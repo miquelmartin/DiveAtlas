@@ -39,8 +39,18 @@ from 0 to 5,000+ metres above each source's datum. Below-datum land, gaps and
 cells where the grid and shoreline disagree get no terrain tint. Water
 features omitted or simplified by the basemap at a given zoom cannot be
 masked precisely. The same numeric tiles, native zoom caps and cache apply;
-only this option requests elevations for wholly inland tiles. No terrain
+only this option or **Highest & lowest** requests elevations for wholly inland tiles. No terrain
 value enters the depth slider or centre sounding.
+
+**Highest & lowest** compares signed measurements across both surfaces, even
+when land colours, contour lines and both fits are off. The triangles mark
+centres of visible, valid display-grid cells, not interpolated peaks or
+surveyed coordinates. The chart compares unrounded values in each source's
+own datum, then rounds the labels to metres. It shows one representative per
+extreme (one shared marker for a uniform view), and none without coverage.
+Markers hide during camera movement and update as visible tiles arrive.
+Missing tiles may change either result. Zoom and source resolution matter:
+the same native cell may be repeated when the display grid is enlarged.
 
 **Fit land to view** starts off. When on, it maps the lowest and highest
 valid visible land cells to the ends of the same palette, with equal elevation

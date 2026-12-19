@@ -50,6 +50,50 @@
   background: #b0d1c9;
   z-index: 0;
 }
+.field-extreme {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: #91431f;
+  --accent: #b55424;
+}
+.field-extreme.low { color: #075266; --accent: #08677c; }
+.field-extreme-card {
+  position: absolute;
+  box-sizing: border-box;
+  width: 139px;
+  height: 64px;
+  background: var(--paper);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  box-shadow: 0 3px 10px #14342c32;
+  padding: 8px 14px;
+  font: 600 17px/29px "Segoe UI", sans-serif;
+  white-space: nowrap;
+}
+.field-extreme-card strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 1.45px;
+  text-transform: uppercase;
+}
+.field-extreme-card strong::before {
+  content: "";
+  width: 12px;
+  height: 11px;
+  background: var(--accent);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.field-extreme.low strong::before { transform: rotate(180deg); }
+.field-extreme-card b { font-size: 23px; letter-spacing: -.6px; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px), (max-height: 500px) {
+  .field-extreme-card { width: 108px; height: 51px; padding: 5px 8px; font-size: 14px; line-height: 22px; }
+  .field-extreme-card strong { font-size: 10px; letter-spacing: .8px; }
+  .field-extreme-card b { font-size: 18px; }
+}
 #field-gate {
   position: absolute;
   inset: 0;

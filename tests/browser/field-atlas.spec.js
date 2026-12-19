@@ -234,6 +234,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await expect(page.locator("#field-terrain-key")).toBeVisible();
     await expect(toggle(page, "Fit land to view")).not.toBeChecked();
     await expect(toggle(page, "Contour lines")).toBeChecked();
+    await expect(toggle(page, "Highest & lowest")).toBeChecked();
     await expect(toggle(page, "Roads")).toBeChecked();
     await expect(toggle(page, "Rivers")).not.toBeChecked();
     await expect(toggle(page, "Undersea landmarks")).toBeChecked();
@@ -267,6 +268,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await toggle(page, "Rivers").uncheck();
     await toggle(page, "Fit land to view").check();
     await toggle(page, "Contour lines").check();
+    await toggle(page, "Highest & lowest").check();
     await toggle(page, "Undersea landmarks").check();
     await page.reload();
     await checkRestored(page);
@@ -1225,6 +1227,54 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   }
 });
 
+test("Highest & lowest anchors only on visible measured cells, with both colour fits, terrain and contours off", async ({ page }) => {
+  const coast = Buffer.concat([oceanTile(2048),
+    oceanPolygon([[[2400,0],[2464,0],[2464,4096],[2400,4096]]], "water_polygons")]);
+  await mockChartSources(page, () => coast);
+  const bytes = numeric(30), cells = new Float32Array(bytes,0,65536);
+  for (let i=0; i<cells.length; i++) if (i%256 < 128) cells[i] = -10;
+  const row = 128*256;
+  cells[row+128] = 1234.6;
+  cells[row+127] = -567.5;
+  cells[row+151] = 8000; // lake
+  cells[row+186] = 9000;
+  new Uint8Array(bytes,65536*4)[(row+186)>>3] &= ~(128>>(186&7));
+  cells[row+47] = -9900; // just outside the viewport
+  cells[27*256+170] = 9900;
+  cells[row+177] = -8800; // depth on dry land
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({
+    contentType:"application/octet-stream", body:Buffer.from(bytes),
+  }));
+  await open(page,320,400,[],[]);
+  const go = (x,zoom=9) => page.evaluate(camera => { chartUnderTest.jumpTo(camera); },
+    {center:[x/256*360/512,Math.atan(Math.sinh(Math.PI/512))*180/Math.PI],zoom});
+  await go(128);
+  await page.locator("#field-layers").click();
+  const toggle = page.getByRole("switch", {name:"Highest & lowest"});
+  const cards = page.locator(".field-extreme:visible .field-extreme-card");
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await page.keyboard.press("Escape");
+  await expect(cards).toHaveText(["Highest+1,235 m","Lowest−568 m"]);
+  const tips = await page.locator(".field-extreme g").evaluateAll(nodes => nodes.map(n => {
+    const {e,f} = n.getScreenCTM();
+    return [Math.round(e),Math.round(f)];
+  }));
+  expect(tips).toEqual([[161,201],[159,201]]);
+  const [a,b] = await cards.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+  for (const r of [a,b]) expect(r.left >= 0 && r.top >= 0 && r.right <= 320 && r.bottom <= 400).toBe(true);
+  expect(a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left).toBe(true);
+  await go(92);
+  await expect(cards).toHaveText(["Highest+1,235 m","Lowest−9,900 m"]);
+  await go(92,12);
+  await expect(cards).toHaveCount(0);
+  await go(128);
+  await expect(cards).toHaveCount(2);
+  await page.locator("#field-layers").click();
+  await toggle.uncheck();
+  await expect(cards).toHaveCount(0);
+});
+
 test("Fit land to view follows clipped elevations, late tiles, held pans and flat or empty views", async ({page}) => {
   const late = Promise.withResolvers(), longitude = .3515625;
   await mockChartSources(page, () => new Uint8Array());
@@ -1253,6 +1303,9 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   const key = page.locator("#field-terrain-key"), ticks = key.locator("span");
   await go(longitude);
   await page.locator("#field-layers").click();
+  const markers = page.locator(".field-extreme:visible b");
+  await page.locator("#field-extrema").check();
+  await expect(markers).toHaveText(["+227","+68"]);
   await page.locator("#field-terrain").check();
   const fit = page.getByRole("switch",{name:"Fit land to view"});
   try {
@@ -1260,6 +1313,7 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
     await expect(ticks).toHaveText(["68.25 m","227.25 m"]);
   } finally { late.resolve(); }
   await expect(ticks).toHaveText(["68.25 m","727.25 m"]);
+  await expect(markers).toHaveText(["+727","+68"]);
   await page.keyboard.press("Escape");
   await page.mouse.move(240,190);
   await page.mouse.down();
@@ -1274,12 +1328,15 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   await expect(ticks).toHaveText(["108.25 m","687.25 m"]);
   await go(longitude + 360/512);
   await expect(key).toHaveText("900.5 m");
+  await expect(markers).toHaveText(["+901"]);
   await expect.poll(()=>gpuPixel(page)).toEqual([193,209,150,255]);
   await go(longitude + 2*360/512);
   await expect(key).toHaveText("No visible elevations");
+  await expect(markers).toHaveCount(0);
   await go(180);
   // Only columns 176–255 of x511 and 0–79 of x0 are visible across the wrap.
   await expect(ticks).toHaveText(["176 m","579 m"]);
+  await expect(markers).toHaveText(["+579","+176"]);
   await go(longitude);
   await expect(ticks).toHaveText(["68.25 m","727.25 m"]);
   await page.locator("#field-layers").click();

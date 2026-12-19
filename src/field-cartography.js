@@ -554,7 +554,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
       oceanVisible &&
       relativeFailed
     )
-      warnings.push(band.terrain ? "Some depth or elevation tiles unavailable" : "Some bathymetry tiles unavailable");
+      warnings.push(band.terrain || document.getElementById("field-extrema").checked
+        ? "Some depth or elevation tiles unavailable" : "Some bathymetry tiles unavailable");
     if (!lost && oceanVisible && readoutAt === "unavailable") warnings.push(readout);
     if (Math.abs(lat) > 84) warnings.push("Mercator chart ends at 85.05° N/S");
     const message = warnings.join(" · ");
