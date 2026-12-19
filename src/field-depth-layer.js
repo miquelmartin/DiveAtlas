@@ -1,7 +1,6 @@
 import { MercatorCoordinate } from "../vendor/maplibre-gl.mjs";
 import { bathymetryGrids, depthColours, paintWaterMask, terrainStops, tileAt } from "./field-bathymetry.js";
 import { contourLabels, indexContourWidth, mayHaveContours, ordinaryContourWidth } from "./field-contours.js";
-import { extremeMarkers } from "./field-extrema.js";
 
 const size = 256, block = 16;
 // At most two export cells, each enlarged by at most two XYZ levels.
@@ -382,9 +381,8 @@ function texture(gl, unit, filter) {
 
 // A north-up, unpitched Mercator chart. Draw only the current XYZ level:
 // parent/child placeholders would contribute extrema outside the displayed grid.
-export function viewportDepthLayer(map, provider, band, statusChanged, initialView) {
+export function viewportDepthLayer(map, provider, band, markers, statusChanged, initialView) {
   const tiles = new Map(), cap = provider.layers[0].maxzoom;
-  const markers = extremeMarkers(map);
   let lastExtrema;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let openWater, dryLand, shoreCanvas, maxTextureSize, shoreMap, estimateFrame, estimateSize;
@@ -758,10 +756,10 @@ export function viewportDepthLayer(map, provider, band, statusChanged, initialVi
         }
       }
       coverage = { keys: visible, loaded: !pending && !failed && !inlandFailed };
-      const markerKey = markers.enabled && settled
-        ? `${zoom}:${left}:${top}:${w}:${h}:${generation}` : null;
+      const view = markers.enabled && settled && w && h ? `${zoom}:${left}:${top}:${w}:${h}` : null;
+      const markerKey = view && `${view}:${generation}`;
       if (lastExtrema !== markerKey) {
-        markers.show(markerKey ? visibleExtrema(draw,left,top,side,w,h) : []);
+        markers.show(view ? visibleExtrema(draw,left,top,side,w,h) : [], view);
         lastExtrema = markerKey;
       }
       let openingState;

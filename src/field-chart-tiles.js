@@ -2,6 +2,7 @@ import { chartLifetime, publicChartCache } from "./public-chart-cache.js";
 
 const decoder = new TextDecoder();
 const decode = bytes => JSON.parse(decoder.decode(bytes));
+export const near = (lng, anchor) => lng + 360 * Math.round((anchor - lng) / 360);
 
 export async function loadChartJson(memory, url, signal) {
   const entry = await memory.get(url, signal, async s => {

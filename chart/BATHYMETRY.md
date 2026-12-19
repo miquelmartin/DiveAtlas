@@ -43,15 +43,41 @@ only this option or **Highest & lowest** loads wholly inland tiles across the
 viewport. The centre reading can use the tile beneath the crosshair with
 both options off. No terrain value enters the depth slider.
 
-**Highest & lowest** compares signed measurements across both surfaces, even
-when land colours, contour lines and both fits are off. The triangles mark
-centres of visible, valid display-grid cells, not interpolated peaks or
-surveyed coordinates. The chart compares unrounded values in each source's
-own datum, then rounds the labels to metres. It shows one representative per
-extreme (one shared marker for a uniform view), and none without coverage.
-Markers hide during camera movement and update as visible tiles arrive.
-Missing tiles may change either result. Zoom and source resolution matter:
-the same native cell may be repeated when the display grid is enlarged.
+### Highest & lowest
+
+Triangles mark the best available high and low **inside the viewport**. A
+recorded summit must equal or exceed the highest valid NOAA cell centre; a
+surveyed deep must equal or exceed the deepest valid depth. Otherwise **≈**
+marks the grid reading at its own cell centre, never a nearby feature name.
+Comparison precedes rounding and uses each source's own datum; the values
+are not corrected to a common vertical reference. One marker represents a
+uniform grid. With no grid, only available recorded extrema are shown.
+Markers hide during movement and update as data arrive. Neither the colour
+fit nor the centre sounding uses these records.
+
+* **Summits:** 37,354 recorded heights from the [regional GeoNames selection](README.md#optional-mountain-names)
+  (CC BY 4.0), excluding DEM-only values. These are gazetteer records, not
+  necessarily modern surveys. At the GeoNames position of Mount Everest
+  (27.98791° N, 86.92529° E), the [2020 Nepal–China announcement](https://ir.china-embassy.gov.cn/eng/zyxw/202012/t20201210_1926302.htm)
+  gives 8,848.86 m rather than 8,848 m. The map compares visible cell winners
+  from a small index, loading regional files only for clipped cells that
+  could beat them. It shares the mountain layer's cache, not its visibility,
+  zoom limits or collisions.
+* **Challenger Deep:** [Greenaway et al., submersible transects](https://repository.library.noaa.gov/view/noaa/33477/noaa_33477_DS1.pdf),
+  11°22.4′ N, 142°35.6′ E, 10,935 m below mean sea level (±6 m at 95% confidence).
+* **Seven other survey sites:** positions and EM 124 depths selected from
+  [Bongiovanni, Stewart & Jamieson, Table 1](https://doi.org/10.1002/gdj3.122)
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted to
+  signed decimal coordinates and negative metres. Depths in metres:
+  Horizon Deep 10,816 ±16; Brownson Deep 8,378 ±5; Meteor Deep 8,265 ±13;
+  Dordrecht Deep 7,019 ±17; Molloy Hole 5,551 ±14; and unnamed deeps in the
+  South Sandwich Trench 7,432 ±13 and Java Trench 7,187 ±13, labelled by trench.
+
+This is not a complete inventory. Missing tiles, zoom and survey dates can
+change which record wins. The eight ocean locations are independent of the
+GEBCO Gazetteer: its representative points are never used to infer extrema.
+
+### Colour fitting
 
 **Fit land to view** starts off. When on, it maps the lowest and highest
 valid visible land cells to the ends of the same palette, with equal elevation

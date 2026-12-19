@@ -1477,7 +1477,117 @@ test("adaptive contour ink keeps contrast and stable middle-tone polarity with f
   }
 });
 
-test("Highest & lowest anchors only on visible measured cells, with both colour fits, terrain and contours off", async ({ page }) => {
+test("Highest & lowest uses survey positions and clipped recorded summits without label layers", async ({page}) => {
+  const requests = [];
+  page.on("request", r => { if (r.url().includes("/chart/mountain-names/")) requests.push(r.url().split("/").at(-1)); });
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({
+    contentType:"application/octet-stream", body:Buffer.from(numeric(-750)),
+  }));
+  await open(page, 1140, 760, [], []);
+  const go = (center, zoom) => page.evaluate(camera=>{chartUnderTest.jumpTo(camera);}, {center,zoom});
+  await go([0,10],1);
+  expect(requests).toEqual([]);
+  await page.locator("#field-layers").click();
+  await page.locator("#field-extrema").check();
+  await page.keyboard.press("Escape");
+  const cards = page.locator(".field-extreme:visible .field-extreme-card");
+  await expect(cards).toHaveText(["Mount Everest+8,849 m","Challenger Deep−10,935 m"]);
+  await expect(cards.last()).toHaveAccessibleName("Lowest: Challenger Deep, −10,935 metres");
+  const checkPosition = async (index, coords) => {
+    const error = await page.locator(".field-extreme:visible g").nth(index).evaluate((tip,position) => {
+      const {e,f} = tip.getScreenCTM(), {x,y} = chartUnderTest.project(position);
+      return Math.hypot(e-x,f-y);
+    }, coords);
+    expect(error).toBeLessThan(.01);
+  };
+  await checkPosition(0,[86.92529,27.98791]);
+  await checkPosition(1,[142+35.6/60,11+22.4/60]);
+  await expect.poll(()=>requests).toEqual(["recorded.json"]);
+  await go([.65661,42.6311],8);
+  await expect(cards.first()).toHaveText("Pico de Aneto+3,404 m");
+  await checkPosition(0,[.65661,42.6311]);
+  await go([.65661,42.6311],12);
+  await expect(cards).toHaveText(["Pico de Aneto+3,404 m"]);
+  expect(requests.filter(key=>key==="18_13.json")).toHaveLength(1);
+  await go([179,-23.27],5);
+  await expect(cards.last()).toHaveText("Horizon Deep−10,816 m");
+  await checkPosition(1,[185.26,-23.27]);
+  await go([-174.74,-23.27],12);
+  await expect(cards).toHaveText(["Horizon Deep−10,816 m"]);
+  await expect(page.locator(".field-extreme.low:visible")).toHaveCount(1);
+  await go([-174,-23.27],12);
+  await expect(cards).toHaveCount(0);
+});
+
+test("offscreen records, DEM estimates and weaker named points cannot replace a grid extreme", async ({page}) => {
+  const peak = [3,41,"Recorded peak",1200,9], outside = [7,42,"Outside",5000,6];
+  await page.route("**/mountain-names/*/recorded.json",r=>r.fulfill({json:{span:10,maxima:{"18_13":outside.slice(0,4)}}}));
+  await page.route("**/mountain-names/*/18_13.json",r=>r.fulfill({json:[outside,[3,41,"DEM",4400,8,1],peak]}));
+  await mockChartSources(page, z=>z===9 ? oceanTile() : new Uint8Array());
+  await page.route("**/ImageServer/exportImage?*",r=>r.fulfill({
+    contentType:"application/octet-stream",body:Buffer.from(numeric(r.request().url()===deepTile ? -11000 : 2400)),
+  }));
+  const deepTile = numericTileURL(1,tileAt(142.59333,11.37333,9));
+  await open(page,390,844,[],[]);
+  const go = (center,zoom) => page.evaluate(camera=>{chartUnderTest.jumpTo(camera);},{center,zoom});
+  await go([3,41],12);
+  await page.locator("#field-layers").click();
+  await page.locator("#field-extrema").check();
+  await page.keyboard.press("Escape");
+  const cards = page.locator(".field-extreme:visible .field-extreme-card");
+  await expect(cards).toHaveText(["Recorded peak+1,200 m"]);
+  await go([3,41],8);
+  await expect(cards).toHaveText(["High & low≈+2,400 m"]);
+  await go([142.59333,11.37333],9);
+  await expect(cards.last()).toContainText("≈−11,000 m");
+  await expect(cards).not.toContainText(["Challenger Deep"]);
+});
+
+for (const width of [360, 960]) {
+  test(`Layers overlays both extrema without moving their cards or leaders at ${width}px`, async ({page}) => {
+    await mockChartSources(page);
+    const marked = numeric(-500), cells = new Float32Array(marked,0,65536);
+    cells[128*256+128] = -100;
+    cells[184*256+128] = -900;
+    const url = numericTileURL(1,{x:256,y:255,z:9});
+    await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({
+      contentType:"application/octet-stream",body:Buffer.from(r.request().url()===url ? marked : numeric(-500)),
+    }));
+    await open(page,width,740,[],[]);
+    await page.evaluate(width=>{
+      chartUnderTest.jumpTo({center:[180/512,Math.atan(Math.sinh(Math.PI/512))*180/Math.PI],zoom:9});
+      chartUnderTest.panBy([width/2-150,-65],{animate:false});
+    },width);
+    const button = page.locator("#field-layers"), toggle = page.locator("#field-extrema");
+    await button.click();
+    await toggle.check();
+    const cards = page.locator(".field-extreme:visible .field-extreme-card");
+    await expect(cards).toHaveText(["Highest≈−100 m","Lowest≈−900 m"]);
+    const positions = () => cards.evaluateAll(async nodes=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return nodes.map(card=>{
+        const svg = card.previousElementSibling, {x,y} = card.getBoundingClientRect();
+        return [x,y,svg.querySelector("g").getAttribute("transform"),svg.querySelector("path").getAttribute("d")];
+      });
+    });
+    const openPositions = await positions();
+    await button.click();
+    const closed = await positions();
+    expect(openPositions).toEqual(closed);
+    await button.click();
+    const panel = await page.locator("#field-layer-options").boundingBox();
+    expect(closed.some(([x,y])=>x>panel.x && x<panel.x+panel.width && y>panel.y && y<panel.y+panel.height)).toBe(true);
+    await expect(cards.first()).toHaveCSS("visibility","visible");
+    expect(await positions()).toEqual(closed);
+    await page.locator("#field-terrain").check();
+    expect(await positions()).toEqual(closed);
+    await page.keyboard.press("Escape");
+    expect(await positions()).toEqual(closed);
+  });
+}
+
+test("Highest & lowest anchors only on visible grid cells when records are absent", async ({ page }) => {
   const coast = Buffer.concat([oceanTile(2048),
     oceanPolygon([[[2400,0],[2464,0],[2464,4096],[2400,4096]]], "water_polygons")]);
   await mockChartSources(page, () => coast);
@@ -1505,7 +1615,29 @@ test("Highest & lowest anchors only on visible measured cells, with both colour 
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await page.keyboard.press("Escape");
-  await expect(cards).toHaveText(["Highest+1,235 m","Lowest−568 m"]);
+  await expect(cards).toHaveText(["Highest≈+1,235 m","Lowest≈−568 m"]);
+  await expect(cards.first()).toHaveAccessibleName("Highest: approximately +1,235 metres");
+  await expect(cards.last()).toHaveAccessibleName("Lowest: approximately −568 metres");
+  async function checkSize(maxWidth, maxHeight) {
+    const sizes = await cards.evaluateAll(nodes => nodes.map(card => {
+      const tip = card.parentElement.querySelector("g").getBoundingClientRect();
+      return {
+        width: card.offsetWidth, height: card.offsetHeight, tip: [tip.width, tip.height],
+        fits: card.scrollWidth <= card.clientWidth && card.scrollHeight <= card.clientHeight,
+        reading: parseFloat(getComputedStyle(card.querySelector("b")).fontSize),
+      };
+    }));
+    expect(sizes).toHaveLength(2);
+    for (const size of sizes) {
+      expect(size.width).toBeLessThanOrEqual(maxWidth);
+      expect(size.height).toBeLessThanOrEqual(maxHeight);
+      expect(size.reading).toBeGreaterThanOrEqual(12);
+      expect(size.fits).toBe(true);
+      expect(size.tip[0]).toBeCloseTo(10);
+      expect(size.tip[1]).toBeCloseTo(9);
+    }
+  }
+  await checkSize(68,29);
   const tips = await page.locator(".field-extreme g").evaluateAll(nodes => nodes.map(n => {
     const {e,f} = n.getScreenCTM();
     return [Math.round(e),Math.round(f)];
@@ -1515,11 +1647,14 @@ test("Highest & lowest anchors only on visible measured cells, with both colour 
   for (const r of [a,b]) expect(r.left >= 0 && r.top >= 0 && r.right <= 320 && r.bottom <= 400).toBe(true);
   expect(a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left).toBe(true);
   await go(92);
-  await expect(cards).toHaveText(["Highest+1,235 m","Lowest−9,900 m"]);
+  await expect(cards).toHaveText(["Highest≈+1,235 m","Lowest≈−9,900 m"]);
   await go(92,12);
   await expect(cards).toHaveCount(0);
   await go(128);
   await expect(cards).toHaveCount(2);
+  await page.setViewportSize({width:1280,height:800});
+  await expect(cards).toHaveText(["Highest≈+9,900 m","Lowest≈−9,900 m"]);
+  await checkSize(82,35);
   await page.locator("#field-layers").click();
   await toggle.uncheck();
   await expect(cards).toHaveCount(0);
@@ -1555,7 +1690,7 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   await page.locator("#field-layers").click();
   const markers = page.locator(".field-extreme:visible b");
   await page.locator("#field-extrema").check();
-  await expect(markers).toHaveText(["+227","+68"]);
+  await expect(markers).toHaveText(["≈+227","≈+68"]);
   await page.locator("#field-terrain").check();
   const fit = page.getByRole("switch",{name:"Fit land to view"});
   try {
@@ -1563,7 +1698,7 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
     await expect(key).toHaveText("68.25 – 227.25 m");
   } finally { late.resolve(); }
   await expect(key).toHaveText("68.25 – 727.25 m");
-  await expect(markers).toHaveText(["+727","+68"]);
+  await expect(markers).toHaveText(["≈+727","≈+68"]);
   await page.keyboard.press("Escape");
   await page.mouse.move(240,190);
   await page.mouse.down();
@@ -1578,7 +1713,8 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   await expect(key).toHaveText("108.25 – 687.25 m");
   await go(longitude + 360/512);
   await expect(key).toHaveText("900.5 m");
-  await expect(markers).toHaveText(["+901"]);
+  await expect(markers).toHaveText(["≈+901"]);
+  await expect(page.locator(".field-extreme:visible .field-extreme-card")).toHaveAccessibleName("High & low: approximately +901 metres");
   await expect.poll(()=>gpuPixel(page)).toEqual([193,209,150,255]);
   await go(longitude + 2*360/512);
   await expect(key).toHaveText("No visible elevations");
@@ -1586,7 +1722,7 @@ test("Fit land to view follows clipped elevations, late tiles, held pans and fla
   await go(180);
   // Only columns 176–255 of x511 and 0–79 of x0 are visible across the wrap.
   await expect(key).toHaveText("176 – 579 m");
-  await expect(markers).toHaveText(["+579","+176"]);
+  await expect(markers).toHaveText(["≈+579","≈+176"]);
   await go(longitude);
   await expect(key).toHaveText("68.25 – 727.25 m");
   await page.locator("#field-layers").click();

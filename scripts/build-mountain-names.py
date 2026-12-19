@@ -9,6 +9,17 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
+def recorded_index(cells, span):
+    # Rows descend by height. A DEM estimate can win a label but not a record.
+    maxima = {}
+    for key, rows in sorted(cells.items()):
+        for row in rows:
+            if len(row) == 5:
+                maxima[key] = row[:4]
+                break
+    return dict(span=span, maxima=maxima)
+
+
 def summits(rows):
     best = {}
     for row in rows:
@@ -62,7 +73,7 @@ def main():
                      sha256=file_digest(source, "sha256").hexdigest(),
                      peaks=len(peaks), span=span, cells=sorted(cells))
     args.output.mkdir()
-    for key, data in {**cells, "index": index}.items():
+    for key, data in {**cells, "index": index, "recorded": recorded_index(cells, span)}.items():
         text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         (args.output / f"{key}.json").write_text(text+"\n", encoding="utf-8", newline="\n")
     print(f"{len(peaks)} summit labels in {len(cells)} cells")
