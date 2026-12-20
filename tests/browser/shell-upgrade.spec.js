@@ -3,13 +3,13 @@ import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { serveStatic } from "../../server/static.js";
 import { mockCloud } from "./cloud-api.js";
-import { bathymetryGrids, numericTileURL } from "../../src/field-bathymetry.js";
-import { numeric, oceanTile } from "../fixtures/ocean-grid.js";
+import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
+import { numeric, oceanTile, vectorLayer } from "../fixtures/ocean-grid.js";
 
 const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js", "/src/field-facilities.js"];
 const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-bathymetry.js", "/src/field-cartography.js", "/src/field-facilities.js"];
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v92")
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v93")
     .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
       url === "/index.html" ? '<input id="field-centres" type="checkbox"><input id="field-access" type="checkbox">' : "/* previous shell module */")))))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
@@ -50,15 +50,22 @@ function cachedCoast() {
   for (let y=0;y<256;y++) values.fill(2,y*256+128,(y+1)*256);
   const noaa = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer";
   const vector = `https://tiles.versatiles.org/tiles/osm-vector/${key}`;
+  const lake = tileAt(-81.3,42.2,9), lakeKey = `${lake.z}/${lake.x}/${lake.y}`;
+  const lakeVector = `https://tiles.versatiles.org/tiles/osm-vector/${lakeKey}`;
+  const numericKey = `noaa-bip256-nearest-3857-v1:${noaa}:${grid.name}:${grid.arcsec}:${grid.datum}:1/`;
   const catalog = bathymetryGrids.map((g,i)=>({attributes:{Name:g.name,OBJECTID:i+1,LowPS:g.arcsec/3600}}));
   // These are the previous shell's raw byte recipes, not renderer output.
   return {
     catalog,
-    urls: [vector,numericTileURL(1,{z:9,x:256,y:255})],
+    urls: [vector,numericTileURL(1,{z:9,x:256,y:255}),lakeVector,numericTileURL(1,lake)],
     entries: [
       [`catalog-v1:${noaa}:${JSON.stringify(bathymetryGrids.map(g=>[g.name,g.arcsec,g.datum]))}`, Buffer.from(JSON.stringify({features:catalog}))],
       [`shortbread-v1:${vector}`, Buffer.from(oceanTile(2062))],
-      [`noaa-bip256-nearest-3857-v1:${noaa}:${grid.name}:${grid.arcsec}:${grid.datum}:1/${key}`, Buffer.from(data)],
+      [numericKey+key, Buffer.from(data)],
+      [`shortbread-v1:${lakeVector}`, Buffer.from(vectorLayer("water_polygons",[
+        {id:40399003,kind:"water",rings:[[[-16,-16],[4112,-16],[4112,4112],[-16,4112]]]},
+      ]))],
+      [numericKey+lakeKey, Buffer.from(numeric(152))],
     ].map(([k,b])=>[k,b.toString("base64")]),
   };
 }
@@ -104,11 +111,11 @@ for (const upgrade of [false, true]) {
           await caches.open("unrelated-cache");
         },coast.entries);
         await page.waitForFunction(() => navigator.serviceWorker.controller);
-        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v92")).keys())
+        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v93")).keys())
           .map(r => new URL(r.url).pathname).sort())).toEqual([...priorShell].sort());
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v92"))).toBe(false);
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v93"))).toBe(false);
         expect(await page.evaluate(async () => {
           const { CloudCache } = await import("/src/cloud-cache.js");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
@@ -163,6 +170,11 @@ for (const upgrade of [false, true]) {
         await expect(page.locator("#field-sounding")).toHaveText("≈+2 m");
         await page.evaluate(()=>{upgradedChart.panBy([-40,0],{animate:false});});
         await expect(page.locator("#field-sounding")).toHaveText("≈−37 m");
+        await page.evaluate(()=>{upgradedChart.jumpTo({zoom:9,center:[-81.3,42.2]});});
+        await expect(page.locator("#field-sounding")).toHaveText("≈−21 m");
+        await expect(page.locator("#field-chart-status")).toContainText("below Lake Erie reference surface");
+        await expect.poll(()=>page.evaluate(()=>upgradedChart.getLayer("field-bathymetry")
+          .implementation.depthAt(-81.3,42.2))).toBe(21);
         expect(downloads).toEqual([]);
         await page.locator("#field-settings").click();
         await page.locator("#field-go-maintenance").click();

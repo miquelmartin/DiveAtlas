@@ -109,6 +109,56 @@ async function gpuPixel(page) {
   );
 }
 
+test("lake beds render and fit with land off, retain lake-relative colours and readouts offline, and exclude islands", async ({page,context}) => {
+  const {z,x,y} = tileAt(-78,43.6,9), key = `${z}/${x}/${y}`;
+  const at = col => [(x+(col+.5)/256)*360/2**z-180,
+    Math.atan(Math.sinh(Math.PI*(1-2*(y+.5)/2**z)))*180/Math.PI];
+  const box = (l,t,r,b) => [[l,t],[r,t],[r,b],[l,b]].map(pair=>pair.map(v=>v*16));
+  const mask = vectorLayer("water_polygons",[
+    {id:12063103,kind:"water",rings:[box(0,0,200,256),box(170,80,190,180).reverse()]},
+    {id:999,kind:"water",rings:[box(201,0,256,256)]},
+  ]);
+  const bytes = numeric(0), beds = new Float32Array(bytes,0,256*256);
+  for (let i=0;i<beds.length;i++) beds[i] = 74-(3*(i%256)+1);
+  for (let row=0;row<256;row++) {
+    beds[row*256+60] = 74; // flat water surface, not a sounding
+    if (row>=80 && row<180) beds[row*256+180] = -9999; // island must not enter the fit
+    new Uint8Array(bytes,256*256*4)[row*32+4] = 0;
+  }
+  await page.route(`**/osm-vector/${key}`,r=>r.fulfill({body:Buffer.from(mask),contentType:"application/x-protobuf"}));
+  await page.route("**/ImageServer/query?**",r=>r.fulfill({json:{features:bathymetryGrids.map((g,i)=>({
+    attributes:{Name:g.name,LowPS:g.arcsec/3600,OBJECTID:i+1},
+  }))}}));
+  const url = numericTileURL(1,{z,x,y}), missing = Buffer.from(numeric(0,0));
+  await page.route("**/ImageServer/exportImage?**",r=>r.fulfill({
+    body:r.request().url() === url ? Buffer.from(bytes) : missing,contentType:"application/octet-stream",
+  }));
+  await open(page,800,550,[],[]);
+  const go = col => page.evaluate(center=>{chartUnderTest.jumpTo({center,zoom:9});},at(col));
+  await go(128);
+  const reading = page.locator("#field-sounding"), status = page.locator("#field-chart-status");
+  await expect(reading).toHaveText("≈−385 m");
+  await expect(status).toContainText("385 m below Lake Ontario reference surface (74 m EGM2008)");
+  await expect(status).toContainText("lake bed -311 m EGM2008");
+  await page.locator("#field-layers").click();
+  await expect(page.locator("#field-terrain")).not.toBeChecked();
+  await page.locator("#field-fit-depths").check();
+  await expect(page.locator("#field-depth-window")).toHaveText("1 – 598 m");
+  await page.locator("#field-terrain").check();
+  await page.locator("#field-land").click();
+  await page.locator("#field-sea-colours").check();
+  await page.locator("#field-colours").click();
+  await page.locator("#field-fit-shared").check();
+  await expect(page.locator("#field-shared-window")).toHaveText("−598 – −1 m");
+  await context.setOffline(true);
+  for (const [col,text] of [[35,"No matching grid value"],[60,"No matching grid value"],
+    [180,"No matching grid value"],[220,"No centre reading over inland water"],[10,"31 m below Lake Ontario"]]) {
+    await go(col);
+    await expect(status).toContainText(text);
+  }
+  await expect(reading).toHaveText("≈−31 m");
+});
+
 test.describe("Regional crossings", () => {
   // Preserve the instrumented chart module across reload; use only the public tile cache.
   test.use({ serviceWorkers: "block" });

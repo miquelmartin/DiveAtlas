@@ -44,13 +44,18 @@ try {
       "/exportImage?",
     )[0];
     const report = [];
-    for (const [site, lng, lat, zoom, grid] of [
+    const world = "ETOPO_2022_v1_15s_surface_elev";
+    for (const [site, lng, lat, zoom, grid, surface] of [
       ["Atlantic", 0, -12, 9, "ETOPO_2022_v1_15s_surface_elev"],
       ["Pacific", -135, 12, 9, "ETOPO_2022_v1_15s_surface_elev"],
       ["Indian", 70, -11, 9, "ETOPO_2022_v1_15s_surface_elev"],
       ["Puerto Rico", -66, 18.48, 13, "crm_vol9_2023"],
       ["Monterey", -122.1, 36.8, 14, "monterey_ca_mhw"],
       ["Guam", 144.65, 13.5, 14, "guam_1_3s_20081014"],
+      ["Lake Superior",-88.1,47.8,9,world,182], ["Lake Huron",-82.4,44.8,9,world,175],
+      ["Lake Michigan",-87,44.1,9,world,175], ["Lake Erie",-81.3,42.2,9,world,173],
+      ["Lake Ontario",-78,43.6,9,world,74], ["Lake Baikal",108,53.3,9,world,455],
+      ["Caspian Sea",50.6,41.9,9,world,-28], ["Baker Lake",-95.4,64.2,9,world,0],
     ]) {
       const start = performance.now(),
         result = await p.sample({ lng, lat }, zoom);
@@ -87,6 +92,13 @@ try {
       });
       const sample = (await (await fetch(`${root}/getSamples?${query}`)).json())
         .samples[0];
+      if (surface !== undefined) {
+        const chart = await p.depthTile(t,new AbortController().signal,()=>false);
+        const cell = 2*(j*256+i);
+        if (result.datum !== `${site} reference surface (${surface} m EGM2008)` ||
+            chart?.samples[cell] !== result.depth || chart.samples[cell+1] !== 1)
+          throw Error(`${site}: rendered depth, coverage and lake reference must match centre`);
+      }
       report.push({
         site,
         grid,
@@ -94,7 +106,7 @@ try {
         depth: result.depth,
         datum: result.datum,
         sourceArcsec: sample.resolution * 3600,
-        errorM: Math.abs(result.depth + Number(sample.value)),
+        errorM: Math.abs(result.depth + Number(sample.value) - (surface ?? 0)),
         ms: Math.round(performance.now() - start),
       });
     }

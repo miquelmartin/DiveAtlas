@@ -670,6 +670,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
         centreLabel = `${subMetre ? "" : "≈"}${sign}${metres}${result.beyondDisplay ? " · coarse" : ""}`;
         const direction = value === 0 ? "relative to" : below ? "below" : "above";
         readout = `${metres} ${direction} ${result.datum}${panning ? "" : " at centre"} · ${result.source} · ${result.resolution}`;
+        if (result.bedElevation !== undefined)
+          readout += ` · lake bed ${Math.round(result.bedElevation).toLocaleString()} m EGM2008`;
         let description = `${result.source} · ${result.resolution}. Approximate north–south source-cell spacing at map centre only; not water depth, survey accuracy or screen pixel size.`;
         if (result.sampleSpacingM > result.nativeSpacingM)
           description += ` This overview is sampled more coarsely, about ${gridMetres.format(result.sampleSpacingM)} apart here.`;

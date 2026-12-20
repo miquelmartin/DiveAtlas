@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { numeric, oceanTile } from "./fixtures/ocean-grid.js";
+import { numeric, oceanTile, vectorLayer } from "./fixtures/ocean-grid.js";
 import { IDBFactory } from "fake-indexeddb";
 import { PublicChartCache } from "../src/public-chart-cache.js";
 import {
@@ -89,6 +89,40 @@ it("reads F32 little-endian and MSB-first validity (neither zero nor a sentinel 
   new DataView(bytes).setFloat32(12, -3.4e38, true);
   expect(elevation(tile, 3)).toBeNaN();
   expect(() => decodeBip(bytes.slice(0, -1))).toThrow();
+});
+
+it("uses the identified lake and ETOPO reference, not the bed sign, nearby water or duplicate ocean layer", async () => {
+  const ring = [[-16,-16],[4112,-16],[4112,4112],[-16,4112]];
+  for (const [id,lng,lat,bed,valid,expected] of [
+    [12051513,-82.4,44.8,77,255,{state:"depth",depth:98,bedElevation:77,datum:"Lake Huron reference surface (175 m EGM2008)"}],
+    [39877433,50.6,41.9,-653,255,{state:"depth",depth:625,bedElevation:-653}],
+    [39877433,50.6,41.9,-27,255,{state:"no-data"}],
+    [39877433,50.6,41.9,-653,0,{state:"no-data"}],
+    [12345,50.6,41.9,-653,255,{state:"inland-water"}],
+    [12345,-82.4,44.8,77,255,{state:"inland-water"}],
+  ]) {
+    const vector = vectorLayer("water_polygons", [{id, kind:"water", rings:[ring]}]);
+    const fetcher = mockServer({data:()=>numeric(bed,valid),vector:()=>lng>0
+      ? new Uint8Array([...oceanTile(),...vector]) : vector});
+    const p = createBathymetryProvider(api());
+    expect(await p.sample({lng,lat},9,{includeLand:true})).toMatchObject(expected);
+    if (expected.state === "inland-water") expect(fetcher.mock.calls.some(([u])=>u.includes("/exportImage?"))).toBe(false);
+    p.destroy();
+  }
+});
+
+it("does not turn a native land cell into depth when a finer lake outline covers only its edge", async () => {
+  const {x,y,z} = tileAt(-78,43.6,11), n = 2**z;
+  const pos = {lng:(x + .5/256)*360/n-180,lat:Math.atan(Math.sinh(Math.PI*(1-2*(y+.5)/n)))*180/Math.PI};
+  // The target lies 0.5 pixels inside the tile; the native sample is at 2.
+  for (const [edge,state] of [[16,"no-data"],[48,"depth"]]) {
+    mockServer({vector:()=>vectorLayer("water_polygons",[
+      {id:12063103,kind:"water",rings:[[[-16,-16],[edge,-16],[edge,4112],[-16,4112]]]},
+    ]),data:()=>numeric(64)});
+    const p = createBathymetryProvider(api());
+    expect(await p.sample(pos,z)).toMatchObject({state});
+    p.destroy();
+  }
 });
 
 it("pan probes use validated memory only and never fetch for a missing mask, grid or overzoom cell", async () => {
