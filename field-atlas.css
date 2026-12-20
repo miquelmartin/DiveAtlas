@@ -330,9 +330,10 @@
   height: 20px;
 }
 #field-locate svg {
-  width: 24px;
-  height: 24px;
-  stroke-width: 2;
+  width: 10px;
+  height: 10px;
+  /* Four units in the 24-unit viewBox match the zoom glyphs' 1.67px strokes. */
+  stroke-width: 4;
   stroke-linecap: round;
 }
 #field-locate .field-fix { display: none; }
