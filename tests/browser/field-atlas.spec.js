@@ -122,6 +122,7 @@ test.describe("Regional crossings", () => {
     const toggle = page.getByRole("switch", { name: "Ferry routes" });
     await go([2.17,41.38], 7.88);
     await page.locator("#field-layers").click();
+    await page.locator("#field-land").click();
     await expect(toggle).not.toBeChecked();
     await go([0,0], 3);
     await toggle.check();
@@ -139,6 +140,7 @@ test.describe("Regional crossings", () => {
     await page.reload();
     await page.waitForFunction(() => window.chartUnderTest?.getLayer("field-bathymetry"), null, { timeout: 10000 });
     await page.locator("#field-layers").click();
+    await page.locator("#field-land").click();
     await expect(toggle).toBeChecked();
     await context.setOffline(true);
     await go([2.17,41.38], 7.88);
@@ -166,6 +168,7 @@ test("Mountain names hands off regional summits to translated OSM detail without
   });
   await go(7.88);
   await page.locator("#field-layers").click();
+  await page.locator("#field-land").click();
   const toggle = page.getByRole("switch", {name:"Mountain names"});
   await expect(toggle).not.toBeChecked();
   expect(requests).toEqual([]);
@@ -206,6 +209,7 @@ test("Undersea landmarks loads only on demand and reveals actual Gazetteer label
   const layers = page.getByRole("button", { name: "Layers", exact: true });
   const toggle = page.getByRole("switch", { name: "Undersea landmarks" });
   await layers.click();
+  await page.locator("#field-sea").click();
   await expect(toggle).not.toBeChecked();
   expect(requests).toEqual([]);
   await toggle.press("Space");
@@ -233,6 +237,7 @@ test("Undersea landmarks loads only on demand and reveals actual Gazetteer label
   await expect(page.locator("#field-explore b")).toHaveText("1");
   await expect(page.locator("#field-picker")).toBeHidden();
   await layers.click();
+  await page.locator("#field-sea").click();
   await toggle.uncheck();
   expect(await page.evaluate(() => !!chartUnderTest.getLayer("landmarks"))).toBe(false);
 });
@@ -242,6 +247,7 @@ test("a missing Gazetteer snapshot leaves the chart usable and can be retried", 
   await page.route(path, route => route.fulfill({ status: 503, body: "unavailable" }));
   await open(page, 640, 480, [], []);
   await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.locator("#field-sea").click();
   const toggle = page.getByRole("switch", { name: "Undersea landmarks" });
   await toggle.check();
   const warning = page.locator("#field-chart-warning");
@@ -284,9 +290,11 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await expect(toggle(page, "Fit land to view")).not.toBeChecked();
     await expect(toggle(page, "Contour lines")).toBeChecked();
     await expect(toggle(page, "Highest & lowest")).toBeChecked();
+    await page.locator("#field-land").click();
     await expect(toggle(page, "Mountain names")).toBeChecked();
     await expect(toggle(page, "Roads")).toBeChecked();
     await expect(toggle(page, "Rivers")).not.toBeChecked();
+    await page.locator("#field-sea").click();
     await expect(toggle(page, "Undersea landmarks")).toBeChecked();
     await expect(toggle(page, "Fit to view")).not.toBeChecked();
     await expect(page.getByRole("slider", {name:"Deep colour limit"})).toBeEnabled();
@@ -311,19 +319,23 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     }
     await expect(page.locator("#field-depth-window")).toHaveText("505 – 510 m");
     expect(await stored()).toBe(before);
+    await page.locator("#field-land").click();
     await expect(toggle(page, "Roads")).toBeChecked();
     await toggle(page, "Roads").uncheck();
     await toggle(page, "Land elevation").check();
     await toggle(page, "Roads").check();
     await toggle(page, "Rivers").uncheck();
+    await toggle(page, "Mountain names").check();
+    await page.locator("#field-colours").click();
     await toggle(page, "Fit land to view").check();
     await toggle(page, "Contour lines").check();
     await toggle(page, "Highest & lowest").check();
-    await toggle(page, "Mountain names").check();
+    await page.locator("#field-sea").click();
     await toggle(page, "Undersea landmarks").check();
     await page.reload();
     await checkRestored(page);
     await toggle(page, "Land elevation").uncheck();
+    await page.locator("#field-land").click();
     await expect(toggle(page, "Roads")).not.toBeChecked();
     await expect(toggle(page, "Rivers")).not.toBeChecked();
     await toggle(page, "Land elevation").check();
@@ -336,15 +348,18 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await page.reload();
     await menu(page);
     await expect(toggle(page, "Contour lines")).not.toBeChecked();
+    await page.locator("#field-sea").click();
     await expect(toggle(page, "Undersea landmarks")).toBeChecked();
 
     await setup(fresh);
     await menu(fresh);
     await expect(toggle(fresh, "Fit to view")).not.toBeChecked();
     await expect(toggle(fresh, "Land elevation")).not.toBeChecked();
+    await fresh.locator("#field-land").click();
     await expect(toggle(fresh, "Roads")).toBeChecked();
     await expect(toggle(fresh, "Rivers")).toBeChecked();
     await expect(toggle(fresh, "Contour lines")).not.toBeChecked();
+    await fresh.locator("#field-sea").click();
     await expect(toggle(fresh, "Undersea landmarks")).not.toBeChecked();
     expect(await fresh.evaluate(() => !!chartUnderTest.getSource("landmarks"))).toBe(false);
   } finally {
@@ -367,6 +382,7 @@ for (const unavailable of [false, true]) {
     }, unavailable);
     await open(page, 640, 480, [], []);
     await page.getByRole("button", { name: "Layers", exact: true }).click();
+    await page.locator("#field-sea").click();
     const landmarks = page.getByRole("switch", {name:"Undersea landmarks"});
     await expect(landmarks).not.toBeChecked();
     await expect(page.getByRole("switch", {name:"Contour lines"})).not.toBeChecked();
@@ -396,18 +412,18 @@ for (const width of [960, 375]) {
     await overlapsAndWins(layers);
     await layers.click();
     await contours.scrollIntoViewIfNeeded();
-    await overlapsAndWins(contours);
+    await overlapsAndWins(page.locator("#field-colours"));
     await contours.click();
     await expect(contours).toBeChecked();
-    // Inside the popover's bounding box but outside its button, clicks still reach Find.
+    await page.keyboard.press("Escape");
+    await expect(layers).toBeFocused();
+    // The folded strip leaves the adjacent picker area clickable.
     const gap = await layers.evaluate(el => {
       const r = el.getBoundingClientRect();
       const hit = document.elementFromPoint(r.right + 4, r.top + r.height/2);
       return !!hit?.closest("#field-picker") && !hit.closest(".field-layers");
     });
     expect(gap).toBe(true);
-    await page.keyboard.press("Escape");
-    await expect(layers).toBeFocused();
     const query = picker.getByRole("searchbox");
     await query.click();
     await query.fill("El Cotillo");
@@ -479,7 +495,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(toggle).not.toBeChecked();
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
-  for (const id of ["terrain", "mountains", "roads", "rivers", "ferries"]) {
+  for (const id of ["colours", "land", "sea", "terrain", "contours", "extrema"]) {
     await page.keyboard.press("Tab");
     await expect(page.locator(`#field-${id}`)).toBeFocused();
   }
@@ -530,7 +546,9 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
     globalThis.contourText = [];
     const p = CanvasRenderingContext2D.prototype, stroke = p.strokeText;
     p.strokeText = function (text,...args) {
-      if (text.endsWith(" m")) contourText.push([chartUnderTest.getZoom(), Number(text.slice(0,-2).replaceAll(",",""))]);
+      if (text.endsWith(" m")) contourText.push([
+        chartUnderTest.getZoom(), Number(text.slice(0,-2).replaceAll(",","")), this.canvas.width, this.font, this.lineWidth,
+      ]);
       return stroke.call(this,text,...args);
     };
   });
@@ -538,6 +556,9 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(toggle).toBeChecked();
   expect(await thumb()).not.toBe("none");
   await expect.poll(() => page.evaluate(() => contourText.length)).toBeGreaterThan(0);
+  const [, , nativeWidth, font, outline] = await page.evaluate(() => contourText[0]);
+  expect(font).toContain("4.3px");
+  expect(outline).toBeCloseTo(1.1);
   await expect.poll(async () => (await pixels(transect)).filter((rgb,i) =>
     rgb.some((v,c) => Math.abs(v-withoutLines[i][c]) > 5)).length).toBeGreaterThan(1);
   await expect(sounding).toHaveText("≈−100 m");
@@ -553,6 +574,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   };
   await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
   await expect.poll(()=>strokeDelta(1950,480)).toBeGreaterThan(35);
+  await expect.poll(() => page.evaluate(() => contourText.at(-1)[2])).toBe(nativeWidth * 2);
   await fit.check();
   await expect(window).toHaveText("10 – 635 m");
   await expect.poll(async()=>Math.abs(await strokeDelta(1950,480))).toBeGreaterThan(25);
@@ -663,9 +685,9 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
     warning, page.locator("#field-layer-options"), layers, page.locator(".field-scale-row"), page.locator(".field-maptools"),
   ].map(el => el.boundingBox()));
   expect(message.y + message.height).toBeLessThan(options.y);
-  expect(options.y + options.height).toBeLessThan(button.y);
+  expect(options.y + options.height).toBe(button.y + button.height);
   expect(button.y + button.height).toBeLessThan(scale.y);
-  expect(options.x + options.width).toBeLessThan(zoom.x);
+  expect(zoom.y + zoom.height).toBeLessThan(options.y);
 });
 
 test("Roads and Rivers toggle independently above elevation without changing lake or ocean pixels", async ({page}) => {
@@ -697,6 +719,7 @@ test("Roads and Rivers toggle independently above elevation without changing lak
   }));
   await jumpToCoast();
   await page.locator("#field-layers").click();
+  await page.locator("#field-land").click();
   const terrain = page.getByRole("switch",{name:"Land elevation"});
   const roads = page.getByRole("switch",{name:"Roads"}), rivers = page.getByRole("switch",{name:"Rivers"});
   await expect.poll(async()=> (await pixels())[1]).toEqual([176,209,201]);
@@ -793,7 +816,14 @@ test("Land elevation shares cached grids and contour control without changing ma
   await expect(ticks).toHaveText("0 – 1,449 m");
   await high.press("ArrowRight");
   const sea = page.getByRole("switch",{name:"Use sea colours"});
-  await sea.check();
+  const landColours = page.getByRole("switch",{name:"Use land colours"});
+  const palette = async (control, enabled = true) => {
+    await page.locator("#field-land").click();
+    await control.setChecked(enabled);
+    await expect(control === sea ? landColours : sea).not.toBeChecked();
+    await page.locator("#field-colours").click();
+  };
+  await palette(sea);
   await expect(page.locator("#field-fit-depths")).toBeDisabled();
   await expect(page.locator("#field-fit-terrain")).toBeDisabled();
   await expect(page.getByRole("slider")).toHaveCount(2);
@@ -830,14 +860,11 @@ test("Land elevation shares cached grids and contour control without changing ma
   await fitBoth.check();
   await expect(sharedLabel).toHaveText("−1,100 – +1,450 m");
   await checkHairline();
-  const landColours = page.getByRole("switch",{name:"Use land colours"});
-  await landColours.check();
-  await expect(sea).not.toBeChecked();
+  await palette(landColours);
   await expect(fitBoth).toBeChecked();
   await expect(sharedLabel).toHaveText("−1,100 – +1,450 m");
   await checkHairline();
-  await sea.check();
-  await expect(landColours).not.toBeChecked();
+  await palette(sea);
   await page.evaluate(()=>{chartUnderTest.setPixelRatio(1);});
   const scaled = await row();
   expect(scaled[218]).toEqual([13,35,58]);
@@ -865,7 +892,7 @@ test("Land elevation shares cached grids and contour control without changing ma
   expect(manual[240]).toEqual([225,239,218]); // +100 m
   expect(manual[2][0]).toBeLessThan(manual[90][0]);
   expect(manual[222][0]).toBeGreaterThan(manual[90][0]);
-  await landColours.check();
+  await palette(landColours);
   await expect(sharedLabel).toHaveText("−100 – +100 m");
   await expect(page.getByRole("slider")).toHaveCount(2);
   const terrestrial = await row();
@@ -875,7 +902,7 @@ test("Land elevation shares cached grids and contour control without changing ma
   expect(terrestrial[2][1]).toBeGreaterThan(terrestrial[90][1]);
   expect(terrestrial[222][1]).toBeLessThan(terrestrial[90][1]);
   expect(terrestrial[340]).toEqual(plain[340]);
-  await sea.check();
+  await palette(sea);
   expect(await row()).toEqual(manual);
   await expect(page.locator("#field-sounding")).toHaveText("≈−1,060 m");
   await fitBoth.check();
@@ -884,7 +911,7 @@ test("Land elevation shares cached grids and contour control without changing ma
   await expect(page.locator("#field-depth-window")).toHaveText(range);
   await land.check();
   await expect(fitBoth).toBeChecked();
-  await sea.uncheck();
+  await palette(sea, false);
   await expect(fitLand).not.toBeChecked();
   expect(await row()).toEqual(fitted);
   await lines.check();
@@ -931,9 +958,9 @@ test("Land elevation shares cached grids and contour control without changing ma
   await fitLand.check();
   // Here the vector tile is entirely land, so the same 7,000 m cell is valid.
   await expect(ticks).toHaveText("0 – 7,000 m");
-  await sea.check();
+  await palette(sea);
   await expect(sharedLabel).toHaveText("0 – +7,000 m");
-  await sea.uncheck();
+  await palette(sea, false);
   const inland = await gpuPixel(page);
   await fitLand.uncheck();
   await land.uncheck();
@@ -958,8 +985,10 @@ test("shared colours remember the palette, not the fit, and follow a single surf
   await page.locator("#field-layers").click();
   await page.locator("#field-terrain").check();
   const sea = page.locator("#field-sea-colours");
+  await page.locator("#field-land").click();
   await expect(sea).not.toBeChecked();
   await sea.check();
+  await page.locator("#field-colours").click();
   const fit = page.getByRole("switch",{name:"Fit colours to view"});
   await fit.check();
   const camera = (z,x=.5) => page.evaluate(c=>{chartUnderTest.jumpTo(c);},{center:[x*360/2**z,0],zoom:z});
@@ -976,7 +1005,9 @@ test("shared colours remember the palette, not the fit, and follow a single surf
   await expect(output).toHaveText("−750 m");
   await expect.poll(()=>gpuPixel(page)).toEqual([225,239,218,255]);
   const ground = page.locator("#field-land-colours");
+  await page.locator("#field-land").click();
   await ground.check();
+  await page.locator("#field-colours").click();
   await expect.poll(()=>gpuPixel(page)).toEqual([248,243,227,255]);
   await camera(8);
   await expect(output).toHaveText("+130.25 – +325.25 m");
@@ -994,14 +1025,17 @@ test("shared colours remember the palette, not the fit, and follow a single surf
   const key = page.locator("#field-shared-band");
   const gradient = () => key.evaluate(el=>getComputedStyle(el,"::after").backgroundImage);
   expect(await gradient()).toMatch(/193, 209, 150.*248, 243, 227/);
+  await page.locator("#field-land").click();
   await sea.check();
   await page.reload();
   await page.locator("#field-layers").click();
   await expect(sea).toBeChecked();
   await expect(ground).not.toBeChecked();
   expect(await gradient()).toMatch(/13, 35, 58.*225, 239, 218/);
+  await page.locator("#field-land").click();
   await ground.check();
   await ground.uncheck();
+  await page.locator("#field-colours").click();
   await expect(page.getByRole("slider")).toHaveCount(4);
   const rails = page.locator(".field-band:visible");
   const [land, depth] = await rails.evaluateAll(elements=>elements.map(el=>{
@@ -1557,7 +1591,7 @@ for (const width of [360, 960]) {
     await open(page,width,740,[],[]);
     await page.evaluate(width=>{
       chartUnderTest.jumpTo({center:[180/512,Math.atan(Math.sinh(Math.PI/512))*180/Math.PI],zoom:9});
-      chartUnderTest.panBy([width/2-150,-65],{animate:false});
+      chartUnderTest.panBy([width/2-150,-165],{animate:false});
     },width);
     const button = page.locator("#field-layers"), toggle = page.locator("#field-extrema");
     await button.click();
@@ -1581,6 +1615,10 @@ for (const width of [360, 960]) {
     await expect(cards.first()).toHaveCSS("visibility","visible");
     expect(await positions()).toEqual(closed);
     await page.locator("#field-terrain").check();
+    expect(await positions()).toEqual(closed);
+    await page.locator("#field-land").click();
+    expect(await positions()).toEqual(closed);
+    await page.locator("#field-close-tray").click();
     expect(await positions()).toEqual(closed);
     await page.keyboard.press("Escape");
     expect(await positions()).toEqual(closed);
@@ -1864,6 +1902,34 @@ async function checkScaleStatus(page, reduced = false) {
   expect(motion).toEqual([!reduced, !reduced]);
 }
 
+test("the edge tab folds independently of the keyboard-accessible quick trays", async ({page}) => {
+  await open(page,1180,654,[],[]);
+  const tab = page.locator("#field-layers"), tray = page.locator("#field-layer-tray");
+  const land = page.locator("#field-land"), sea = page.locator("#field-sea");
+  const closed = await tab.boundingBox();
+  expect(closed.x).toBe(0);
+  await tab.press("Enter");
+  await expect(tray).toHaveAccessibleName("Colours");
+  await land.press("ArrowUp");
+  await expect(page.locator("#field-mountains")).toBeFocused();
+  await expect(tray).toHaveAccessibleName("Land");
+  await expect(page.locator("#field-depth-band")).toBeHidden();
+  await sea.click();
+  await expect(land).toHaveAttribute("aria-expanded","false");
+  await expect(tray).toHaveAccessibleName("Sea");
+  await page.locator("#field-close-tray").press("Enter");
+  await expect(tray).toBeHidden();
+  await expect(sea).toBeFocused();
+  await page.locator("#field-terrain").check();
+  expect(await tab.boundingBox()).toEqual(closed);
+  await tab.click();
+  await expect(page.locator("#field-layer-options")).toBeHidden();
+  await tab.click();
+  await expect(page.locator("#field-terrain-window")).toBeVisible();
+  await page.locator("#field-plus").click();
+  await expect(tab).toHaveAttribute("aria-expanded","false");
+});
+
 test("expanded Layers fits a phone and keeps the signed scale reachable on short screens", async ({page}) => {
   await open(page,390,680,[],[]);
   const panel = page.locator("#field-layer-options"), button = page.locator("#field-layers");
@@ -1874,7 +1940,9 @@ test("expanded Layers fits a phone and keeps the signed scale reachable on short
   expect(await panel.evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
   expect(await button.boundingBox()).toEqual(closed);
   await page.setViewportSize({width:320,height:280});
+  await page.locator("#field-land").click();
   await page.locator("#field-sea-colours").check();
+  await page.locator("#field-colours").click();
   const output = page.locator("#field-shared-window");
   await expect(output).toHaveText("−12,000 – +9,000 m");
   const lower = panel.getByRole("slider", {name:"Lower shared colour limit"});
@@ -1891,8 +1959,10 @@ test("Layers stays compact and About keeps all guidance and credits with overlay
   for (const [width,height] of [[1100,800],[360,640]]) {
     await page.setViewportSize({width,height});
     await page.locator("#field-layers").click();
-    const initial = await layers.innerText();
-    for (const name of ["Highest & lowest","Mountain names","Ferry routes","Wrecks"]) {
+    for (const [group,name] of [["sea","Wrecks"],["land","Mountain names"],[null,"Ferry routes"],[null,"Highest & lowest"]]) {
+      if (group) await page.locator(`#field-${group}`).click();
+      const initial = await layers.innerText();
+      expect(initial).not.toContain("Zoom in");
       const control = layers.getByRole("switch", {name, exact:true});
       await control.check();
       expect(await layers.innerText()).toBe(initial);
@@ -1900,7 +1970,6 @@ test("Layers stays compact and About keeps all guidance and credits with overlay
       await control.uncheck();
     }
     await expect(layers.getByRole("switch",{name:"Rivers"})).toHaveAccessibleDescription(/smaller waterways/);
-    expect(initial).not.toContain("Zoom in");
     await page.keyboard.press("Escape");
     await page.locator("#field-settings").click();
     await page.getByRole("button",{name:"About",exact:true}).click();
@@ -1932,8 +2001,9 @@ test("My location takes one fix per tap, anchors a single dot and leaves Fit ind
   await expect(page.locator("#field-minus + button")).toHaveAccessibleName("My location");
   await page.setViewportSize({width:320,height:280});
   await page.locator("#field-layers").click();
-  const panel = await page.locator("#field-layer-options").boundingBox();
+  const panel = await page.locator("#field-layer-tray").boundingBox();
   expect(panel.x + panel.width).toBeLessThan((await locate.boundingBox()).x);
+  await expect(locate.locator("svg")).toHaveCSS("width", "10px");
   await page.keyboard.press("Escape");
   await page.setViewportSize({width:390,height:785});
   await locate.click();
@@ -2916,6 +2986,7 @@ test.describe("touch summary", () => {
     const flag = page.getByRole("button", {name:"Logbook site, 2 dives",exact:true});
     await expect(flag).toHaveAccessibleDescription(/1 of 2 selected/);
     await page.getByRole("button",{name:"Layers",exact:true}).click();
+    await page.locator("#field-sea").click();
     await page.getByRole("switch",{name:"Wrecks",exact:true}).check();
     await page.keyboard.press("Escape");
     await page.evaluate(center=>{chartUnderTest.jumpTo({center,zoom:chartUnderTest.getMaxZoom()});},position);

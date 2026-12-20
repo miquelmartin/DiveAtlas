@@ -276,6 +276,7 @@ try {
     colours: depthColours,
   });
   await cdp.send("Network.enable");
+  await cdp.send("Network.setBlockedURLs", { urls: ["https://miquelmartin.goatcounter.com/*"] });
   if (view === "owner") {
     // HTTP/1.1 static origin; only static assets get the synthetic link, not the two chart providers or fixture APIs.
     await cdp.send("Network.emulateNetworkConditionsByRule", {
@@ -379,7 +380,7 @@ try {
         engine: find("/vendor/maplibre-gl.mjs"),
         country: find("/vendor/country-coder.js"),
         helpImage: find("/images/welcome-dashboard.jpg"),
-        analytics: timing(resources.find((e) => e.name.includes("gc.zgo.at"))),
+        analytics: find("/src/page-view.js"),
         ...t.mark,
         idle: t.idleAt,
         views: t.views,

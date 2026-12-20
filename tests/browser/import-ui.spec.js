@@ -25,15 +25,6 @@ async function openAppMenu(page) {
 
 test.beforeEach(async ({ page }) => {
   await mockCloud(page);
-  await page.route("https://gc.zgo.at/count.js", (route) =>
-    route.fulfill({
-      contentType: "application/javascript",
-      body: "globalThis.goatcounter = globalThis.goatcounter || {};",
-    }),
-  );
-  await page.route("https://miquelmartin.goatcounter.com/**", (route) =>
-    route.fulfill({ status: 204 }),
-  );
 });
 
 async function openProductionShell(page) {
@@ -87,9 +78,7 @@ async function openProductionShell(page) {
 test("empty libraries open Field Atlas with help accessible from Settings", async ({
   page,
 }) => {
-  const goatCounterScript = page.waitForRequest("https://gc.zgo.at/count.js");
   await page.goto("/");
-  await expect((await goatCounterScript).url()).toBe("https://gc.zgo.at/count.js");
   const dialog = page.locator("#welcome-dialog");
   await expect(page.locator("#atlas-workspace")).toBeVisible();
   await expect(page.locator("#field-notice")).toContainText("Your library is empty");
