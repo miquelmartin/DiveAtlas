@@ -19,7 +19,7 @@ describe("GitHub Pages and offline shell", () => {
     expect(html).not.toContain("No dive data leaves this device");
     expect(
       [...html.matchAll(/<script[^>]+src="(https?:[^"]+)"/g)].map((match) => match[1]),
-    ).toEqual(["https://gc.zgo.at/count.js"]);
+    ).toEqual([]);
     expect(html).not.toMatch(/<script(?:\s[^>]*)?>\s*\(\(\)/);
   });
 
@@ -52,6 +52,7 @@ describe("GitHub Pages and offline shell", () => {
   it("caches only relative application assets and every asset exists", async () => {
     const serviceWorker = await readFile(rootFile("sw.js"), "utf8");
     const assets = [...serviceWorker.matchAll(/"(\.\/[^"]+)"/g)].map((match) => match[1]);
+    expect(assets).not.toContain("./src/page-view.js");
     const html = await readFile(rootFile("index.html"), "utf8");
     const manifest = JSON.parse(await readFile(rootFile("manifest.webmanifest"), "utf8"));
     const branding = [...html.matchAll(/(?:src|href)="((?:icons\/|manifest\.webmanifest)[^"]*)"/g)];
@@ -68,18 +69,12 @@ describe("GitHub Pages and offline shell", () => {
     const html = await readFile(rootFile("index.html"), "utf8");
     expect(html).toContain("--cp-accent: #087ea4");
     expect(html).toContain("--cp-bg: #eef7fb");
-    expect(html).toContain(
-      "connect-src 'self' https://miquelmartin.goatcounter.com/count",
-    );
+    expect(html.match(/connect-src [^;]+/)[0]).not.toContain("goatcounter");
     expect(html).toContain("https://*.tile.openstreetmap.org");
     expect(html).toContain("https://server.arcgisonline.com");
     expect(html).toContain("https://tiles.openseamap.org");
-    expect(html).toContain("script-src 'self' https://gc.zgo.at");
-    expect(html).toContain("https://miquelmartin.goatcounter.com/count");
-    expect(html).toContain(
-      '<script data-goatcounter="https://miquelmartin.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>',
-    );
-    expect(html).not.toContain("script-src 'self' 'unsafe-inline'");
+    expect(html).toContain("script-src 'self';");
+    expect(html.match(/img-src [^;]+/)[0]).toContain("https://miquelmartin.goatcounter.com/count");
     const app = await readFile(rootFile("src/app.js"), "utf8");
     const startup = app.slice(app.indexOf("async function start()"));
     expect(startup).not.toContain("initializeMap(elements.map)");

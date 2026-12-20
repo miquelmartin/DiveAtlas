@@ -63,7 +63,7 @@ try {
       });
     }
   }
-  await page.route("https://gc.zgo.at/**", (r) => r.abort());
+  await page.route("https://miquelmartin.goatcounter.com/**", (r) => r.abort());
   const rev = process.env.BENCH_REV;
   if (rev && !/^[a-f0-9]{7,40}$/.test(rev)) throw Error("Invalid BENCH_REV");
   const source = rev ? execFileSync("git", ["show", `${rev}:src/field-cartography.js`], { encoding: "utf8" })

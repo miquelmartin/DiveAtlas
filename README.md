@@ -118,7 +118,7 @@ Open the old GitHub Pages app in the browser where your original dives are store
 
 ## Privacy and offline behavior
 
-DiveAtlas uses Microsoft authentication, a server session cookie, same-origin CSRF-protected APIs, and Azure cloud storage for private per-account dive data. Aggregate, cookie-free page views are measured with GoatCounter. See [PRIVACY.md](PRIVACY.md) for the complete disclosure.
+DiveAtlas uses Microsoft authentication, a server session cookie, same-origin CSRF-protected APIs, and Azure cloud storage for private per-account dive data. Aggregate, cookie-free page views are measured with GoatCounter under the fixed path `/diveatlas`. Only the production app entry is counted, not sign-in callbacks or in-app activity. See [PRIVACY.md](PRIVACY.md#network-connections) for details and the browser opt-out.
 
 GitHub Pages may log ordinary request information including IP addresses. GoatCounter receives page-view requests but never imported dive data. The map defaults to Esri satellite imagery and can switch to OpenStreetMap streets or add OpenSeaMap seamarks. A displayed layer's provider receives tile requests and IP address and can infer the viewed map area. No dive records are included in analytics or tile requests. GoatCounter and the configured tile providers are the only third-party runtime network dependencies.
 

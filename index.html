@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://gc.zgo.at; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://miquelmartin.goatcounter.com/count https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://miquelmartin.goatcounter.com/count https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
     >
     <link rel="modulepreload" href="vendor/maplibre-gl.mjs" fetchpriority="high">
     <link rel="modulepreload" href="src/app.js">
@@ -108,7 +108,7 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="vendor/maplibre-gl.css">
     <link rel="stylesheet" href="field-atlas.css">
-    <script data-goatcounter="https://miquelmartin.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+    <script async src="src/page-view.js"></script>
     <script type="module" src="src/app.js"></script>
   </head>
   <body class="field-home">
@@ -408,7 +408,7 @@
       </section>
       <section class="privacy-note" aria-labelledby="privacy-heading">
         <h3 id="privacy-heading">Privacy and network disclosure</h3>
-        <p>Your private dive library is stored in Azure and cached unencrypted on this device for offline viewing. Microsoft handles sign-in. GoatCounter receives aggregate page views, and enabled map providers receive your IP address and viewed area; analytics and map providers do not receive dive records or file contents.</p>
+        <p>Your private dive library is stored in Azure and cached unencrypted on this device for offline viewing. Microsoft handles sign-in. GoatCounter counts visits under the fixed name DiveAtlas, without the page URL or referrer. Enabled map providers receive your IP address and viewed area. Neither receives dive records or file contents.</p>
         <a href="PRIVACY.md">Read the full privacy notice</a>
       </section>
     </dialog>
