@@ -145,7 +145,9 @@ test("lake beds render and fit with land off, retain lake-relative colours and r
   await page.locator("#field-fit-depths").check();
   await expect(page.locator("#field-depth-window")).toHaveText("1 – 598 m");
   await page.locator("#field-terrain").check();
+  await page.locator("#field-land").click();
   await page.locator("#field-sea-colours").check();
+  await page.locator("#field-colours").click();
   await page.locator("#field-fit-shared").check();
   await expect(page.locator("#field-shared-window")).toHaveText("−598 – −1 m");
   await context.setOffline(true);
