@@ -262,9 +262,9 @@ export function contourLabels(labels, scale = 2) {
   canvas.width = canvas.height = size * atlasScale;
   const ctx = canvas.getContext("2d");
   ctx.scale(atlasScale,atlasScale);
-  ctx.font = "600 4.8px 'Segoe UI', sans-serif";
+  ctx.font = "600 4.3px 'Segoe UI', sans-serif";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.lineWidth = 1.2; ctx.lineJoin = "round";
+  ctx.lineWidth = 1.1; ctx.lineJoin = "round";
   for (const label of labels) if (label) {
     const { x, y, level, angle, land } = label;
     ctx.strokeStyle = land ? "#fff1d2" : "#e3efdf";
