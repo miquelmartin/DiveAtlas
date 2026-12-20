@@ -682,9 +682,34 @@ export function createFieldAtlas(navigate) {
   showRoadPreference();
   by("terrain").addEventListener("change", showRoadPreference);
   roads.addEventListener("change", () => { roadPreference().enabled = roads.checked; });
+  const tray = by("layer-tray"), layerGroups = options.querySelectorAll(".field-groups button");
+  function showGroup(button) {
+    for (const group of layerGroups) group.setAttribute("aria-expanded", String(group === button));
+    tray.hidden = !button;
+    if (!button) return;
+    tray.setAttribute("aria-labelledby", button.id);
+    by("land-options").hidden = button !== by("land");
+    by("sea-options").hidden = button !== by("sea");
+    tray.scrollTop = 0;
+  }
+  for (const group of layerGroups) {
+    group.onclick = () => showGroup(group.getAttribute("aria-expanded") === "true" ? null : group);
+    group.onkeydown = event => {
+      if (event.key !== "ArrowUp") return;
+      event.preventDefault();
+      showGroup(group);
+      [...tray.querySelectorAll("input:enabled")].find(el => el.offsetWidth)?.focus();
+    };
+  }
+  by("close-tray").onclick = () => {
+    document.getElementById(tray.getAttribute("aria-labelledby")).focus();
+    showGroup(null);
+  };
   function showLayers(open) {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));
+    layers.title = open ? "Fold layers" : "Layers";
+    showGroup(open ? by("colours") : null);
   }
   layers.onclick = () => showLayers(options.hidden);
   document.addEventListener("pointerdown", event => {

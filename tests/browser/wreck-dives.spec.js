@@ -21,7 +21,10 @@ const pins = page => page.evaluate(() => chartUnderTest.getLayer("wreck-dive-pin
   ? chartUnderTest.queryRenderedFeatures({ layers: ["wreck-dive-pin","wreck-group-count"] }).map(f => f.properties.name) : []);
 const contains = async (page, ...names) => expect.poll(() => pins(page)).toEqual(expect.arrayContaining(names));
 const toggle = page => page.getByRole("switch", { name: "Wrecks", exact: true });
-const layers = page => page.getByRole("button", { name: "Layers", exact: true }).click();
+async function layers(page) {
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.locator("#field-sea").click();
+}
 const hilma = [-68.290118, 12.103752], gozo = [14.286296, 36.016902];
 const {sites} = JSON.parse(await readFile(`.${release}wrecks.json`, "utf8"));
 const {sites: heritage} = JSON.parse(await readFile(`.${release}mass/wrecks.json`, "utf8"));
