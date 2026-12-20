@@ -255,15 +255,16 @@ export function contourGeometry(neighbours, z, land = false) {
   return {segments:new Float32Array(vertices),labels:labels.filter(Boolean)};
 }
 
-export function contourLabels(labels) {
+export function contourLabels(labels, scale = 2) {
   if (!labels.length) return null;
+  const atlasScale = Math.max(2, Math.min(4, Math.round(scale)));
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size * 2;
+  canvas.width = canvas.height = size * atlasScale;
   const ctx = canvas.getContext("2d");
-  ctx.scale(2,2);
-  ctx.font = "600 6px 'Segoe UI', sans-serif";
+  ctx.scale(atlasScale,atlasScale);
+  ctx.font = "600 4.8px 'Segoe UI', sans-serif";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.lineWidth = 1.6; ctx.lineJoin = "round";
+  ctx.lineWidth = 1.2; ctx.lineJoin = "round";
   for (const label of labels) if (label) {
     const { x, y, level, angle, land } = label;
     ctx.strokeStyle = land ? "#fff1d2" : "#e3efdf";

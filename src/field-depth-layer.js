@@ -588,7 +588,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
     }
     tile.panKey = undefined;
   }
-  function updateLabels(gl,tile) {
+  function updateLabels(gl,tile,labelScale) {
     // Share the two anchors and one ink texture. Preserve marine labels when
     // a terrain contour would otherwise replace one at the same anchor.
     const labels = [...(tile.sea?.labels ?? [])];
@@ -596,7 +596,8 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       if (!labels.some(l => (l.x+l.y<size) === (label.x+label.y<size))) labels.push(label);
     if (tile.ink) gl.deleteTexture(tile.ink);
     tile.ink=null;
-    const image=contourLabels(labels);
+    const image=contourLabels(labels,labelScale);
+    tile.labelScale = labelScale;
     if (image) {
       tile.labelLoops=new Float32Array(4);
       for (const {x,y,diameter,width,land} of labels)
@@ -827,6 +828,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       const target = Math.max(1, Math.round(side * gl.drawingBufferWidth/w));
       const resolution = Math.min(maxTextureSize, target);
+      const contourLabelScale = Math.max(2, Math.min(4, Math.ceil(2 * (gl.drawingBufferWidth / w) * Math.max(1, side / 512))));
       // Only cache translation at world-overview levels. Never reduce resolution
       // to fit: at most 32 MiB of RGBA across the visible canonical tiles.
       const pan = !settled && !map.isZooming() && z <= 1 &&
@@ -863,7 +865,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
             }
           }
           tile.result = null;
-          if (changed) updateLabels(gl,tile);
+          if (changed || tile.labelScale !== contourLabelScale) updateLabels(gl,tile,contourLabelScale);
           if (missing.length && !job && !workerFailed) prepare(tile,neighbours,z,keys,missing);
         }
         let neighbours;
