@@ -81,6 +81,18 @@ export const bathymetryGrids = [
   ),
 ];
 
+// Shortbread water_polygons feature IDs; fixed lake surfaces in metres
+// EGM2008 (2022 medians rounded to metres). Sources and exclusions: BATHYMETRY.md.
+const lakes = [
+  [40394863, "Lake Superior", 182], [12051513, "Lake Huron", 175],
+  [12051493, "Lake Michigan", 175], [40399003, "Lake Erie", 173],
+  [12063103, "Lake Ontario", 74], [5557163, "Lake Baikal", 455],
+  [39877433, "Caspian Sea", -28], [202370733, "Baker Lake", 0],
+].map(([id, name, surface], i) => ({ id, name, surface, source: bathymetryGrids.length + i + 1 }));
+const lakeByID = new Map(lakes.map(lake => [lake.id, lake]));
+// Identical source spacing, distinct contour datums. Never register these as NOAA rasters.
+export const contourGrids = [...bathymetryGrids, ...lakes.map(() => bathymetryGrids[0])];
+
 export function tileAt(lng, lat, z) {
   const n = 2 ** z;
   const fx = (((((lng + 180) % 360) + 360) % 360) / 360) * n;
@@ -158,17 +170,55 @@ export function elevation(tile, index) {
   return Number.isFinite(v) && Math.abs(v) <= 12000 ? v : NaN;
 }
 
-function polygons(layer) {
+function polygons(layer, keep) {
   const features = [];
   for (let i = 0; i < (layer?.length || 0); i++) {
     const f = layer.feature(i);
-    if (f.type === 3) features.push(f.loadGeometry());
+    if (f.type === 3 && (!keep || keep(f))) features.push(f.loadGeometry());
   }
   return { extent: layer?.extent || 4096, features };
 }
 function decodeOcean(bytes) {
   const { ocean, water_polygons } = new VectorTile(new Pbf(new Uint8Array(bytes))).layers;
   return { ...polygons(ocean), inland: water_polygons };
+}
+const namedLake = f => f.properties.kind === "water" && lakeByID.get(f.id);
+const caspianBasin = [44,35,56,49];
+const lakeRegions = [[-94,40,-75,50],[-99,62,-93,66],[102,50,112,57],caspianBasin];
+function knownLakes(mask, t) {
+  if (mask.known) return mask.known;
+  const layer = mask.inland, extent = layer?.extent || 4096;
+  const known = mask.known = new Map();
+  if (!layer) return known;
+  const area = bounds(t);
+  if (!lakeRegions.some(region => overlaps(area,region))) return known;
+  for (let i = 0; i < layer.length; i++) {
+    const f = layer.feature(i);
+    if (f.type !== 3) continue;
+    const lake = namedLake(f);
+    if (lake) {
+      if (!known.has(lake)) known.set(lake, { extent, features: [] });
+      known.get(lake).features.push(f.loadGeometry());
+    }
+  }
+  return known;
+}
+const otherWaters = mask => mask.other ??= polygons(mask.inland, f => !namedLake(f));
+// Shortbread also puts the landlocked Caspian (and its salt lagoon) in
+// `ocean`, even at overview zooms which omit the named lake polygon. Veto
+// those rings as marine; this envelope can never grant a lake depth.
+function marineMask(mask, t) {
+  if (mask.marine) return mask.marine;
+  const basin = caspianBasin, p = parentTile(t, MASK_MAX_Z);
+  if (!mask.features.length || !overlaps(bounds(p), basin)) return mask;
+  const nw = tileAt(basin[0], basin[3], p.z), se = tileAt(basin[2], basin[1], p.z);
+  const coord = (a, b, d) => (a + b - d) * mask.extent;
+  const left = coord(nw.x,nw.u,p.x), top = coord(nw.y,nw.v,p.y),
+    right = coord(se.x,se.u,p.x), bottom = coord(se.y,se.v,p.y);
+  const features = mask.features.map(rings => rings.filter(ring =>
+    !ring.every(({ x, y }) => x >= left && x <= right && y >= top && y <= bottom)
+  )).filter(rings => rings.length);
+  return mask.marine = { extent: mask.extent, features };
 }
 export function isOcean(mask, u, v) {
   const x = u * mask.extent,
@@ -215,6 +265,46 @@ function waterFootprint(mask, tile) {
       }
     }
   return hasEdge ? path : isOcean(mask, (dx + 0.5) / scale, (dy + 0.5) / scale);
+}
+
+function addFootprint(a, b) {
+  if (a === true || b === true) return true;
+  if (!a || !b) return a || b;
+  const union = new Path2D(a);
+  union.addPath(b);
+  return union;
+}
+
+// Fast-path a tile wholly inside a single lake; at a shore, test only
+// antialiased boundary pixels for exact cell-centre containment. -1 denotes
+// a crossed edge with a dry centre; it may keep land, never supply water.
+function lakeCells(ctx, paths, scale) {
+  if (!paths.length) return null;
+  const cells = new Int8Array(COUNT);
+  for (const [lake, path] of paths) {
+    if (path === true) return cells.fill(lake.source);
+    ctx.clearRect(0,0,SIZE,SIZE);
+    ctx.fill(path);
+    const rgba = ctx.getImageData(0,0,SIZE,SIZE).data;
+    const native = scale > 1 ? new Uint8Array((SIZE/scale)**2) : null;
+    for (let i = 0; i < COUNT; i++) {
+      const a = rgba[i*4+3];
+      if (!a) continue;
+      const x = i%SIZE, y = i>>8;
+      if (a !== 255 && !ctx.isPointInPath(path,x+.5,y+.5)) {
+        if (!cells[i]) cells[i] = -1;
+        continue;
+      }
+      // Enlarging the vector outline must not promote a native land sample.
+      if (native) {
+        const col = Math.floor(x/scale), row = Math.floor(y/scale), k = row*(SIZE/scale)+col;
+        if (!native[k]) native[k] = ctx.isPointInPath(path,(col+.5)*scale,(row+.5)*scale) ? 1 : 2;
+        if (native[k] === 2) { cells[i] = -2; continue; }
+      }
+      cells[i] = lake.source;
+    }
+  }
+  return cells;
 }
 
 // Red is ocean coverage. Add inland water in green without disturbing the
@@ -267,30 +357,41 @@ for (let d = 0, j = 1; d <= 12000; d++) {
   for (let c = 0; c < 3; c++)
     palette[d * 3 + c] = Math.round(a[c + 1] + t * (b[c + 1] - a[c + 1]));
 }
-function paintUnresolved(gridTile, sub, rgba, resolved, chart, source) {
+function paintUnresolved(gridTile, sub, rgba, resolved, chart, source, lakeMap, marine) {
   let filled = 0;
   for (let y = 0; y < SIZE; y++) {
     const row = Math.floor((sub.dy * SIZE + y + 0.5) / sub.scale) * SIZE;
     for (let x = 0; x < SIZE; x++) {
       const pixel = y * SIZE + x;
       if (resolved?.[pixel]) continue;
-      const value = elevation(
+      const lakeID = lakeMap?.[pixel];
+      if (lakeID === -2) {
+        if (resolved) resolved[pixel] = 1;
+        filled++;
+        continue;
+      }
+      if (lakeID > 0 && source !== 1) continue;
+      let value = elevation(
         gridTile,
         row + Math.floor((sub.dx * SIZE + x + 0.5) / sub.scale),
       );
       if (!Number.isFinite(value)) continue;
       if (resolved) resolved[pixel] = 1;
       filled++;
+      if (lakeID > 0) {
+        value -= lakes[lakeID - bathymetryGrids.length - 1].surface;
+        if (value >= 0) continue;
+      } else if (lakeID < 0 && value < 0) continue;
       if (chart) {
         // One channel per cell: positive depth, negative terrain (offset by
         // one so valid zero elevation is distinct from missing data).
         chart.samples[pixel * 2] = value >= 0 ? -1 - value : -value;
-        chart.sources[pixel] = source;
+        chart.sources[pixel] = lakeID > 0 ? lakeID : source;
       }
       if (value >= 0) {
         // A registered dry cell can disagree with the vector coast. Mark it
         // separately for display only; never mark an absent BIP value.
-        if (chart && chart.shore !== false && sub.z === bathymetryGrids[source - 1].nativeZoom) {
+        if (chart && marine && !lakeID && sub.z === bathymetryGrids[source - 1].nativeZoom) {
           chart.drySources ??= new Uint8Array(COUNT);
           chart.drySources[pixel] = source;
         }
@@ -611,13 +712,22 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     const interest = new AbortController(), leaveCatalog = () => interest.abort();
     signal.addEventListener("abort", leaveCatalog, { once: true });
     const registering = Promise.allSettled([registration(interest.signal)]);
-    let shore, inland = false, catalogResult;
+    let shore, marine, inland = false, catalogResult;
+    const lakePaths = [];
     try {
       const mask = await maskFor(t, signal);
-      shore = oceanFootprint(mask, t);
+      marine = shore = oceanFootprint(marineMask(mask, t), t);
+      for (const [lake, polygon] of knownLakes(mask, parentTile(t,MASK_MAX_Z))) {
+        const path = waterFootprint(polygon, t);
+        if (!path) continue;
+        if (z < bathymetryGrids[0].endZoom) {
+          lakePaths.push([lake, path]);
+          shore = addFootprint(shore, path);
+        } else inland = addFootprint(inland, path);
+      }
       if (!shore && !includeInland?.()) return null;
-      if (relative && shore !== true && mask.inland) {
-        inland = waterFootprint(mask.lakes ??= polygons(mask.inland), t);
+      if (relative && shore !== true) {
+        inland = addFootprint(inland, waterFootprint(otherWaters(mask), t));
         if (!shore && inland === true) return null;
       }
       [catalogResult] = await registering;
@@ -626,6 +736,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
       leaveCatalog(); // No pending catalogue retries on behalf of dry or failed masks.
     }
     if (catalogResult.status === "rejected") throw catalogResult.reason;
+    if (lakePaths.some(([, path]) => path === true)) grids.splice(1); // only ETOPO contains these lake beds
     let g = grids.pop();
     let part = await dataFor(g, t, signal, catalogResult.value);
     const canvas =
@@ -636,11 +747,12 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     const ctx = canvas.getContext("2d", { willReadFrequently: relative }),
       image = relative ? null : ctx.createImageData(SIZE, SIZE);
     const chart = relative ? { shore, inland, samples: new Float32Array(COUNT * 2), sources: new Uint8Array(COUNT) } : null;
+    const lakeMap = lakeCells(ctx, lakePaths, parentTile(t,bathymetryGrids[0].nativeZoom).scale);
     const resolved = grids.length ? new Uint8Array(COUNT) : null;
     let remaining = COUNT;
     while (true) {
       if (signal.aborted) throw abort();
-      remaining -= paintUnresolved(part.data, part.sub, image?.data, resolved, chart, bathymetryGrids.indexOf(g) + 1);
+      remaining -= paintUnresolved(part.data, part.sub, image?.data, resolved, chart, bathymetryGrids.indexOf(g) + 1, lakeMap, marine);
       if (!remaining || !grids.length) break;
       g = grids.pop();
       part = await dataFor(g, t, signal, catalogResult.value);
@@ -716,11 +828,12 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
         const mask = await maskFor(t, signal, memoryOnly),
           m = parentTile(t, MASK_MAX_Z),
           u = (m.dx + t.u) / m.scale, v = (m.dy + t.v) / m.scale;
-        const atSea = isOcean(mask, u, v);
-        if (!atSea && !includeLand) return { state: "not-ocean" };
-        if (mask.inland && isOcean(mask.lakes ??= polygons(mask.inland), u, v))
+        const [lake, polygon] = [...knownLakes(mask,m)].find(([, p]) => isOcean(p,u,v)) ?? [];
+        const atSea = !lake && isOcean(marineMask(mask,t), u, v);
+        if (!lake && !atSea && !includeLand) return { state: "not-ocean" };
+        if (!lake && (isOcean(otherWaters(mask), u, v) || (!atSea && isOcean(mask,u,v))))
           return { state: "inland-water" };
-        const grids = bathymetryGrids
+        const grids = lake ? [bathymetryGrids[0]] : bathymetryGrids
           .filter((g) => z >= g.minZoom && overlaps(point, g.bounds))
           .reverse();
         for (const g of grids) {
@@ -735,14 +848,18 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
           );
           const h = elevation(data, row * SIZE + col);
           if (!Number.isFinite(h)) continue;
+          if (lake && !isOcean(polygon,
+            (m.dx + (col+.5)*sub.scale/SIZE - sub.dx) / m.scale,
+            (m.dy + (row+.5)*sub.scale/SIZE - sub.dy) / m.scale)) break;
           // A valid cell on the wrong side of the shoreline is not a hole.
           // Do not substitute a coarser grid or the renderer's coastal tint.
-          if ((h < 0) !== atSea) break;
+          if (lake ? h >= lake.surface : (h < 0) !== atSea) break;
           const spacing = g.arcsec === 1 / 3 ? "⅓" : String(g.arcsec);
           return {
-            ...(atSea ? { state: "depth", depth: -h } : { state: "elevation", elevation: h }),
+            ...(lake ? { state: "depth", depth: lake.surface - h, bedElevation: h } :
+              atSea ? { state: "depth", depth: -h } : { state: "elevation", elevation: h }),
             source: g.source,
-            datum: g.datum,
+            datum: lake ? `${lake.name} reference surface (${lake.surface} m EGM2008)` : g.datum,
             resolution: `${spacing}″ grid`,
             nativeSpacingM: g.arcsec * (1852 / 60), // One minute of latitude is approximately one nautical mile.
             nativeZoom: g.nativeZoom,

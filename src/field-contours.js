@@ -1,4 +1,4 @@
-import { bathymetryGrids } from "./field-bathymetry.js";
+import { contourGrids } from "./field-bathymetry.js";
 
 const size = 256;
 export const ordinaryContourWidth = .625, indexContourWidth = 1.5;
@@ -15,7 +15,7 @@ export function mayHaveContours(neighbours, z, land = false) {
   }
   for (const id of neighbours[4].gridIds) {
     if ((id < 0) !== land) continue;
-    const grid = bathymetryGrids[Math.abs(id)-1];
+    const grid = contourGrids[Math.abs(id)-1];
     const step = contourInterval(Math.min(z, grid.nativeZoom));
     if (z < grid.endZoom && (Math.floor(min / step) + 1) * step <= max) return true;
   }
@@ -42,7 +42,7 @@ export function traceContours(neighbours, z, segment, apron = 1, land = false) {
   const ids = centre.gridIds;
   for (const id of ids) {
     if ((id < 0) !== land) continue;
-    const grid = bathymetryGrids[Math.abs(id)-1];
+    const grid = contourGrids[Math.abs(id)-1];
     if (z >= grid.endZoom) continue;
     const native = grid.nativeZoom;
     const stride = 2 ** Math.max(0, z - native), half = stride / 2;

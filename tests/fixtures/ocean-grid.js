@@ -58,8 +58,9 @@ export function vectorLayer(layer, features) {
     const kinds = [...new Set(features.map(f => f.kind).filter(Boolean))];
     if (kinds.length) l.writeStringField(3, "kind");
     for (const kind of kinds) l.writeMessage(4, (_, value) => value.writeStringField(1,kind), null);
-    for (const {kind, rings, line} of features) {
+    for (const {id, kind, rings, line} of features) {
       l.writeMessage(2, (_, f) => {
+        if (id !== undefined) f.writeVarintField(1, id);
         if (kind) f.writePackedVarint(2, [0,kinds.indexOf(kind)]);
         f.writeVarintField(3, line ? 2 : 3);
         f.writePackedVarint(4, geometry(line ? [line] : rings, !line));
