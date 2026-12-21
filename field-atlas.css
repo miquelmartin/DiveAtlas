@@ -28,6 +28,10 @@
     sans-serif;
 }
 #atlas-workspace {
+  --list: clamp(268px, 22.5vw, 342px);
+  --explore: clamp(368px, 31.5vw, 460px);
+  --dock-bottom: calc(10px + env(safe-area-inset-bottom));
+  --reserve: calc(var(--dock-height, 42px) + var(--dock-bottom) + 10px);
   position: absolute;
   inset: 0;
   margin: 0;
@@ -237,6 +241,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  max-width: var(--list);
   pointer-events: none;
   color: #153a36;
   text-shadow:
@@ -251,6 +256,9 @@
   font-weight: 720;
 }
 .field-brand p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.25;
@@ -271,9 +279,10 @@
   top: 14px;
 }
 .field-actions {
-  left: 16px;
-  top: 70px;
+  left: calc(30px + var(--list));
+  top: 17px;
 }
+.field-brand > div { min-width: 0; }
 .field-screen .field-actions button,
 .field-utilities button,
 .field-maptools button {
@@ -309,12 +318,13 @@
 }
 .field-maptools {
   right: 16px;
-  top: 68px;
+  top: 76px;
   gap: 0;
   flex-direction: column;
 }
 .field-maptools button {
-  width: 38px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   font-size: 21px;
 }
@@ -361,11 +371,6 @@
   pointer-events: none;
   z-index: 1;
 }
-.field-screen:has(#field-detail:not([hidden])) .field-maptools {
-  top: auto;
-  bottom: 37px;
-  flex-direction: row;
-}
 .field-screen #field-chart-warning,
 .field-screen #field-notice {
   position: absolute;
@@ -405,29 +410,26 @@
 }
 .field-lower-tools {
   position: absolute;
-  left: 0;
-  bottom: 38px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  right: 16px;
+  bottom: var(--reserve);
   pointer-events: none;
 }
-.field-lower-tools > :not(.field-layers) { pointer-events: auto; }
-.field-screen .field-lower-tools #field-chart-warning { position: static; margin-left: 12px; }
+.field-screen .field-lower-tools #field-chart-warning { position: static; }
 .field-layers {
-  --tab: 98px;
-  --bar: 52px;
-  --lift: 38px;
+  --bar: 44px;
   --shadow: 0 6px 24px #0f352c33;
-  position: relative;
-  z-index: 4;
-  display: grid;
-  align-items: end;
-  max-width: 100vw;
+  position: fixed;
+  bottom: var(--dock-bottom);
+  left: 50%;
+  translate: -50% 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - 16px);
   pointer-events: none;
 }
-.field-layers > * { grid-area: 1 / 1; }
 .field-quick, #field-layer-tray, .field-screen #field-layers {
   background: var(--paper);
   box-shadow: var(--shadow);
@@ -438,12 +440,12 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 7px;
-  width: var(--tab);
-  height: var(--bar);
+  gap: 10px;
+  width: 148px;
+  height: 42px;
   padding: 0;
-  border: 0;
-  border-left: 4px solid var(--field-accent);
+  border: 1px solid #b5c9ba;
+  border-radius: 5px;
   color: var(--field-accent);
 }
 .field-palette {
@@ -453,12 +455,12 @@
     linear-gradient(90deg,#a4b77f,#e0c685,#a27b69,#ece0cf) top / 100% 5px no-repeat,
     linear-gradient(90deg,#c6ded0,#65a3a6,#10283e) bottom / 100% 5px no-repeat;
 }
-#field-layers[aria-expanded="false"] .field-fold,
-#field-layers[aria-expanded="true"] .field-palette { display: none; }
 .field-screen #field-layers[aria-expanded="true"] {
   color: white;
   background: var(--field-accent);
   box-shadow: none;
+  border-color: var(--field-accent);
+  border-radius: 0 0 5px 5px;
 }
 #field-layers::after, .field-groups button::after {
   content: "";
@@ -466,19 +468,20 @@
   height: 7px;
   border: solid currentColor;
   border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
+  transform: rotate(225deg);
+  margin-top: 4px;
 }
-#field-layers[aria-expanded="true"]::after { transform: rotate(135deg); }
-.field-fold { order: 1; }
+#field-layers[aria-expanded="true"]::after { transform: rotate(45deg); margin-top: -4px; }
 #field-layer-options, .field-quick, .field-groups, .field-direct, #field-layer-tray,
 #field-land-options { display: flex; }
 #field-layer-options {
   flex-direction: column-reverse;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  gap: 5px;
   font-size: 13px;
 }
-.field-quick { padding-left: var(--tab); }
+.field-quick, #field-layer-tray { border-radius: 5px; }
 .field-groups button, .field-direct label {
   display: flex;
   justify-content: center;
@@ -490,7 +493,6 @@
   border-right: 1px solid var(--rule);
   white-space: nowrap;
 }
-.field-groups button::after { transform: rotate(225deg); margin-top: 4px; }
 .field-groups button[aria-expanded="true"]::after { transform: rotate(45deg); margin-top: -4px; }
 .field-groups button[aria-expanded="true"]:not(:focus-visible) {
   background: var(--field-accent-tint);
@@ -498,16 +500,15 @@
   box-shadow: inset 0 -3px var(--field-accent);
 }
 #field-layer-tray {
-  align-items: center;
-  max-height: calc(100dvh - var(--lift) - var(--bar) - 70px);
-  margin-left: var(--tab);
+  align-items: safe center;
+  max-height: min(36dvh, max(64px, 100dvh - var(--tray-reserve, 342px) - env(safe-area-inset-bottom)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 5px 6px 16px;
   gap: 12px;
   border-bottom: 3px solid var(--field-accent);
 }
-#field-layer-tray[aria-labelledby="field-land"] { margin-left: calc(var(--tab) + 100px); }
-#field-layer-tray[aria-labelledby="field-sea"] { margin-left: calc(var(--tab) + 130px); }
-#field-layer-tray[aria-labelledby="field-geology"] { margin-left: calc(var(--tab) + 218px); }
+.field-screen:has(.field-paper:not([hidden])) { --tray-reserve: 474px; }
 #field-geology-options {
   display: grid;
   grid-template-columns: 254px 212px;
@@ -609,10 +610,16 @@
   color: var(--muted);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .field-quick { animation: field-unfold .18s ease-out; }
+  #field-layer-options { animation: field-rise .18s ease-out; }
+  @keyframes field-rise { from { opacity: 0; transform: translateY(10px); } }
+  #field-detail { animation: field-unfold .26s ease-out; }
   @keyframes field-unfold {
-    from { clip-path: inset(0 100% 0 0); }
-    to { clip-path: inset(0 0 0 0); }
+    from { clip-path: inset(-35px 100% -35px 0); }
+    to { clip-path: inset(-35px); }
+  }
+  @media (max-width: 760px) {
+    #field-detail { animation-name: field-slide; }
+    @keyframes field-slide { from { left: 100%; } }
   }
 }
 .field-band-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 4px; padding-top: 4px; font-size: 12px; }
@@ -769,6 +776,13 @@
 }
 .field-paper {
   position: absolute;
+  top: 76px;
+  bottom: var(--reserve);
+  left: 16px;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #92b5ab var(--paper);
 }
 .field-paper header,
 .field-dialog > header,
@@ -787,11 +801,8 @@
   width: 32px;
 }
 #field-picker {
-  left: 16px;
-  top: 116px;
-  width: 262px;
-  max-height: calc(100% - 146px);
-  padding: 9px 10px 0;
+  width: var(--list);
+  padding: 14px 15px 0;
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -818,22 +829,29 @@
   font-size: 12px;
 }
 #field-options label:has(input[type=checkbox]) { display: flex; align-items: center; }
-#field-filters { flex: none; }
+#field-picker > :not(#field-rows) { flex: none; }
+#field-filters {
+  max-height: min(45dvh, max(80px, 100% - 206px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
 #field-picker h2 {
-  font-size: 18px;
-  letter-spacing: -0.4px;
+  font-size: 23px;
+  letter-spacing: -0.7px;
 }
 #field-query {
   background: var(--paper);
   color: var(--ink);
   border: 1px solid var(--rule);
   border-radius: 0;
-  margin: 5px 0;
+  margin: 6px 0 2px;
   padding: 5px 7px;
   width: 100%;
-  min-height: 32px;
-  font-size: 13px;
+  min-height: 38px;
+  font-size: 14px;
 }
+#field-picker .field-between { min-height: 29px; font-size: 12px; }
+#field-picker .field-link { font-size: 12px; }
 .field-between {
   font-size: 11px;
   color: var(--muted);
@@ -848,19 +866,28 @@
 }
 #field-rows {
   overflow: auto;
-  min-height: min(80px, 20vh);
-  max-height: min(34vh, 330px);
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  flex: 1;
+  min-height: 62px;
 }
 .field-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 18px minmax(3.5ch, max-content) auto minmax(0, 1fr) auto max-content;
   align-items: center;
   gap: 7px;
-  padding: 6px 1px;
+  height: 31px;
+  padding: 0 6px;
   border-top: 1px solid var(--rule);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
+.field-row:hover { background: #f0f3e9; }
 .field-row input {
   appearance: none;
   border: 1.5px solid var(--muted);
@@ -869,7 +896,8 @@
   width: 15px;
   height: 15px;
   flex-shrink: 0;
-  margin: 0 2px;
+  margin: 0;
+  justify-self: center;
   display: grid;
   place-items: center;
 }
@@ -888,26 +916,21 @@
   border-width: 0 0 2px 2px;
   transform: rotate(-45deg) translateY(-1px);
 }
-.field-row strong,
-.field-row small {
-  display: block;
+.field-row strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
 }
-.field-row small {
-  font-size: 10px;
-  color: var(--muted);
-}
-.field-row .field-metric {
-  margin-left: auto;
-  text-align: right;
-  white-space: nowrap;
-}
+.field-number, .field-month { font-size: 12px; color: #42645c; }
+.field-number { text-align: right; }
+.field-separator { color: #77958a; }
 #field-picker footer {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 7px 0;
+  padding: 10px 0;
   border-top: 1px solid var(--rule);
-  font-size: 12px;
+  font-size: 13px;
 }
 #field-picker footer button {
   font-size: 12px;
@@ -915,6 +938,9 @@
 }
 #field-picker #field-open-detail {
   margin-left: auto;
+  padding: 0 14px;
+  min-height: 38px;
+  font-size: 14px;
 }
 #field-picker #field-open-detail,
 .field-screen #field-explore,
@@ -928,19 +954,18 @@
   --stop-ink: #c51b25;
   --stop-fill: rgb(213 35 46 / 15%);
   --preview-ink: #aa2468;
-  right: 16px;
-  top: 66px;
-  width: clamp(290px, 32%, 428px);
-  max-height: calc(100% - 140px);
-  padding: 18px 20px;
+  width: var(--explore);
+  padding: 12px 18px 18px;
   overflow: auto;
   overflow-wrap: anywhere;
-  z-index: 2;
+  z-index: 3;
   scroll-padding-top: 52px;
 }
+#field-picker:not([hidden]) + #field-detail { left: calc(var(--list) + 28px); }
 #field-detail header {
   position: sticky;
-  top: -18px;
+  top: -12px;
+  padding: 6px 0;
   background: var(--paper);
   z-index: 2;
 }
@@ -962,7 +987,7 @@
   margin: 12px 0 7px;
   padding-top: 10px;
 }
-#field-detail svg {
+#field-detail-body svg {
   width: 100%;
   display: block;
 }
@@ -989,8 +1014,8 @@
   margin: 0 3px;
 }
 @media (min-height: 700px) {
-  #field-detail:has(.field-preview) { scroll-padding-top: 390px; }
-  .field-profile:has(.field-preview) {
+  #field-detail:not([data-short]):has(.field-preview) { scroll-padding-top: 390px; }
+  #field-detail:not([data-short]) .field-profile:has(.field-preview) {
     position: sticky;
     top: 30px;
     z-index: 1;
@@ -1174,14 +1199,13 @@
 }
 #field-detail #field-comparison-scales { margin-top: 10px; font-size: 11px; }
 #field-detail-back,
-#field-picker-back,
-#field-picker header small {
+#field-picker-back {
   display: none;
 }
 #field-explore {
   position: absolute;
-  right: 16px;
-  bottom: 37px;
+  left: 16px;
+  bottom: var(--reserve);
 }
 .field-dialog {
   position: fixed;
@@ -1306,11 +1330,18 @@
 #atlas-workspace[hidden] {
   display: none !important;
 }
+@media (min-width: 761px) and (max-width: 990px) {
+  #atlas-workspace { --list: 240px; --explore: 340px; }
+  #field-picker { padding-inline: 9px; }
+  #field-detail { padding-inline: 10px; }
+  .field-row { gap: 5px; font-size: 12px; }
+}
 @media (max-width: 760px) {
   .field-brand {
     left: 12px;
     top: 12px;
     gap: 6px;
+    max-width: calc(100% - 120px);
   }
   .field-brand img {
     width: 38px;
@@ -1350,8 +1381,7 @@
     min-height: 40px;
   }
   .field-screen #field-explore {
-    right: 12px;
-    bottom: 38px;
+    left: 8px;
     min-height: 44px;
   }
   .field-screen #field-chart-warning {
@@ -1361,53 +1391,43 @@
   }
   #field-picker,
   #field-detail {
-    inset: 0;
+    top: 0;
+    left: 0;
     width: 100%;
-    height: 100%;
-    max-height: none;
     z-index: 4;
-    padding: 18px;
   }
-  #field-picker h2,
-  #field-detail h1 {
-    font-size: 28px;
-  }
+  #field-picker { padding: 10px 14px 0; }
+  #field-picker h2 { font-size: 22px; }
+  #field-picker header > div { display: flex; align-items: center; gap: 16px; }
+  #field-picker header button { min-height: 42px; }
+  #field-picker .field-between { font-size: 11px; }
+  #field-query { margin-top: 2px; min-height: 42px; }
+  #field-filters { max-height: max(86px, 100% - 223px); }
   #field-picker .field-link, #field-detail .field-link { font-size: 13px; min-height: 36px; }
   #field-options :is(input:not([type=checkbox]), select), #field-query { font-size: 16px; }
-  #field-rows {
-    flex: 1;
-    max-height: none;
-  }
+  #field-rows { min-height: 88px; }
   .field-row {
-    min-height: 49px;
+    height: 44px;
+    padding-inline: 5px;
     font-size: 14px;
   }
-  .field-row small {
-    font-size: 12px;
-  }
+  .field-row input { width: 18px; height: 18px; }
+  .field-number, .field-month { font-size: 13px; }
   #field-detail-back,
   #field-picker-back {
     display: block;
     width: auto;
     font-size: 14px;
   }
-  #field-picker header small {
-    display: block;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.14em;
-    font-size: 10px;
-    font-weight: 700;
-    margin-top: 8px;
-  }
   #field-detail header button:last-child {
     display: none;
   }
   #field-picker footer {
-    margin-top: auto;
-    min-height: 60px;
+    padding-block: 6px;
+    font-size: 14px;
   }
-  #field-picker > .field-layers { position: absolute; left: 0; bottom: 76px; --lift: 76px; }
+  #field-picker footer button, #field-picker #field-open-detail { min-height: 44px; font-size: 14px; padding: 0 12px; }
+  .field-screen #field-layers { height: 44px; }
   #field-settings-dialog, .library-dialog, #field-account-dialog {
     inset: 0;
     margin: 0;
@@ -1428,17 +1448,12 @@
   #field-detail th button { overflow-wrap: anywhere; }
 }
 @media (max-width: 1100px) {
-  .field-layers { --tab: 74px; --bar: 44px; }
-  #field-layers[aria-expanded="true"] svg { display: none; }
   .field-direct label, .field-groups button { padding: 0 9px; gap: 6px; }
   .field-palette { width: 24px; }
 }
 @media (max-width: 980px) {
   .field-layers #field-layer-tray {
-    margin-left: 0;
-    max-width: 100vw;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    max-width: 100%;
     padding: 5px 4px 5px 10px;
     gap: 4px;
     align-items: flex-start;
@@ -1449,15 +1464,15 @@
   .field-screen #field-close-tray { position: sticky; top: 0; flex: none; width: 30px; }
 }
 @media (max-width: 870px) {
-  #field-layer-options { width: min(100vw, 580px); }
-  .field-quick { flex-direction: column-reverse; width: 100%; padding-left: 0; }
-  .field-groups { padding-left: var(--tab); }
+  .field-screen:has(.field-paper:not([hidden])) { --tray-reserve: 486px; }
+  #field-layer-options { width: min(100vw - 16px, 580px); }
+  .field-quick { flex-direction: column-reverse; width: 100%; }
   .field-groups button { flex: 1; }
   .field-direct { border-bottom: 1px solid var(--rule); }
   .field-direct label { flex: 1; padding: 0 3px; }
   .field-layers #field-layer-tray {
     width: 100%;
-    max-height: calc(100dvh - var(--lift) - 164px);
+    max-height: min(38dvh, max(64px, 100dvh - var(--tray-reserve, 434px) - env(safe-area-inset-bottom)));
   }
   #field-layer-tray > div { flex: 1; min-width: 0; }
   #field-colours-options { display: block; }
@@ -1473,6 +1488,10 @@
   #field-layer-tray .field-scale { grid-template-columns: minmax(0, 1fr) 144px; }
   .field-screen #field-close-tray { align-self: flex-start; }
 }
+@media (max-width: 650px) {
+  .field-scale-row { left: 8px; bottom: var(--reserve); }
+  .field-screen #field-explore, .field-lower-tools { bottom: calc(var(--reserve) + 24px); }
+}
 @media (max-width: 490px) {
   .field-groups button { padding: 0 3px; gap: 4px; }
   .field-groups .field-palette, .field-groups svg { display: none; }
@@ -1482,10 +1501,6 @@
   .field-scale label { flex-direction: column; justify-content: center; }
   .field-band-heading { font-size: 11px; }
 }
-@media (max-width: 650px) and (min-height: 541px) and (max-height: 780px) {
-  .field-layers #field-layer-tray[aria-labelledby="field-geology"] { max-width: calc(100vw - 64px); }
-  .field-layers #field-layer-tray[aria-labelledby="field-colours"] { max-height: calc(100dvh - 414px); }
-}
 @media (max-width: 545px), (max-width: 650px) and (max-height: 780px) {
   #field-geology-options { grid-template-columns: 1fr; }
   #field-quake-hint { grid-column: 1; grid-row: auto; }
@@ -1493,28 +1508,27 @@
   #field-magnitude-label { flex-wrap: wrap; }
 }
 @media (max-width: 360px) {
+  #field-picker { padding-inline: 10px; }
+  .field-row { gap: 5px; }
   .field-groups button { font-size: 12px; }
   .field-groups button::after { display: none; }
   .field-direct label { font-size: 11px; }
   #field-land-options { column-gap: 8px; }
 }
 @media (max-width: 310px) {
-  .field-layers { --tab: 60px; }
   .field-groups button { font-size: 11px; }
 }
 @media (max-height: 540px) {
-  .field-layers #field-layer-tray {
-    max-width: calc(100vw - 64px);
-    min-height: 64px;
-    max-height: calc(100dvh - var(--lift) - 120px);
-    overflow-y: auto;
-  }
   .field-maptools { top: 65px; }
+  @media (min-width: 761px) {
+    #field-rows { min-height: 31px; }
+    #field-picker { padding-top: 4px; }
+    #field-picker footer { padding-block: 4px; }
+  }
 }
-@media (max-width: 760px) and (max-height: 390px) {
-  .field-layers #field-layer-tray { max-width: calc(100vw - 102px); }
+@media (max-width: 760px) and (max-height: 650px) {
   .field-maptools {
-    top: 60px;
+    top: 108px;
     display: grid;
     grid-template-columns: repeat(2, 40px);
   }
@@ -1528,6 +1542,12 @@
   #field-location-status:not(:empty) {
     bottom: 0;
   }
+}
+@media (max-width: 760px) and (max-height: 390px) {
+  #field-layer-options { max-height: clamp(60px, 100dvh - 204px, 38dvh); overflow-y: auto; pointer-events: auto; }
+  .field-quick, #field-layer-tray { flex: none; }
+  .field-maptools { top: 60px; }
+  .field-actions { max-width: calc(100% - 116px); flex-wrap: wrap; }
 }
 @media (max-width: 360px) and (max-height: 540px) {
   #field-layer-tray .field-scale { grid-template-columns: minmax(0, 1fr) 64px; }

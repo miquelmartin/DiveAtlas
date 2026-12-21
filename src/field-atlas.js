@@ -26,7 +26,7 @@ const temp = (d) =>
   Number.isFinite(d.minTemperature)
     ? `${Number(d.minTemperature.toFixed(1))} °C`
     : "—";
-const when = (d) => d.dateTime?.slice(0, 10) || "Undated";
+const monthYear = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 const reading = (value, unit = "") => Number.isFinite(value) ? `${value}${unit}` : "—";
 function text(tag, value, parent, cls) {
   const el = document.createElement(tag);
@@ -274,6 +274,9 @@ export function createFieldAtlas() {
     if (coords.length) {
       const bounds = siteBounds(coords),
         { clientWidth: w, clientHeight: h } = map.getContainer();
+      const panel = mobile.matches ? null : !detail.hidden ? detail : !picker.hidden ? picker : null;
+      const left = panel ? panel.offsetLeft + panel.offsetWidth + 36 : Math.min(220, w * 0.15);
+      const right = panel ? 70 : left;
       if (
         opening &&
         mobile.matches &&
@@ -296,12 +299,11 @@ export function createFieldAtlas() {
         };
         map.jumpTo({ center: [median(0), median(1)], zoom: 11 });
       } else if (coords.length === 1) {
-        map.jumpTo({ center: coords[0], zoom: 11.75 });
+        map.easeTo({ center: coords[0], zoom: 11.75, offset: [(left - right) / 2, 0], duration: 0 });
       } else
         map.fitBounds(bounds, {
           padding: {
-            left: selected && !mobile.matches && !picker.hidden ? picker.offsetWidth + 50 : Math.min(220, w * 0.15),
-            right: selected && !mobile.matches ? detail.offsetWidth + 50 : Math.min(220, w * 0.15),
+            left, right,
             top: Math.min(120, h * 0.15),
             bottom: Math.min(120, h * 0.15),
           },
@@ -349,6 +351,7 @@ export function createFieldAtlas() {
     trigger = origin;
     picker.hidden = false;
     if (mobile.matches) detail.hidden = true;
+    else if (!detail.hidden) fromPicker = true;
     resetFilters();
     applyFilters();
     sync();
@@ -362,13 +365,19 @@ export function createFieldAtlas() {
     sync();
     (trigger?.isConnected ? trigger : by("find")).focus();
   }
+  let listScroll = 0;
   function openDetail(showStats = false) {
     if (!showStats && !picks.size) return;
     statistics = showStats;
-    if (detail.hidden) fromPicker = !picker.hidden;
-    if (mobile.matches) picker.hidden = true;
+    const opening = detail.hidden;
+    if (opening) fromPicker = !picker.hidden;
+    if (mobile.matches && !picker.hidden) {
+      listScroll = by("rows").scrollTop;
+      picker.hidden = true;
+    }
     detail.hidden = false;
     sync();
+    if (opening && !mobile.matches && !showStats && !by("in-view").checked) fit(false, true);
     detail.scrollTop = 0;
     detail.querySelector("h1").focus({ preventScroll: true });
   }
@@ -376,12 +385,13 @@ export function createFieldAtlas() {
     detail.hidden = true;
     if (mobile.matches && fromPicker) picker.hidden = false;
     sync();
+    if (mobile.matches && fromPicker) by("rows").scrollTop = listScroll;
     (!picker.hidden
       ? by(statistics ? "stats" : "open-detail")
       : picks.size
         ? by("explore")
         : by("find")
-    ).focus();
+    ).focus({ preventScroll: true });
   }
   function paintMarkers() {
     for (const { marker, sites, count } of markers.values()) {
@@ -503,18 +513,17 @@ export function createFieldAtlas() {
         sync();
       };
       row.append(check);
-      const info = document.createElement("span");
-      row.append(info);
-      text("strong", d.site || "Unknown site", info);
-      text("small", `${d.location || "Unknown location"} · ${d.country}`, info);
+      const date = Date.parse(d.dateTime?.slice(0, 10));
+      const number = d.number ?? "—";
+      text("span", number, row, "field-number");
+      text("span", "·", row, "field-separator");
+      text("strong", name(d), row);
+      text("span", "·", row, "field-separator");
+      text("span", Number.isFinite(date) ? monthYear.format(date) : "Undated", row, "field-month");
       const outside = map && locations.has(d.mappingKey) && !visible.has(d.mappingKey);
-      text(
-        "small",
-        `#${d.number ?? "—"} · ${when(d)}${outside ? " · Outside map" : ""}`,
-        info,
-      );
-      const metric = text("span", depth(d), row, "field-metric");
-      text("small", duration(d), metric);
+      row.title = [number, name(d), d.site && d.location, d.country, d.dateTime?.slice(0, 10) || "Undated",
+        outside && "Outside map"].filter(value => value || value === 0).join(" · ");
+      check.setAttribute("aria-label", row.title);
       frag.append(row);
     }
     if (!items.length)
@@ -616,8 +625,8 @@ export function createFieldAtlas() {
     by("explore").hidden = !picks.size || !picker.hidden || !detail.hidden;
     by("explore").querySelector("b").textContent = picks.size;
     stage.inert = mobile.matches && (!picker.hidden || !detail.hidden);
-    // On phones Find is a modal sheet. Keep Layers inside its focus boundary, not in the inert map.
-    const selectorHost = mobile.matches && !picker.hidden ? picker : lowerTools;
+    // The active phone dialog owns the dock so its controls stay in the focus loop.
+    const selectorHost = stage.inert ? (detail.hidden ? picker : detail) : lowerTools;
     if (selector.parentElement !== selectorHost) selectorHost.append(selector);
     picker.setAttribute("aria-modal", String(mobile.matches));
     detail.setAttribute("role", mobile.matches ? "dialog" : "complementary");
@@ -775,6 +784,10 @@ export function createFieldAtlas() {
   };
   const layers = by("layers"), options = by("layer-options");
   const selector = layers.parentElement, lowerTools = selector.parentElement;
+  new ResizeObserver(() => {
+    stage.parentElement.style.setProperty("--dock-height", `${selector.offsetHeight}px`);
+  }).observe(selector);
+  new ResizeObserver(() => detail.toggleAttribute("data-short", detail.clientHeight < 540)).observe(detail);
   function layerPreference(id, defaultOn = false) {
     // Keep the original browser preference across wreck catalogue editions.
     const key = `diveatlas-layer-${id === "wreck-dives" ? "obstructions" : id}`;
@@ -836,12 +849,11 @@ export function createFieldAtlas() {
     showGroup(open ? by("colours") : null);
   }
   layers.onclick = () => showLayers(options.hidden);
-  document.addEventListener("pointerdown", event => {
-    if (!options.hidden && !layers.parentNode.contains(event.target)) showLayers(false);
-  });
-  document.addEventListener("focusin", event => {
-    if (!options.hidden && !layers.parentNode.contains(event.target)) showLayers(false);
-  });
+  function dismissLayers(event) {
+    if (!options.hidden && stage.contains(event.target) && !selector.contains(event.target)) showLayers(false);
+  }
+  document.addEventListener("pointerdown", dismissLayers);
+  document.addEventListener("focusin", dismissLayers);
   document.addEventListener("keydown", (event) => {
     if (document.querySelector("dialog[open]")) return;
     if (event.key === "Escape") {
@@ -873,8 +885,12 @@ export function createFieldAtlas() {
     }
   });
   mobile.addEventListener("change", () => {
-    if (mobile.matches && !detail.hidden) picker.hidden = true;
+    if (!detail.hidden && fromPicker) {
+      if (mobile.matches) listScroll = by("rows").scrollTop;
+      picker.hidden = mobile.matches;
+    }
     sync();
+    if (!mobile.matches && !detail.hidden && fromPicker) by("rows").scrollTop = listScroll;
   });
   function cover(title = "Getting things ready", copy = "", action, error = false) {
     stage.setAttribute("data-covered", "");

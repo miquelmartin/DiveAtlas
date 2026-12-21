@@ -447,36 +447,20 @@ for (const unavailable of [false, true]) {
 }
 
 for (const width of [960, 375]) {
-  test(`Layers stays above Find without blocking the rest of the picker at ${width}px`, async ({ page }) => {
+  test(`Layers resizes Find without blocking the picker at ${width}px`, async ({ page }) => {
     await open(page, width, 460);
     await page.getByRole("button", { name:"Find dives", exact:true }).click();
     const picker = page.locator("#field-picker"), layers = page.locator("#field-layers");
     const contours = page.getByRole("switch", {name:"Contour lines"});
-    async function overlapsAndWins(target) {
-      const box = await target.boundingBox(), panel = await picker.boundingBox();
-      const x = box.x + box.width/2, y = box.y + box.height/2;
-      expect(x).toBeGreaterThan(panel.x);
-      expect(x).toBeLessThan(panel.x + panel.width);
-      expect(y).toBeGreaterThan(panel.y);
-      expect(y).toBeLessThan(panel.y + panel.height);
-      // The unfolding clip-path briefly hides controls without moving their boxes.
-      await expect.poll(() => target.evaluate((el,[x,y]) => el.contains(document.elementFromPoint(x,y)), [x,y])).toBe(true);
-    }
-    await overlapsAndWins(layers);
+    const closed = await picker.boundingBox();
     await layers.click();
-    await contours.scrollIntoViewIfNeeded();
-    await overlapsAndWins(page.locator("#field-colours"));
+    await expectDockGap(picker);
+    expect((await picker.boundingBox()).height).toBeLessThan(closed.height);
     await contours.click();
     await expect(contours).toBeChecked();
     await page.keyboard.press("Escape");
     await expect(layers).toBeFocused();
-    // The folded strip leaves the adjacent picker area clickable.
-    const gap = await layers.evaluate(el => {
-      const r = el.getBoundingClientRect();
-      const hit = document.elementFromPoint(r.right + 4, r.top + r.height/2);
-      return !!hit?.closest("#field-picker") && !hit.closest(".field-layers");
-    });
-    expect(gap).toBe(true);
+    await expect.poll(() => picker.boundingBox()).toEqual(closed);
     const query = picker.getByRole("searchbox");
     await query.click();
     await query.fill("El Cotillo");
@@ -742,8 +726,8 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
     warning, page.locator("#field-layer-options"), layers, page.locator(".field-scale-row"), page.locator(".field-maptools"),
   ].map(el => el.boundingBox()));
   expect(message.y + message.height).toBeLessThan(options.y);
-  expect(options.y + options.height).toBe(button.y + button.height);
-  expect(button.y + button.height).toBeLessThan(scale.y);
+  expect(options.y + options.height).toBe(button.y);
+  expect(scale.y + scale.height).toBeLessThan(options.y);
   expect(zoom.y + zoom.height).toBeLessThan(options.y);
 });
 
@@ -1793,7 +1777,7 @@ for (const width of [360, 960]) {
     await open(page,width,740,[],[]);
     await page.evaluate(width=>{
       chartUnderTest.jumpTo({center:[180/512,Math.atan(Math.sinh(Math.PI/512))*180/Math.PI],zoom:9});
-      chartUnderTest.panBy([width/2-150,-165],{animate:false});
+      chartUnderTest.panBy([width/2-Math.min(width/2, 300),-195],{animate:false});
     },width);
     const button = page.locator("#field-layers"), toggle = page.locator("#field-extrema");
     await button.click();
@@ -2209,7 +2193,7 @@ test("Earthquakes adapt across the date line, keep manual limits and recolour wi
   }
 });
 
-test("the edge tab folds independently of the keyboard-accessible quick trays", async ({page}) => {
+test("the centred Layers button folds independently of the keyboard-accessible quick trays", async ({page}) => {
   await page.addInitScript(()=>{
     localStorage.setItem("diveatlas-layer-terrain","off");
     localStorage.setItem("diveatlas-layer-roads","off");
@@ -2219,7 +2203,7 @@ test("the edge tab folds independently of the keyboard-accessible quick trays", 
   const tab = page.locator("#field-layers"), tray = page.locator("#field-layer-tray");
   const land = page.locator("#field-land"), sea = page.locator("#field-sea");
   const closed = await tab.boundingBox();
-  expect(closed.x).toBe(0);
+  expect(closed.x + closed.width / 2).toBe(590);
   await tab.press("Enter");
   await expect(tray).toHaveAccessibleName("Colours");
   await expect(tray.locator("label:visible")).toHaveText(["Fit land to view","Fit to view","Satellite"]);
@@ -2314,8 +2298,9 @@ test("My location takes one fix per tap, anchors a single dot and leaves Fit ind
   await expect(page.locator("#field-minus + button")).toHaveAccessibleName("My location");
   await page.setViewportSize({width:320,height:280});
   await page.locator("#field-layers").click();
-  const panel = await page.locator("#field-layer-tray").boundingBox();
-  expect(panel.x + panel.width).toBeLessThan((await locate.boundingBox()).x);
+  const panel = await page.locator("#field-layer-options").boundingBox();
+  const tools = await page.locator(".field-maptools").boundingBox();
+  expect(panel.y).toBeGreaterThan(tools.y + tools.height);
   await expect(locate.locator("svg")).toHaveCSS("width", "10px");
   await page.keyboard.press("Escape");
   await page.setViewportSize({width:390,height:785});
@@ -2919,7 +2904,13 @@ for (const [locale, otherLanguages, expected] of [
   });
 }
 
-test("desktop Field Atlas compares actual records and keeps map, left picker and right details visible", async ({
+async function expectDockGap(panel) {
+  await expect.poll(() => panel.evaluate(el => Math.round(
+    document.querySelector(".field-layers").getBoundingClientRect().top - el.getBoundingClientRect().bottom,
+  ))).toBe(10);
+}
+
+test("desktop Field Atlas compares actual records and keeps map and adjacent panels visible", async ({
   page,
 }, info) => {
   await open(page, 1440, 850);
@@ -2941,13 +2932,12 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
   await expect(panel.locator("svg polyline")).toHaveCount(2);
   expect(await page.locator("#field-picker").boundingBox()).toMatchObject({
     x: 16,
-    y: 116,
-    width: 262,
+    y: 76,
+    width: 324,
   });
   expect(await panel.boundingBox()).toMatchObject({
-    x: 996,
-    y: 66,
-    width: 428,
+    x: 352,
+    y: 76,
   });
   await expect(page.locator("#field-explore")).toBeHidden();
   await expect
@@ -2977,6 +2967,50 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
 for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 844]]) {
   test.describe(`logbook on ${device}`, () => {
     test.use({ hasTouch: device === "phone", timezoneId: "UTC" });
+    test("compact rows retain scrolling, filters and selection across Explore and Layers", async ({page}) => {
+      await page.setViewportSize({width, height});
+      const api = await mockCloud(page);
+      fixture(api, sites, Array.from({ length: 42 }, (_, i) => i % sites.length));
+      const longName = "Faro de Pechiguera West Pinnacle, outer reef";
+      api.backup.data.dives.forEach((d,i) => {
+        d.number = 248 - i;
+        d.dateTime = new Date(Date.UTC(2024, 2, 31 - i)).toISOString();
+      });
+      api.backup.data.dives[0].site = longName;
+      await page.goto("/");
+      await page.locator("#field-find").click();
+      const picker = page.locator("#field-picker"), rows = page.locator("#field-rows");
+      const detail = page.locator("#field-detail"), first = rows.locator("label").first();
+      const phone = device === "phone";
+      await expect(first).toHaveText(`248·${longName}·Mar 2024`);
+      await expect(first.locator("input")).toHaveAccessibleName(/248 · Faro de Pechiguera West Pinnacle, outer reef/);
+      await expectDockGap(picker);
+      expect((await first.boundingBox()).height).toBe(phone ? 44 : 31);
+      expect(await rows.evaluate(el => [...el.children].filter(row =>
+        row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom).length)).toBe(phone ? 12 : 19);
+      await page.locator("#field-query").fill("Fixture");
+      await rows.locator("input").nth(25).check();
+      const scroll = await rows.evaluate(el => el.scrollTop);
+      expect(scroll).toBeGreaterThan(0);
+      await page.locator("#field-open-detail").click();
+      await expectDockGap(detail);
+      if (phone) await expect(picker).toBeHidden();
+      await page.locator("#field-layers").click();
+      for (const id of ["colours", "land", "sea", "geology"]) {
+        if (id !== "colours") await page.locator(`#field-${id}`).click();
+        await expect(page.locator(`#field-${id}-options`)).toBeVisible();
+        await expectDockGap(detail);
+        if (!phone) await expectDockGap(picker);
+      }
+      await page.keyboard.press("Escape");
+      await expectDockGap(detail);
+      if (phone) await page.locator("#field-detail-back").tap();
+      else await page.keyboard.press("Escape");
+      await expect(page.locator("#field-query")).toHaveValue("Fixture");
+      await expect(rows.locator("input").nth(25)).toBeChecked();
+      expect(await rows.evaluate(el => el.scrollTop)).toBe(scroll);
+      expect(api.writes).toBe(0);
+    });
     test("filters sites, inspects unmapped dives and drills into library charts", async ({ page }, info) => {
       await page.setViewportSize({ width, height });
       await mockChartSources(page);
@@ -3006,21 +3040,21 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
       await page.locator("#field-find").click();
       const rows = page.locator(".field-row"), panel = page.locator("#field-detail");
       await expect(rows).toHaveCount(12);
-      await expect(rows.last()).toContainText("Remote Island, East · Not mapped");
+      await expect(rows.last().locator("input")).toHaveAccessibleName(/Remote Island, East · Not mapped/);
       await page.locator("#field-filter-toggle").click();
       await page.locator("#field-in-view").check();
       await expect(rows).toHaveCount(11);
       await page.locator("#field-in-view").uncheck();
       await page.locator("#field-sort").selectOption("country");
-      await expect(rows.first()).toContainText("Not mapped");
+      await expect(rows.first().locator("input")).toHaveAccessibleName(/Not mapped/);
       await page.locator("#field-direction").selectOption("desc");
-      await expect(rows.first()).toContainText("Spain");
+      await expect(rows.first().locator("input")).toHaveAccessibleName(/Spain/);
       await page.locator("#field-min-depth").fill("29");
       await page.locator("#field-min-duration").fill("50");
       await page.locator("#field-from").fill("2025-05-01");
       await page.locator("#field-to").fill("2025-05-20");
       await expect(rows).toHaveCount(1);
-      await expect(rows).toContainText("#125");
+      await expect(rows.locator(".field-number")).toHaveText("125");
       await expect(page.locator("#field-count")).toHaveText("1 dive in view");
       await page.locator("#field-reset").click();
       await page.locator("#field-filter-toggle").click();
@@ -3045,12 +3079,13 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
       await expect(panel.locator("tbody")).toContainText("Fuerteventura");
       if (device === "desktop") {
         const picker = await page.locator("#field-picker").boundingBox();
-        const right = (await panel.boundingBox()).x;
+        const explore = await panel.boundingBox();
+        expect(explore.x).toBe(picker.x + picker.width + 12);
         await expect(page.locator(".field-pin.picked")).toHaveCount(2);
         for (const pin of await page.locator(".field-pin.picked").all()) {
           const rect = await pin.boundingBox();
-          expect(rect.x).toBeGreaterThan(picker.x + picker.width);
-          expect(rect.x + rect.width).toBeLessThan(right);
+          expect(rect.x).toBeGreaterThan(explore.x + explore.width);
+          expect(rect.x + rect.width).toBeLessThan(width);
         }
       }
       const profile = panel.locator(".field-profile svg");
@@ -3259,7 +3294,7 @@ for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
       const table = detail.getByRole("table", { name: /side by side/i });
       const numbers = table.getByRole("rowheader").locator("small");
       const sort = (label) => table.getByRole("button", { name: new RegExp(`^${label}:`) });
-      const profile = await detail.locator("svg").elementHandle();
+      const profile = await detail.locator(".field-profile svg").elementHandle();
       const measurements = () => table.locator("tbody tr").evaluateAll(rows =>
         Object.fromEntries(rows.map(row => {
           const bar = row.cells[3].querySelector(".field-cell-bar");
@@ -3634,11 +3669,12 @@ test("phone site flags select directly; only explicit Find opens full-screen sea
   await page.screenshot({ path: info.outputPath("phone-selection.png") });
   await page.locator("#field-explore").click();
   await expect(page.locator("#field-detail")).toContainText("Depth profile");
-  expect(await page.locator("#field-detail").boundingBox()).toMatchObject({
+  await expectDockGap(page.locator("#field-detail"));
+  await expect.poll(() => page.locator("#field-detail").boundingBox()).toMatchObject({
     x: 0,
     y: 0,
     width: 390,
-    height: 785,
+    height: 721,
   });
   await page.screenshot({ path: info.outputPath("phone-detail.png") });
   await page.locator("#field-detail-back").click();
@@ -3648,7 +3684,7 @@ test("phone site flags select directly; only explicit Find opens full-screen sea
     x: 0,
     y: 0,
     width: 390,
-    height: 785,
+    height: 721,
   });
   await page.screenshot({ path: info.outputPath("phone-find.png") });
   await page.getByRole("button", { name: "Back to atlas", exact: true }).click();
