@@ -1183,6 +1183,12 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 .site-index span, .site-index small { display: block; color: var(--muted); }
 .site-index small { font-variant-numeric: tabular-nums; }
 .site-index button { min-height: 44px; }
+/* Avoid creating thousands of stacking contexts when a library write starts. */
+.site-index button:disabled {
+  opacity: 1;
+  color: color-mix(in srgb, var(--ink) 62%, var(--paper));
+  border-color: color-mix(in srgb, var(--rule) 62%, var(--paper));
+}
 .field-settings-links button {
   display: block;
   width: 100%;

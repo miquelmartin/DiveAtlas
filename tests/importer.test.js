@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { getAll, openDatabase } from "../src/db.js";
-import { importSources } from "../src/importer.js";
+import { importSources, prepareCoordinates } from "../src/importer.js";
 import { sha256Text } from "../src/utils.js";
 
 const uddf = await readFile(join(process.cwd(), "tests", "fixtures", "representative.uddf"), "utf8");
@@ -35,6 +35,23 @@ afterEach(async () => {
 });
 
 describe("incremental import flow", () => {
+  it("sends only replacements and missing countries, keeping first-row and confidence semantics", async () => {
+    const { upsert: current } = await prepareCoordinates(source("seed.csv", csv), []);
+    const [wall, other] = current;
+    const repeated = csv.replace("Surveyed", "surveyed");
+    expect((await prepareCoordinates(source("same.csv", repeated), current)).upsert).toEqual([]);
+    const enriched = await prepareCoordinates(source("country.csv", repeated), [{ ...wall, country: "" }, other]);
+    expect(enriched.upsert).toEqual([wall]);
+    const changed = repeated.replace("28.12345", "28.2");
+    const row = changed.split("\n")[1];
+    const edit = await prepareCoordinates(source("edit.csv", `${changed}\n${row}\n${row.replace("28.2", "29")}`), current);
+    expect(edit.upsert).toMatchObject([{ key: wall.key, latitude: 28.2 }]);
+    expect(edit.result.issues).toEqual([
+      expect.stringContaining("Duplicate mapping"), expect.stringContaining("first row retained"),
+      expect.stringContaining("was replaced"),
+    ]);
+  });
+
   it("imports valid files in a mixed selection while reporting invalid files", async () => {
     const database = await testDatabase();
     const { results } = await importSources(

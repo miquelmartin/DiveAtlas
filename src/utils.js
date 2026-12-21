@@ -9,6 +9,13 @@ export function mappingKey(location, site) {
   return `${normalizeKey(location)}\u001f${normalizeKey(site)}`;
 }
 
+export function patchMappings(current, { upsert, remove }) {
+  const byKey = new Map(current.map(mapping => [mapping.key, mapping]));
+  for (const key of remove) byKey.delete(key);
+  for (const mapping of upsert) byKey.set(mapping.key, mapping);
+  return [...byKey.values()];
+}
+
 function identityPart(value) {
   return encodeURIComponent(normalizeKey(value)).toLowerCase();
 }

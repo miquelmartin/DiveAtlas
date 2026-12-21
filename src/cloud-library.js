@@ -2,6 +2,7 @@ import { APP_VERSION, BACKUP_FORMAT, BACKUP_VERSION } from "./config.js";
 import { createBackup, validateBackup } from "./backup.js";
 import { openDatabase, replaceLibrary } from "./db.js";
 import { CloudCache } from "./cloud-cache.js";
+import { patchMappings } from "./utils.js";
 
 function emptyBackup() {
   return {
@@ -225,6 +226,7 @@ export class CloudLibrary {
         throw new Error("Account changed in another tab. Refresh to verify your identity.");
       }
       if (this.epoch !== epoch) return;
+      this.cacheToken = token;
       this.online = true;
       this.message = "Cloud library up to date. Changes require a connection.";
     } catch (error) {
@@ -258,7 +260,11 @@ export class CloudLibrary {
     }
   }
 
-  async mutate(operation, { archiveSources = false, clearSources = false, onUploadProgress = () => {} } = {}) {
+  changeMappings(prepare) {
+    return this.mutate(prepare, { mappingsOnly: true });
+  }
+
+  async mutate(operation, { archiveSources = false, clearSources = false, onUploadProgress = () => {}, mappingsOnly = false } = {}) {
     if (!this.writable) throw new Error("Connect, sign in, and refresh your approved library before making changes.");
     const userId = this.session.user.id;
     let revision = this.revision;
@@ -272,12 +278,36 @@ export class CloudLibrary {
       if (this.session.user?.id !== userId || !["approved", "owner"].includes(this.session.status) || this.epoch !== epoch) {
         throw new Error("Account or approval changed. Refresh before trying again.");
       }
-      const token = await this.cache.bind(userId);
-      database = openDatabase(globalThis.indexedDB, name);
-      await replaceLibrary(this.backup.data, database);
       const checkAccount = () => {
         if (this.epoch !== epoch || this.session.user?.id !== userId) throw new Error("Account changed during import");
       };
+      if (mappingsOnly) {
+        const { data } = this.backup;
+        const { upsert, remove, result } = await operation(data.mappings);
+        checkAccount();
+        if (!upsert.length && !remove.length) {
+          this.message = "No library changes submitted.";
+          return { result, changed: false };
+        }
+        if (!await this.cache.stillBound(userId, this.cacheToken)) throw new Error("Account changed in another tab.");
+        checkAccount();
+        const body = { upsert, remove };
+        const saved = await this.request("/api/library/mappings", { method: "PATCH", body, revision, expectedUser: userId });
+        checkAccount();
+        if (!saved?.revision || typeof saved.revision !== "string" || saved.revision === revision) {
+          throw new Error("Invalid saved library revision");
+        }
+        const mappings = patchMappings(data.mappings, body);
+        await this.cache.writeMappings(userId, this.cacheToken, revision, saved.revision, mappings);
+        checkAccount();
+        this.backup = { ...this.backup, data: { ...data, mappings } };
+        this.revision = saved.revision;
+        this.message = "Saved to your private cloud library.";
+        return { result, changed: true };
+      }
+      const token = await this.cache.bind(userId);
+      database = openDatabase(globalThis.indexedDB, name);
+      await replaceLibrary(this.backup.data, database);
       let archive;
       if (archiveSources) {
         checkAccount();
@@ -309,6 +339,7 @@ export class CloudLibrary {
       await this.cache.write({ backup, revision: saved.revision, user: this.session.user, cachedAt: new Date().toISOString() }, token);
       if (this.epoch !== epoch) throw new Error("Account changed while saving. Refresh to check the cloud library.");
       this.backup = backup;
+      this.cacheToken = token;
       this.revision = saved.revision;
       this.message = "Saved to your private cloud library.";
       return outcome;

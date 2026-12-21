@@ -26,8 +26,11 @@ export class BlobStore {
     }
   }
 
-  async write(name, value, revision, metadata) {
+  async write(name, value, revision, metadata, maxBytes) {
     const body = Buffer.from(JSON.stringify(value));
+    if (maxBytes && body.length > maxBytes) {
+      throw new HttpError(413, "too_large", "Library exceeds the 64 MiB limit");
+    }
     try {
       const response = await this.container.getBlockBlobClient(name).uploadData(body, {
         conditions: revision === "0" ? { ifNoneMatch: "*" } : { ifMatch: revision },
@@ -94,12 +97,12 @@ export class BlobStore {
     }
   }
 
-  async putLibrary(id, backup, revision, clearSources = false) {
+  async putLibrary(id, backup, revision, clearSources = false, maxBytes) {
     const archive = await this.archiveContext(id, revision);
     // Retire this generation before deleting it. A concurrent upload can never
     // recreate it. The purge marker survives a service interruption for retry.
     const metadata = archive ? (clearSources ? { purge: archive } : { archive }) : {};
-    const next = await this.write(libraryPath(id), backup, revision, metadata);
+    const next = await this.write(libraryPath(id), backup, revision, metadata, maxBytes);
     if (clearSources && archive) await this.purgeArchive(archive);
     return next;
   }

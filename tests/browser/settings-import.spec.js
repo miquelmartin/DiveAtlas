@@ -78,6 +78,12 @@ for (const width of [1280, 390]) test.describe(`Settings at ${width}px`, () => {
       metadata: expect.objectContaining({ parsestatus: "parsed" }) })]);
     await page.reload();
     await settingsTool(page, "add-locations");
+    const edits = [];
+    page.on("request", request => {
+      if (request.method() !== "GET" && request.url().startsWith(`${library.origin}/api/`)) {
+        edits.push([request.method(), new URL(request.url()).pathname, request.postDataJSON()]);
+      }
+    });
     await page.locator("#coordinate-drop-zone").drop({ files: { name: "sites.csv", mimeType: "text/csv", buffer: await readFile(csv) } });
     await expect(page.locator("#coordinate-selection-status")).toContainText("saved to your cloud library");
     await expect(page.locator("#coordinate-import-results")).toContainText("2 mapping(s) added");
@@ -86,6 +92,12 @@ for (const width of [1280, 390]) test.describe(`Settings at ${width}px`, () => {
     expect(backup.data.profiles[0].samples).toHaveLength(4);
     expect(backup.data.mappings).toHaveLength(2);
     expect(backup.data.mappings).toContainEqual(expect.objectContaining({ site: "Blue Wall", latitude: 28.12345 }));
+    await expect(page.locator("#field-sites")).toContainText("Blue Wall");
+    await expect(page.locator(".field-pin")).toHaveCount(1);
+    expect(edits).toEqual([["PATCH", "/api/library/mappings", { upsert: backup.data.mappings, remove: [] }]]);
+    await page.locator("#coordinate-file").setInputFiles(fileURLToPath(csv));
+    await expect(page.locator("#coordinate-selection-status")).toContainText("no coordinate changes");
+    expect(edits).toHaveLength(1);
 
     await page.reload();
     await openCog(page);
@@ -96,6 +108,11 @@ for (const width of [1280, 390]) test.describe(`Settings at ${width}px`, () => {
     page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Remove Blue Wall in Example Island, Test Region" }).click();
     await expect(page.locator("#mapping-status")).toContainText("Your dives are unchanged");
+    await expect(page.locator("#field-notice")).toContainText("No mapped sites");
+    await expect(page.locator(".field-pin")).toHaveCount(0);
+    expect(edits[1]).toEqual(["PATCH", "/api/library/mappings", {
+      upsert: [], remove: [backup.data.mappings.find(row => row.site === "Blue Wall").key],
+    }]);
     await expect(page.locator("#mapping-search")).toBeFocused();
     await expect(page.locator("#mapping-list li")).toHaveCount(1);
     await expect(page.locator("#mapping-list")).toContainText("Second Site");
@@ -104,6 +121,9 @@ for (const width of [1280, 390]) test.describe(`Settings at ${width}px`, () => {
     expect(remaining.mappings).toMatchObject([{ site: "Second Site" }]);
     expect(remaining.dives).toEqual(backup.data.dives);
     expect(remaining.profiles).toEqual(backup.data.profiles);
+    expect(remaining.imports).toEqual(backup.data.imports);
+    expect([...library.archives.values()]).toEqual([archive]);
+    expect([...archive.values()]).toEqual([expect.objectContaining({ bytes })]);
     await page.keyboard.press("Escape");
     await expect(page.locator("#field-go-mappings")).toBeFocused();
     await page.keyboard.press("Escape");
@@ -194,7 +214,8 @@ test("a CSV without valid coordinates reports its row error, not a successful up
   await expect(page.locator("#coordinate-selection-status")).toContainText("No valid coordinates");
   await expect(page.locator("#coordinate-import-results")).toContainText("Latitude must be between");
   await expect(page.locator("#cloud-status")).not.toContainText("Saved");
-  expect((await library.store.getLibrary(user.id)).backup.data.mappings).toEqual([]);
+  expect(library.writes).toEqual([]);
+  expect(await library.store.getLibrary(user.id)).toBeNull();
 });
 
 test("a rejected removal leaves the matching coordinates in the list and in storage", async ({ page, library }) => {

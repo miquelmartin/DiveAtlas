@@ -1,12 +1,11 @@
 import {
   clearLibrary,
   getAll,
-  removeMappings,
 } from "./db.js";
 import { createBackup, restoreBackup } from "./backup.js";
 import { CloudLibrary } from "./cloud-library.js";
 import { publicChartCache } from "./public-chart-cache.js";
-import { importSources } from "./importer.js";
+import { importSources, prepareCoordinates } from "./importer.js";
 import { renderProfileChart } from "./profile-chart.js";
 import { renderSelectionStatistics } from "./statistics-chart.js";
 import { createFieldAtlas } from "./field-atlas.js";
@@ -382,20 +381,20 @@ async function handleCoordinateImport(selection) {
   updateClearAllDataButton();
   elements["coordinate-selection-status"].textContent = `Importing ${file.name}…`;
   try {
-    const outcome = await cloud.mutate((databasePromise) => importSources([file], {
-      databasePromise,
-      mappingMode: "merge",
-      onProgress: (_index, name) => {
-        if (!name && cloud.epoch === accountEpoch) elements["coordinate-selection-status"].textContent = "Saving coordinate import to cloud…";
-      },
-    }));
+    const { result, changed } = await cloud.changeMappings(async current => {
+      const plan = await prepareCoordinates(file, current);
+      if (plan.upsert.length && cloud.epoch === accountEpoch) {
+        elements["coordinate-selection-status"].textContent = "Saving coordinate import to cloud…";
+      }
+      return plan;
+    });
     if (cloud.epoch !== accountEpoch) return;
-    const result = outcome.results[0];
     reportImportOutcome("coordinate-selection-status", result.type === "error"
       ? `Could not import ${file.name}.`
       : !result.mappingCount ? `No valid coordinates to import from ${file.name}.`
-        : `${file.name}: coordinate import saved to your cloud library.`);
-    renderImportResults(elements["coordinate-import-results"], outcome.results);
+        : !changed ? `${file.name}: no coordinate changes to save.`
+          : `${file.name}: coordinate import saved to your cloud library.`);
+    renderImportResults(elements["coordinate-import-results"], [result]);
     if (selection.length > 1) elements["coordinate-import-results"].append(`${selection.length - 1} additional file(s) ignored.`);
   } catch (error) {
     if (cloud.epoch === accountEpoch) {
@@ -765,7 +764,7 @@ function renderLocations() {
       if (importUnavailableReason() || !confirm(`Remove coordinates for ${mapping.site} in ${mapping.location}? Your dives will be kept.`)) return;
       const epoch = cloud.epoch;
       try {
-        await cloud.mutate(database => removeMappings([mapping.key], database));
+        await cloud.changeMappings(() => ({ upsert: [], remove: [mapping.key] }));
         if (epoch === cloud.epoch) elements["mapping-status"].textContent = `Removed ${mapping.site}. Your dives are unchanged.`;
       } catch (error) {
         if (epoch === cloud.epoch) elements["mapping-status"].textContent = `Removal not confirmed: ${error.message}`;

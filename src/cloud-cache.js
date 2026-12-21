@@ -29,8 +29,17 @@ export class CloudCache {
   async read() {
     const db = await this.connection;
     const store = db.transaction("cache").objectStore("cache");
-    const [binding, library] = await Promise.all([result(store.get("binding")), result(store.get("library"))]);
-    return binding?.token && binding.userId && binding.userId === library?.user?.id ? library : undefined;
+    const [binding, library, locations] = await Promise.all([
+      result(store.get("binding")), result(store.get("library")), result(store.get("locations")),
+    ]);
+    if (!binding?.token || !binding.userId || binding.userId !== library?.user?.id) return;
+    // A full save (including one from an older tab) supersedes the mapping overlay.
+    if (locations?.baseRevision === library.revision && locations?.token === binding.token) {
+      library.backup.data.mappings = locations.mappings;
+      library.revision = locations.revision;
+      library.cachedAt = locations.cachedAt;
+    }
+    return library;
   }
 
   async stillBound(userId, token) {
@@ -61,9 +70,37 @@ export class CloudCache {
     const store = transaction.objectStore("cache");
     const binding = await result(store.get("binding"));
     const valid = binding?.userId === entry.user.id && binding.token === token;
-    if (valid) store.put(entry, "library");
+    if (valid) {
+      store.put(entry, "library");
+      store.delete("locations");
+      store.put({ ...binding, baseRevision: entry.revision, revision: entry.revision }, "binding");
+    }
     await done;
     if (!valid) throw new Error("Account changed in another tab. Refresh and sign in again.");
+  }
+
+  async writeMappings(userId, token, previous, revision, mappings) {
+    const db = await this.connection;
+    const transaction = db.transaction("cache", "readwrite");
+    const done = completed(transaction);
+    const store = transaction.objectStore("cache");
+    const binding = await result(store.get("binding"));
+    if (binding?.userId !== userId || binding.token !== token) {
+      throw new Error("Account changed in another tab. Refresh and sign in again.");
+    }
+    if (binding.revision === revision) return done;
+    let baseRevision = binding.baseRevision;
+    if (binding.revision !== previous) {
+      // An older shell writes only "library", without updating the binding.
+      const library = await result(store.get("library"));
+      if (library?.revision !== previous || baseRevision === previous) {
+        throw new Error("Cached library changed in another tab. Refresh the library.");
+      }
+      baseRevision = previous;
+    }
+    store.put({ token, baseRevision, revision, mappings, cachedAt: new Date().toISOString() }, "locations");
+    store.put({ ...binding, baseRevision, revision }, "binding");
+    await done;
   }
 
   async clear() {
