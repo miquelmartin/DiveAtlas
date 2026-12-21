@@ -1029,7 +1029,7 @@ test("sea level fits follow simulated surfaces while folded and reload returns t
   await expect(level).toHaveValue("0");
   await expect(fit).not.toBeChecked();
   await expect(output).toHaveText("0 – 12,000 m");
-  await expect(page.getByRole("slider")).toHaveCount(5);
+  await expect(page.getByRole("slider")).toHaveCount(6);
   const rails = page.locator(".field-scale .field-band:visible");
   const [land, depth] = await rails.evaluateAll(elements=>elements.map(el=>{
     const {width,height}=el.getBoundingClientRect();
@@ -1195,6 +1195,157 @@ test.describe("device-resolution shoreline", () => {
     await page.evaluate(()=>chartUnderTest.jumpTo({zoom:9.15}));
     await check();
   });
+});
+
+async function mockImagery(page) {
+  const state = { requests: [], metadata: { copyrightText: "Esri, Fixture contributors" }, status: 200 };
+  const tile = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "rgb(60, 100, 140)";
+    ctx.fillRect(0,0,256,256);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await page.route("https://server.arcgisonline.com/**", async route => {
+    const request = route.request();
+    state.requests.push({ url: request.url(), headers: request.headers() });
+    if (request.url().endsWith("MapServer?f=json")) {
+      await state.hold;
+      return route.fulfill({ json:state.metadata });
+    }
+    return route.fulfill({ status:state.status, contentType:"image/png", body:Buffer.from(tile,"base64") });
+  });
+  return state;
+}
+
+test("Satellite blends chart pixels under overlays and measurements, and releases the source at zero", async ({page,context}) => {
+  const imagery = await mockImagery(page);
+  await mockChartSources(page);
+  const data = numeric(-1), cells = new Float32Array(data,0,65536);
+  for (let i=0;i<cells.length;i++) cells[i] = -400-20*(i%256);
+  await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({ contentType:"application/octet-stream",body:Buffer.from(data) }));
+  await open(page,1080,740,[["Fixture reef",0.38,0.38]],[0]);
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[180/512,Math.atan(Math.sinh(Math.PI/512))*180/Math.PI],zoom:9});});
+  await waitForChartTiles(page);
+  const toggle = page.getByRole("switch",{name:"Satellite"});
+  const slider = page.getByRole("slider",{name:"Satellite opacity"});
+  const credits = page.locator("#field-imagery-credits"), reading = page.locator("#field-sounding");
+  await page.locator("#field-layers").click();
+  await expect(toggle).not.toBeChecked();
+  await expect(slider).toBeDisabled();
+  await expect(reading).toHaveText("≈−2,960 m");
+  const base = await gpuPixel(page), photo = [60,100,140,255];
+  expect(imagery.requests).toHaveLength(0);
+  await toggle.check();
+  await expect(credits).toBeVisible();
+  await expect(credits).toContainText("Powered by Esri");
+  await expect(credits).toContainText(imagery.metadata.copyrightText);
+  await waitForChartTiles(page);
+  const half = await gpuPixel(page);
+  for (let i=0;i<3;i++) expect(Math.abs(half[i]-(base[i]+photo[i])/2)).toBeLessThanOrEqual(1);
+  const count = imagery.requests.length;
+  expect(imagery.requests.some(r => r.url.endsWith("/World_Imagery/MapServer/tile/10/511/512?blankTile=false"))).toBe(true);
+  for (const {url,headers} of imagery.requests) {
+    expect(headers.authorization).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+    expect(headers.cookie).toBeUndefined();
+    expect(url).not.toMatch(/key=|token=/i);
+  }
+  await slider.press("End");
+  await expect.poll(()=>gpuPixel(page)).toEqual(photo);
+  await expect(page.locator(".field-pin").first()).toBeVisible();
+  await expect(reading).toHaveText("≈−2,960 m");
+  await page.locator("#field-hillshading").check();
+  await expect.poll(()=>gpuPixel(page)).not.toEqual(photo);
+  await page.locator("#field-hillshading").uncheck();
+  await expect.poll(()=>gpuPixel(page)).toEqual(photo);
+  await page.locator("#field-contours").check();
+  await expect.poll(()=>page.evaluate(()=>new Promise(resolve=>{
+    chartUnderTest.once("render",()=>{
+      const gl=chartUnderTest.getCanvas().getContext("webgl2"), row=new Uint8Array(400*4);
+      gl.readPixels(340,370,400,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+      resolve(row.filter((v,i)=>i%4===0 && v!==60).length);
+    });
+    chartUnderTest.triggerRepaint();
+  }))).toBeGreaterThan(5);
+  await page.locator("#field-level-metres").fill("30");
+  await expect(page.locator("#field-chart-warning")).toContainText("Photos show present-day geography");
+  await expect(reading).toHaveText("Actual: ≈−2,960 m");
+  await page.locator("#field-level-reset").click();
+  await page.locator("#field-contours").uncheck();
+  expect(imagery.requests).toHaveLength(count);
+  await slider.press("Home");
+  await expect.poll(()=>gpuPixel(page)).toEqual(base);
+  await expect(credits).toBeHidden();
+  await page.evaluate(()=>{chartUnderTest.jumpTo({zoom:10});});
+  await waitForChartTiles(page);
+  expect(imagery.requests).toHaveLength(count);
+  await toggle.uncheck();
+  await toggle.check();
+  expect(imagery.requests).toHaveLength(count);
+  await slider.press("End");
+  await expect.poll(()=>gpuPixel(page)).toEqual(photo);
+  await context.setOffline(true);
+  await expect(credits).toBeHidden();
+  await expect.poll(()=>page.evaluate(()=>!!chartUnderTest.getSource("field-imagery"))).toBe(false);
+  await expect.poll(()=>gpuPixel(page)).not.toEqual(photo);
+});
+
+test("Satellite cancels pending activation and removes imagery on sign-out", async ({page}) => {
+  const imagery = await mockImagery(page);
+  await open(page,960,700,[],[]);
+  const hold = Promise.withResolvers();
+  imagery.hold = hold.promise;
+  await page.locator("#field-layers").click();
+  const toggle = page.getByRole("switch",{name:"Satellite"});
+  try {
+    await toggle.check();
+    await expect.poll(()=>imagery.requests.length).toBe(1);
+    await toggle.uncheck();
+  } finally { hold.resolve(); }
+  await expect(page.locator("#field-imagery-credits")).toBeHidden();
+  expect(imagery.requests).toHaveLength(1);
+  await toggle.check();
+  await expect(page.locator("#field-imagery-credits")).toBeVisible();
+  await page.locator("#field-account").click();
+  await page.locator("#sign-out").click();
+  await expect(page.locator("#field-map canvas")).toHaveCount(0);
+  await expect(page.locator("#field-imagery-credits")).toBeHidden();
+});
+
+test("Satellite on mobile rejects missing credits and quota errors without disturbing the map", async ({page}) => {
+  const imagery = await mockImagery(page);
+  await open(page,390,690,[],[]);
+  const toggle = page.getByRole("switch",{name:"Satellite"});
+  const warning = page.locator("#field-chart-warning"), credits = page.locator("#field-imagery-credits");
+  await page.locator("#field-layers").click();
+  const original = await gpuPixel(page);
+  imagery.metadata = {error:{code:498}};
+  await toggle.check();
+  await expect(warning).toContainText("Satellite unavailable");
+  await expect(toggle).not.toBeChecked();
+  expect(imagery.requests).toHaveLength(1);
+  imagery.metadata = {copyrightText:"Esri, local test imagery"};
+  imagery.status = 429;
+  await toggle.check();
+  await expect.poll(()=>imagery.requests.length).toBeGreaterThan(2);
+  await expect(toggle).not.toBeChecked();
+  await expect(credits).toBeHidden();
+  await expect(warning).toContainText("Satellite unavailable");
+  await expect.poll(()=>gpuPixel(page)).toEqual(original);
+  imagery.status = 200;
+  await toggle.check();
+  const slider = page.getByRole("slider",{name:"Satellite opacity"});
+  await slider.press("End");
+  await expect(slider).toBeInViewport({ratio:1});
+  await expect.poll(()=>gpuPixel(page)).toEqual([60,100,140,255]);
+  await credits.locator("summary").click();
+  await expect(credits.locator("span")).toBeVisible();
+  await page.reload();
+  await page.locator("#field-layers").click();
+  await expect(toggle).not.toBeChecked();
+  await expect(credits).toBeHidden();
 });
 
 test("Hillshading lights land and seabed across a tile edge without changing readings or fetching data", async ({page}) => {
@@ -2070,8 +2221,8 @@ test("the edge tab folds independently of the keyboard-accessible quick trays", 
   expect(closed.x).toBe(0);
   await tab.press("Enter");
   await expect(tray).toHaveAccessibleName("Colours");
-  await expect(tray.locator("label:visible")).toHaveText(["Fit land to view","Fit to view"]);
-  await expect(tray.getByRole("slider")).toHaveCount(5);
+  await expect(tray.locator("label:visible")).toHaveText(["Fit land to view","Fit to view","Satellite"]);
+  await expect(tray.getByRole("slider")).toHaveCount(6);
   await expect(page.locator("#field-terrain")).toHaveCount(0);
   await land.press("ArrowUp");
   await expect(page.locator("#field-mountains")).toBeFocused();
@@ -2102,7 +2253,7 @@ test("expanded Layers fits a phone and keeps sea level reachable on short screen
   const panel = page.locator("#field-layer-options"), button = page.locator("#field-layers");
   const closed = await button.boundingBox();
   await button.click();
-  await expect(panel.getByRole("slider")).toHaveCount(5);
+  await expect(panel.getByRole("slider")).toHaveCount(6);
   expect(await panel.evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
   expect(await button.boundingBox()).toEqual(closed);
   await page.setViewportSize({width:320,height:280});
