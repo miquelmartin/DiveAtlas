@@ -447,7 +447,8 @@ for (const width of [960, 375]) {
       expect(x).toBeLessThan(panel.x + panel.width);
       expect(y).toBeGreaterThan(panel.y);
       expect(y).toBeLessThan(panel.y + panel.height);
-      expect(await target.evaluate((el,[x,y]) => el.contains(document.elementFromPoint(x,y)), [x,y])).toBe(true);
+      // The unfolding clip-path briefly hides controls without moving their boxes.
+      await expect.poll(() => target.evaluate((el,[x,y]) => el.contains(document.elementFromPoint(x,y)), [x,y])).toBe(true);
     }
     await overlapsAndWins(layers);
     await layers.click();
@@ -616,7 +617,8 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
     return luma(stroke)-luma(water);
   };
   await page.evaluate(() => { chartUnderTest.setPixelRatio(4); });
-  await expect.poll(()=>strokeDelta(1950,480)).toBeGreaterThan(35);
+  // A label from the first tile doesn't mean the worker reached the eastern tile yet.
+  await expect.poll(()=>strokeDelta(1950,480), {timeout:15000}).toBeGreaterThan(35);
   await expect.poll(() => page.evaluate(() => contourText.at(-1)[2])).toBe(nativeWidth * 2);
   await fit.check();
   await expect(window).toHaveText("10 – 635 m");
@@ -1449,13 +1451,16 @@ test("only fifth contour strokes gain weight as the camera zooms into a local ar
       }
       return peak ? sum / peak / ratio : 0;
     }
+    // Take one settled background per zoom. Leave contours enabled while the
+    // worker processes the new grid, rather than interrupting it on every poll.
+    await setLines(false);
+    await waitForChartTiles(page);
+    const base = await row();
+    const plain = Buffer.from(base.data, "base64");
+    await setLines(true);
     // Integrate antialiased coverage across each line in CSS pixels.
     await expect.poll(async()=>{
-      await setLines(false);
-      const base = await row();
-      await setLines(true);
       const ink = await row();
-      const plain = Buffer.from(base.data, "base64");
       const line = Buffer.from(ink.data, "base64");
       const offset = halfGap * 2 ** (zoom - native + 1) * base.ratio;
       const ordinaryX = Math.round(base.w / 2 - offset);
@@ -1463,7 +1468,7 @@ test("only fifth contour strokes gain weight as the camera zooms into a local ar
       const ordinary = estimate(line, plain, ordinaryX, base.ratio);
       const index = estimate(line, plain, indexX, base.ratio);
       return Math.max(Math.abs(ordinary-.625),Math.abs(index-expectedIndex));
-    }, {message: `Rendered ordinary and index widths at camera zoom ${zoom}`}).toBeLessThan(.12);
+    }, {timeout:15000, message: `Rendered ordinary and index widths at camera zoom ${zoom}`}).toBeLessThan(.12);
   }
 });
 
@@ -1878,6 +1883,17 @@ async function jump(page, zoom) {
   }, zoom);
 }
 
+// MapLibre's loaded() excludes the custom layer. Leaving early cancels its
+// pending requests, turning the return trip into a cold load.
+async function waitForChartTiles(page) {
+  await page.waitForFunction(() => {
+    const map = window.chartUnderTest;
+    const coverage = map?.getLayer("field-bathymetry")?.implementation.getCoverage();
+    return map?.loaded() && coverage?.loaded && coverage.keys.size &&
+      [...coverage.keys].every(k => k.startsWith(`${Math.round(map.getZoom())}/`));
+  });
+}
+
 async function mockChartSources(page, mask = () => oceanTile()) {
   await page.route("**/ImageServer/query?*", route => route.fulfill({ json: {
     features: bathymetryGrids.map((g, i) => ({ attributes: { Name: g.name, OBJECTID: i + 1, LowPS: g.arcsec / 3600 } })),
@@ -2251,9 +2267,14 @@ test("startup map credit stays usable while focused and returns focus after keyb
 });
 
 test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
+  // An empty NOAA catalogue produces failed tiles, which aren't kept warm.
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", route => route.fulfill({
+    contentType: "application/octet-stream", body: Buffer.from(numeric(-100)),
+  }));
   const release = await holdTile(page, 9);
   await open(page, 960, 640, [], []);
-  await page.waitForFunction(() => window.chartUnderTest?.loaded());
+  await waitForChartTiles(page);
   const status = page.locator(".field-tile-status");
   await expect(status).toBeEmpty();
   await status.evaluate(el => {
@@ -2268,11 +2289,11 @@ test("tile status waits for bathymetry even after the basemap settles, without f
     await page.waitForFunction(() => chartUnderTest.isSourceLoaded("osm"));
     await expect(status).toHaveText("Loading map tiles");
   } finally { release(); }
-  await page.waitForFunction(() => chartUnderTest.loaded());
+  await waitForChartTiles(page);
   await expect(status).toBeEmpty();
   for (const z of [1, 8.6]) {
     await jump(page, z);
-    await page.waitForFunction(() => chartUnderTest.loaded());
+    await waitForChartTiles(page);
   }
   await expect(status).toBeEmpty();
   expect(await page.evaluate(() => tileMessages)).toEqual(["Loading map tiles"]);
