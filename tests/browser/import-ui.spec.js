@@ -1066,8 +1066,9 @@ test("dense dashboard clusters dives, filters the map, and compares profiles", a
   }
 
   await page.locator(".leaflet-control-layers-toggle").hover({ force: true });
-  await expect(page.getByText("Satellite", { exact: true })).toBeVisible();
-  await expect(page.getByText("Street map", { exact: true })).toBeVisible();
+  const layers = page.locator("#map .leaflet-control-layers");
+  await expect(layers.getByText("Satellite", { exact: true })).toBeVisible();
+  await expect(layers.getByText("Street map", { exact: true })).toBeVisible();
   await page.getByText("Seamarks", { exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Seamarks" })).toBeChecked();
 
