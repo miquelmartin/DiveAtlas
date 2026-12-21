@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { emptyBackup, HttpError, normalizeBackup } from "./library.js";
+import { patchMappings } from "../src/utils.js";
 
 export const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -156,6 +157,30 @@ export function createApi({ loadAccess, auth, origin, log = console.error }) {
         const library = (await store.getLibrary(session.user.id, known)) ?? { backup: emptyBackup(), revision: "0" };
         if (known === library.revision) return { status: 304, headers: { ...headers, ETag: library.revision } };
         return respond(200, library, { ETag: library.revision });
+      }
+      if (path === "/api/library/mappings" && method === "PATCH") {
+        if (request.headers.get("x-diveatlas-account") !== session.user.id) {
+          throw new HttpError(403, "account_changed", "Account changed; refresh the library");
+        }
+        const revision = requiredRevision(request);
+        const changes = await readBody();
+        const { upsert, remove } = changes;
+        if (!Array.isArray(upsert) || !Array.isArray(remove) || (!upsert.length && !remove.length) ||
+            upsert.some(row => !row?.key) ||
+            Object.keys(changes).length !== 2 || remove.some(key => typeof key !== "string" || !key) ||
+            new Set([...remove, ...upsert.map(row => row?.key)]).size !== remove.length + upsert.length) {
+          throw new HttpError(400, "invalid_mappings", "Supply distinct mapping rows and removal keys");
+        }
+        const library = await store.getLibrary(session.user.id);
+        if ((library?.revision ?? "0") !== revision) {
+          throw new HttpError(412, "stale_revision", "Another device changed this library; reload before making changes");
+        }
+        const backup = library?.backup ?? emptyBackup();
+        const mappings = patchMappings(backup.data.mappings, changes);
+        const next = { ...backup, data: { ...backup.data, mappings } };
+        normalizeBackup(next);
+        const nextRevision = await store.putLibrary(session.user.id, next, revision, false, MAX_BODY_BYTES);
+        return respond(200, { revision: nextRevision }, { ETag: nextRevision });
       }
       if (path === "/api/library" && method === "PUT") {
         const revision = requiredRevision(request);

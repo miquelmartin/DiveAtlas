@@ -124,6 +124,35 @@ test("requires revision and rejects concurrent stale writes without loss", async
   assert.equal((await call("library", { user: "alice" })).jsonBody.revision, "1");
 });
 
+test("mapping changes require the exact account and revision and cannot replace unrelated data", async () => {
+  const row = { key: "a\u001fb", location: "A", site: "B", latitude: 10, longitude: 11, confidence: "Exact" };
+  const backup = emptyBackup();
+  backup.data.settings.push({ key: "retained", value: 1 });
+  libraries.set("alice", { backup, revision: "1" });
+  const patch = (body, headers = {}) => call("library/mappings", {
+    method: "PATCH", user: "alice", body,
+    headers: { "if-match": "1", "x-diveatlas-account": "alice", ...headers },
+  });
+  const change = { upsert: [row], remove: [] };
+  assert.equal((await patch(change, { "x-diveatlas-account": "bob" })).status, 403);
+  assert.equal((await patch(change, { "x-csrf-token": "invalid" })).status, 403);
+  assert.equal((await patch(change, { "if-match": "" })).status, 428);
+  for (const invalid of [{ ...change, clearSources: true }, { ...change, upsert: [null] },
+    { ...change, upsert: [row, row] }, { ...change, remove: [row.key] },
+    { ...change, upsert: [{ ...row, latitude: 100 }] }, { ...change, upsert: [{ ...row, key: "wrong" }] }]) {
+    assert.equal((await patch(invalid)).status, 400);
+  }
+  const results = await Promise.all([patch(change), patch(change)]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 412]);
+  assert.equal(results.find(r => r.status === 200).headers.ETag, "2");
+  const removal = { upsert: [], remove: [row.key] };
+  assert.equal((await patch(removal)).status, 412);
+  assert.deepEqual(libraries.get("alice").backup.data.mappings, [row]);
+  assert.equal((await patch(removal, { "if-match": "2" })).status, 200);
+  assert.deepEqual(libraries.get("alice").backup, backup);
+  assert.equal(libraries.has("bob"), false);
+});
+
 test("conditional reads return no body only for the currently authorized matching library", async () => {
   const headers = { "if-none-match": "0", "x-diveatlas-account": "alice" };
   const cached = await call("library", { user: "alice", headers });

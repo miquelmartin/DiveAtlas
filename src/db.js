@@ -357,20 +357,14 @@ export async function removeDives(ids, databasePromise = openDatabase()) {
   await transactionDone(transaction);
 }
 
-export async function applyMappings(
-  mappings,
-  mode = "merge",
-  databasePromise = openDatabase(),
-) {
-  const database = await databasePromise;
-  const transaction = database.transaction("mappings", "readwrite");
-  const store = transaction.objectStore("mappings");
+export function planMappings(current, mappings) {
+  const byKey = new Map(current.map(mapping => [mapping.key, mapping]));
+  const changes = new Map();
   const conflicts = [];
   let added = 0;
   let updated = 0;
-  if (mode === "replace") store.clear();
   for (const mapping of mappings) {
-    const existing = mode === "merge" ? await requestResult(store.get(mapping.key)) : undefined;
+    const existing = changes.get(mapping.key) ?? byKey.get(mapping.key);
     if (existing) {
       const same =
         existing.latitude === mapping.latitude &&
@@ -381,12 +375,12 @@ export async function applyMappings(
           key: mapping.key,
           message: `Existing mapping for ${mapping.location} / ${mapping.site} was replaced by the imported coordinates`,
         });
-        store.put(mapping);
+        changes.set(mapping.key, mapping);
         updated += 1;
         continue;
       }
-      if (same && !existing.country && mapping.country) {
-        store.put({
+      if (!existing.country && mapping.country) {
+        changes.set(mapping.key, {
           ...existing,
           country: mapping.country,
           countryCode: mapping.countryCode ?? "",
@@ -394,9 +388,24 @@ export async function applyMappings(
       }
       continue;
     }
-    store.put(mapping);
+    changes.set(mapping.key, mapping);
     added += 1;
   }
+  return { added, updated, conflicts, upsert: [...changes.values()] };
+}
+
+export async function applyMappings(
+  mappings,
+  mode = "merge",
+  databasePromise = openDatabase(),
+) {
+  const database = await databasePromise;
+  const transaction = database.transaction("mappings", "readwrite");
+  const store = transaction.objectStore("mappings");
+  if (mode === "replace") store.clear();
+  const current = mode === "merge" ? await requestResult(store.getAll()) : [];
+  const { upsert, added, updated, conflicts } = planMappings(current, mappings);
+  for (const mapping of upsert) store.put(mapping);
   await transactionDone(transaction);
   return { added, updated, conflicts };
 }

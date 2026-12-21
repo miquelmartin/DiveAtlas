@@ -142,6 +142,7 @@ Every cookie-authenticated mutation requires an exact matching `Origin` and
 | `POST /api/admin/access` | Owner only, `{userId,status:"denied"}`; revoke an admitted user |
 | `GET /api/library` | Approved/owner only: `{backup,revision}` and `ETag` |
 | `PUT /api/library` | Approved/owner only: `{backup}`, exact prior `If-Match`; return `{revision}` and `ETag` |
+| `PATCH /api/library/mappings` | Approved/owner only: `{upsert,remove}` (mapping rows and keys), exact prior `If-Match` and `X-DiveAtlas-Account`; return `{revision}` and `ETag`. The server still reads and conditionally replaces the snapshot blob. |
 | `POST /api/sources/begin` | Approved/owner only, `If-Match`; ensure a private original-file container and return the revision to use for this batch |
 | `PUT /api/sources` | Approved/owner only, `If-Match`, percent-encoded `X-Source-Name`, `application/octet-stream`; retain bytes and return their server-computed SHA-256 |
 | `POST /api/sources/result` | Approved/owner only, `If-Match`, `{sourceHash,filename,status,importVersion}`; update processing metadata on an existing original |
@@ -162,9 +163,10 @@ tenant/object identity, never a request-supplied account selector. A complete
 v1 backup contains `dives`, `profiles`, `mappings`, `imports`, and `settings`.
 The server shares existing backup validation and identity canonicalization,
 checks dependent profiles/import references, source uniqueness and mapping
-keys, then writes one blob atomically. Browser code stages existing
-import/merge/replace/delete operations in an isolated database and commits this
-snapshot; there is no second server implementation of merge/import semantics.
+keys, then writes one blob atomically. Browser code stages dive changes and
+restores in an isolated database. For location edits it resolves CSV conflicts
+in memory, sends just the changed rows or removed keys, and caches the resulting
+mappings separately against the base snapshot revision.
 
 New libraries have revision `"0"`. Subsequent revisions are opaque Azure ETags
 (including their quotes): echo them **exactly**, without adding/removing quotes.

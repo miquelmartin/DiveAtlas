@@ -32,6 +32,71 @@ afterEach(async () => {
 });
 
 describe("cloud-authoritative libraries", () => {
+  it("persists consecutive mapping changes without rewriting the cached base, then replaces them on refresh", async () => {
+    let revision = "r0";
+    const { cloud, cache, fetcher } = client((path, options) => {
+      if (path === "/api/session") return response(account());
+      if (options.method === "PATCH") revision += "x";
+      return response({ backup: empty(), revision });
+    });
+    await cloud.refresh();
+    const profiles = cloud.backup.data.profiles;
+    const fullWrite = vi.spyOn(cache, "write");
+    const edit = { upsert: [mapping], remove: [] };
+    await cloud.changeMappings(() => edit);
+    expect(fetcher).toHaveBeenLastCalledWith("/api/library/mappings", expect.objectContaining({
+      method: "PATCH", body: JSON.stringify(edit),
+      headers: expect.objectContaining({ "If-Match": "r0", "X-CSRF-Token": "csrf", "X-DiveAtlas-Account": "a" }),
+    }));
+    expect((await cache.read()).backup.data.mappings).toEqual([mapping]);
+    await cloud.changeMappings(() => ({ upsert: [], remove: [mapping.key] }));
+    expect(cloud.backup.data.profiles).toBe(profiles);
+    expect(await cache.read()).toMatchObject({ revision: "r0xx", backup: { data: { mappings: [] } } });
+    expect(fullWrite).not.toHaveBeenCalled();
+    await cloud.changeMappings(() => edit);
+    revision = "remote";
+    await cloud.refresh();
+    expect(await cache.read()).toMatchObject({ revision, backup: { data: { mappings: [] } } });
+  });
+
+  it("upgrades an existing bound cache after a 304 and never overlays another revision", async () => {
+    const { cloud, cache, fetcher } = client(path => path === "/api/session" ? response(account())
+      : path === "/api/library" ? response(null, 304) : response({ revision: "edited" }));
+    const db = await cache.connection;
+    const legacy = { user: account().user, backup: empty(), revision: "base" };
+    const tx = db.transaction("cache", "readwrite");
+    tx.objectStore("cache").put({ userId: "a", token: "legacy" }, "binding");
+    tx.objectStore("cache").put(legacy, "library");
+    await cloud.refresh({ fromDevice: true });
+    expect(fetcher.mock.calls.at(-1)[1].headers["If-None-Match"]).toBe("base");
+    await cloud.changeMappings(() => ({ upsert: [mapping], remove: [] }));
+    expect(await cache.read()).toMatchObject({ revision: "edited", backup: { data: { mappings: [mapping] } } });
+    // An older tab only writes the single legacy record.
+    db.transaction("cache", "readwrite").objectStore("cache").put({ ...legacy, revision: "other" }, "library");
+    expect(await cache.read()).toMatchObject({ revision: "other", backup: { data: { mappings: [] } } });
+    await cache.writeMappings("a", "legacy", "other", "updated", [mapping]);
+    expect(await cache.read()).toMatchObject({ revision: "updated", backup: { data: { mappings: [mapping] } } });
+    await expect(cache.writeMappings("a", "legacy", "other", "late", [])).rejects.toThrow("Cached library changed");
+    expect((await cache.read()).revision).toBe("updated");
+  });
+
+  it.each(["stale", "rebound"])("rejects a %s mapping save without changing the displayed or offline library", async failure => {
+    const { cloud, cache, fetcher } = client(async (path, options) => {
+      if (path === "/api/session") return response(account());
+      if (options.method === "GET") return response({ backup: empty(), revision: "r0" });
+      if (failure === "stale") return response({ error: { message: "Stale" } }, 412);
+      await cache.bind("b");
+      return response({ revision: "r1" });
+    });
+    await cloud.refresh();
+    await expect(cloud.changeMappings(() => ({ upsert: [mapping], remove: [] })))
+      .rejects.toThrow(failure === "stale" ? "Another device" : "Account changed");
+    expect(cloud.backup.data.mappings).toEqual([]);
+    expect(cloud.writable).toBe(false);
+    expect((await cache.read())?.revision).toBe(failure === "stale" ? "r0" : undefined);
+    expect(fetcher.mock.calls.filter(([, options]) => options.method === "PATCH")).toHaveLength(1);
+  });
+
   it("stages existing operations and updates cache only after a CSRF-protected revision save", async () => {
     let release;
     const saved = new Promise((resolve) => { release = resolve; });

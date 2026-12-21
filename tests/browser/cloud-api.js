@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { patchMappings } from "../../src/utils.js";
 
 // Chromium's intercepted request omits file-backed XHR bodies. Use a buffer
 // for these mocks; the local HTTP integration test also picks an on-disk file.
@@ -68,11 +69,11 @@ export async function mockCloud(page, {liveChart=false}={}) {
       const { filename, status: result } = request.postDataJSON();
       state.originals.get(filename).status = result;
       payload = { status: result };
-    } else if (path === "/api/library") {
+    } else if (path === "/api/library" || path === "/api/library/mappings") {
       if (!["approved", "owner"].includes(state.session.status)) {
         status = 403;
         payload = { error: { message: "Invitation required" } };
-      } else if (request.method() === "PUT") {
+      } else if (request.method() === "PUT" || request.method() === "PATCH") {
         state.writes += 1;
         if (state.conflict || request.headers()["if-match"] !== state.revision) {
           status = 412;
@@ -81,7 +82,9 @@ export async function mockCloud(page, {liveChart=false}={}) {
           status = 403;
           payload = { error: { message: "Invalid CSRF" } };
         } else {
-          state.backup = request.postDataJSON().backup;
+          if (request.method() === "PATCH") {
+            state.backup.data.mappings = patchMappings(state.backup.data.mappings, request.postDataJSON());
+          } else state.backup = request.postDataJSON().backup;
           if (request.postDataJSON().clearSources) state.originals.clear();
           state.revision = String(Number(state.revision) + 1);
           payload = { revision: state.revision };

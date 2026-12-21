@@ -53,6 +53,15 @@ test("blob CAS protects initial creation and updates, with isolated hashed user 
   assert.equal(names.some((name) => name.includes("alice") || name.includes("bob")), false);
 });
 
+test("a small edit cannot grow the stored snapshot beyond its size limit", async () => {
+  const backup = emptyBackup();
+  const revision = await store.putLibrary("alice", backup, "0");
+  const limit = Buffer.byteLength(JSON.stringify(backup));
+  backup.data.mappings.push({ key: "more" });
+  await assert.rejects(store.putLibrary("alice", backup, revision, false, limit), { status: 413 });
+  assert.equal((await store.getLibrary("alice")).revision, revision);
+});
+
 test("an interrupted full clear is recovered before showing an empty library", async () => {
   const revision = await store.beginArchive("alice", "0");
   await store.archiveOriginal("alice", revision, "unparsed.uddf", Buffer.from("not xml"));

@@ -3,6 +3,7 @@ import {
   hasSourceHash,
   importDiveSource,
   openDatabase,
+  planMappings,
 } from "./db.js";
 import { parseCoordinateCsv, parseUddf } from "./parser.js";
 import { DIVE_IMPORT_VERSION } from "./config.js";
@@ -85,6 +86,44 @@ async function importDiveFile({ sourceHash, text }, filename, database) {
   };
 }
 
+async function enrichCoordinates(parsed) {
+  const { enrichMappingCountry } = await import("./country.js");
+  return parsed.mappings.map(enrichMappingCountry);
+}
+
+function coordinateResult(file, parsed, applied) {
+  const issueCount = parsed.issues.length + applied.conflicts.length;
+  return {
+    type: issueCount ? "warning" : "success",
+    mappingCount: parsed.mappings.length,
+    filename: file.name,
+    message: `${applied.added} mapping(s) added${
+      applied.updated ? `; ${applied.updated} existing mapping(s) updated` : ""
+    }${
+      issueCount ? `; ${issueCount} duplicate, replaced, or invalid row(s) reported` : ""
+    }`,
+    issues: [
+      ...parsed.issues.map((issue) => `Line ${issue.line}: ${issue.message}`),
+      ...applied.conflicts.map((issue) => issue.message),
+    ],
+  };
+}
+
+export async function prepareCoordinates(file, current) {
+  const worker = new ImportWorkerClient();
+  try {
+    const { parsed } = await worker.process(file, "csv");
+    const plan = planMappings(current, await enrichCoordinates(parsed));
+    return { upsert: plan.upsert, remove: [], result: coordinateResult(file, parsed, plan) };
+  } catch (error) {
+    return { upsert: [], remove: [], result: {
+      type: "error", filename: file.name, message: error.message, issues: [],
+    } };
+  } finally {
+    worker.worker?.terminate();
+  }
+}
+
 export async function importSources(
   files,
   {
@@ -116,25 +155,9 @@ export async function importSources(
       if (archivedHash && archivedHash !== processed.sourceHash) throw new Error("Original and parsed file hashes differ");
       if (csv) {
         const mode = mappingMode === "replace" && !replaceApplied ? "replace" : "merge";
-        const { enrichMappingCountry } = await import("./country.js");
-        const mappings = processed.parsed.mappings.map(enrichMappingCountry);
-        const applied = await applyMappings(mappings, mode, databasePromise);
+        const applied = await applyMappings(await enrichCoordinates(processed.parsed), mode, databasePromise);
+        results.push(coordinateResult(file, processed.parsed, applied));
         replaceApplied ||= mode === "replace";
-        const issueCount = processed.parsed.issues.length + applied.conflicts.length;
-        results.push({
-          type: issueCount ? "warning" : "success",
-          mappingCount: mappings.length,
-          filename: file.name,
-          message: `${applied.added} mapping(s) added${
-            applied.updated ? `; ${applied.updated} existing mapping(s) updated` : ""
-          }${
-            issueCount ? `; ${issueCount} duplicate, replaced, or invalid row(s) reported` : ""
-          }`,
-          issues: [
-            ...processed.parsed.issues.map((issue) => `Line ${issue.line}: ${issue.message}`),
-            ...applied.conflicts.map((issue) => issue.message),
-          ],
-        });
       } else {
         const { status, ...result } = await importDiveFile(processed, file.name, databasePromise);
         parseStatus = status;

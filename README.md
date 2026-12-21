@@ -98,7 +98,7 @@ Location,Site,Latitude,Longitude,Confidence,Notes
 
 ## Cloud library, offline viewing, and backups
 
-Dives, profiles, mappings, import history, and settings are saved as a validated versioned snapshot in your private cloud library. Browser imports, removals, and restores reuse the existing versioned IndexedDB logic in isolated temporary storage. A successful revision-checked cloud save updates the last-account cache; failed or stale writes do not change it. A deletion removes metadata, profiles, and dependent import history together. **Clear all data** deletes your cloud library across devices after explicit confirmation.
+Dives, profiles, mappings, import history, and settings are saved as a validated versioned snapshot in your private cloud library. Coordinate CSV imports and location removals send only changed mappings or removed keys, without uploading dive profiles. Unchanged or invalid-only CSVs do not trigger a save. Dive changes and restores use isolated temporary IndexedDB storage. A successful revision-checked cloud save updates the last-account cache; failed or stale writes do not change it. A dive deletion removes metadata, profiles, and dependent import history together. **Clear all data** deletes your cloud library across devices after explicit confirmation.
 
 The map stays covered and makes no tile requests while DiveAtlas verifies access. Sign in with an invited Microsoft account; if you have a token, redeem it in Account. Settings and navigation remain available while the map is locked. The chart opens on the first useful visible depths (or a confirmed view without depth), without waiting for labels or other layers. Panning and zooming do not bring back the opening screen.
 
