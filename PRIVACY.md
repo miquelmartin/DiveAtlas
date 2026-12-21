@@ -30,7 +30,9 @@ Neither map starts or requests provider tiles until access is verified. Offline,
 
 Field Atlas includes a world land overview and reads visited tiles from this device first. On a miss while online, the browser contacts [VersaTiles](https://versatiles.org/) for OpenStreetMap basemap/ocean-mask tiles or [NOAA NCEI](https://www.ncei.noaa.gov/) for numeric depth and elevation tiles. NOAA's dataset lookup contains no coordinates and may run while the app checks whether a tile contains ocean. Numeric requests send standard tile bounding boxes; the centre readout samples locally and does not send an exact point. The providers see the requested area and ordinary network information such as IP addresses. Requests omit credentials and referrers and never include dive records, profiles, filenames or account identifiers.
 
-The crosshair can request the NOAA tile beneath the map centre even when land colouring is off. Land elevation and Highest & lowest can request inland tiles across the view. Highest & lowest selects points on the device without sending their coordinates.
+Land elevation and the centre reading can request inland NOAA tiles across the view. Highest & lowest selects points on the device without sending their coordinates.
+
+Tectonic plates and Volcanoes each load a worldwide public file from DiveAtlas only when enabled. **Earthquakes** contacts the [USGS Earthquake Catalog](https://earthquake.usgs.gov/fdsnws/event/1/) only when enabled. USGS receives your IP address and an outward-rounded map area (tenths of a degree or whole degrees), not a precise point, your chosen colour years or your manual magnitude. Requests omit credentials and referrers and include no dive, account or library data. All three layers use the public map cache. Opening a source link visits the publisher’s website.
 
 Undersea landmarks, if switched on, loads the same worldwide public Gazetteer label file from DiveAtlas for every map view. The browser does not contact the Gazetteer or send it any location, account or logbook information.
 

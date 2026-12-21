@@ -9,7 +9,7 @@ import { numeric, oceanTile, vectorLayer } from "../fixtures/ocean-grid.js";
 const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js", "/src/field-facilities.js"];
 const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-bathymetry.js", "/src/field-cartography.js", "/src/field-facilities.js"];
 const oldWorker = `
-  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v93")
+  self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v94")
     .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
       url === "/index.html" ? '<input id="field-centres" type="checkbox"><input id="field-access" type="checkbox">' : "/* previous shell module */")))))));
   self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
@@ -111,11 +111,11 @@ for (const upgrade of [false, true]) {
           await caches.open("unrelated-cache");
         },coast.entries);
         await page.waitForFunction(() => navigator.serviceWorker.controller);
-        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v93")).keys())
+        expect(await page.evaluate(async () => (await (await caches.open("diveatlas-shell-v94")).keys())
           .map(r => new URL(r.url).pathname).sort())).toEqual([...priorShell].sort());
         legacy = false;
         await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()));
-        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v93"))).toBe(false);
+        await expect.poll(() => page.evaluate(() => caches.has("diveatlas-shell-v94"))).toBe(false);
         expect(await page.evaluate(async () => {
           const { CloudCache } = await import("/src/cloud-cache.js");
           const { publicChartCache } = await import("/src/public-chart-cache.js");
@@ -134,7 +134,8 @@ for (const upgrade of [false, true]) {
       if (!upgrade) expect(requests.some(p => p.startsWith("/chart/"))).toBe(false);
       expect(assets).toContain("/src/public-chart-cache.js");
       expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js",
-        "/src/field-contour-worker.js", "/src/field-chart-tiles.js", "/src/field-regional.js", "/src/field-extrema.js"]));
+        "/src/field-contour-worker.js", "/src/field-chart-tiles.js", "/src/field-regional.js", "/src/field-extrema.js",
+        "/src/field-geology.js", "/src/field-earthquakes.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       await expect(page.locator("#field-access, #field-centres, a[href*='dive-facilities']")).toHaveCount(0);
@@ -145,11 +146,12 @@ for (const upgrade of [false, true]) {
         await expect(page.locator(".field-location-dot")).toHaveCount(0);
         await page.getByRole("button",{name:"Layers",exact:true}).click();
         await page.locator("#field-land").click();
-        for (const name of ["Roads", "Rivers", "Land elevation", "Contour lines", "Ferry routes", "Highest & lowest", "Mountain names"])
+        for (const name of ["Roads", "Rivers", "Contour lines", "Ferry routes", "Highest & lowest", "Mountain names"])
           await expect(page.getByRole("switch", { name, exact: true })).toBeVisible();
         await page.locator("#field-sea").click();
         for (const name of ["Wrecks", "Undersea landmarks"])
           await expect(page.getByRole("switch", { name, exact: true })).toBeVisible();
+        await page.locator("#field-colours").click();
         const fit=page.getByRole("switch",{name:"Fit to view",exact:true});
         await expect(fit).not.toBeChecked();
         await fit.check();

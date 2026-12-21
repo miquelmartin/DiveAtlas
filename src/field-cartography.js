@@ -11,6 +11,7 @@ import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
+import { geologyLayers } from "./field-geology.js";
 import { ferryLayer, mountainLayer, mountainTiles, summitLabels } from "./field-regional.js";
 import { near } from "./field-chart-tiles.js";
 import { extremeMarkers } from "./field-extrema.js";
@@ -373,17 +374,10 @@ function installBase(map, scheme) {
     ["get", "kind"],
     ["literal", ["motorway", "trunk", "primary", "secondary"]],
   ];
-  const terrain = document.getElementById("field-terrain");
-  const roadColours = () => terrain.checked
-    ? ["case", major, "#775858", "#9d7867"]
-    : ["case", major, "#bead8a", "#d6c6a9"];
   osm("roads", "streets", "line", {
-    "line-color": roadColours(),
+    "line-color": ["case", major, "#775858", "#9d7867"],
     "line-width": ["case", major, 1.65, 0.65],
   });
-  const updateRoads = () => map.setPaintProperty("osm-roads", "line-color", roadColours());
-  terrain.addEventListener("change", updateRoads);
-  map.once("remove", () => terrain.removeEventListener("change", updateRoads));
   // Place labels take collision priority over both regional and local summits.
   map.addLayer({
     ...summitLabels(labelFont, placeLabel()),
@@ -518,6 +512,13 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     wreckDivesFailed = value;
     updateStatus();
   });
+  const geologyWarnings = new Map();
+  const updateGeology = geologyLayers(map, labelFont, detailReady, (id, message) => {
+    if (geologyWarnings.get(id) === (message || undefined)) return;
+    if (message) geologyWarnings.set(id,message);
+    else geologyWarnings.delete(id);
+    updateStatus();
+  });
   let landmarksFailed = false, landmarkKey, depthLabels = "";
   async function labelLandmarkDepths() {
     if (!landmarks?.checked || lost || landmarksFailed || !oceanVisible || map.isMoving()) return;
@@ -589,6 +590,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
     if (ferriesFailed) warnings.push("Some ferry routes unavailable · switch off and on to retry");
     if (mountainsFailed) warnings.push("Some mountain names unavailable · switch off and on to retry");
+    warnings.push(...geologyWarnings.values());
     if (extremaFailed) warnings.push("Some summit records unavailable · switch Highest & lowest off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
@@ -598,12 +600,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
         && tileVisible(map, tile))
     )
       warnings.push("Detailed basemap tiles unavailable");
-    if (
-      oceanVisible &&
-      relativeFailed
-    )
-      warnings.push(band.terrain || document.getElementById("field-extrema").checked
-        ? "Some depth or elevation tiles unavailable" : "Some bathymetry tiles unavailable");
+    if (oceanVisible && relativeFailed) warnings.push("Some depth or elevation tiles unavailable");
     if (!lost && oceanVisible && readoutAt === "unavailable") warnings.push(readout);
     if (Math.abs(lat) > 84) warnings.push("Mercator chart ends at 85.05° N/S");
     const message = warnings.join(" · ");
@@ -624,7 +621,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     for (const [id, control] of overlays)
       map.setLayoutProperty(id, "visibility", detailVisible && control.checked ? "visible" : "none");
   }
-  const baseControls = new Set([...overlays.values(), document.getElementById("field-terrain")]);
+  const baseControls = new Set(overlays.values());
   for (const control of baseControls) control.addEventListener("change", updateBasemap);
   function clearGrid() {
     grid.textContent = "";
@@ -704,6 +701,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   function update(keepPanReading = false) {
     if (!ready || lost) return;
     updateWreckDives();
+    updateGeology();
     updateFerries();
     updateMountains();
     const showOcean = !deferDetail;
@@ -782,6 +780,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
     updateWreckDives();
+    updateGeology();
     updateFerries();
     updateMountains();
     panning = false;

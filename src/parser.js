@@ -156,7 +156,7 @@ export function parseUddf(xmlText, sourceName = "UDDF file") {
   });
 }
 
-function parseCsvRows(csvText) {
+export function parseCsvRows(csvText) {
   const rows = [];
   let row = [];
   let field = "";

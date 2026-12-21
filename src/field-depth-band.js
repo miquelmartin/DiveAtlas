@@ -120,27 +120,25 @@ function colourScale(id, title, names, subject, repaint, signal) {
 
 export function depthBand(repaint) {
   const events = new AbortController(), { signal } = events;
-  const terrain = by("terrain"), sea = by("sea-colours"), ground = by("land-colours"), contours = by("contours");
+  const sea = by("sea-colours"), ground = by("land-colours"), contours = by("contours");
   const depth = colourScale("depth", "Depth colours", ["Shallow","Deep"], "depths", repaint, signal);
   const land = colourScale("terrain", "Land colours", ["Low land","High land"], "elevations", repaint, signal);
   const shared = colourScale("shared", "Land & sea", ["Lower shared","Upper shared"], "samples", repaint, signal);
-  const joined = () => terrain.checked && (sea.checked || ground.checked);
+  const joined = () => sea.checked || ground.checked;
   function update() {
-    by("terrain-options").hidden = !terrain.checked;
     depth.enable(!joined());
-    land.enable(terrain.checked && !joined());
+    land.enable(!joined());
     shared.enable(joined());
   }
   update();
-  for (const input of [terrain, sea, ground]) input.addEventListener("change", () => { update(); repaint(); }, {signal});
+  for (const input of [sea, ground]) input.addEventListener("change", () => { update(); repaint(); }, {signal});
   contours.addEventListener("change", repaint, {signal});
   return {
     get range() { return joined() ? shared.range : depth.range; },
     get following() { return depth.fitting || shared.fitting; },
     get contours() { return contours.checked; },
-    get terrain() { return terrain.checked; },
     get shared() { return joined(); },
-    get sharedLand() { return terrain.checked && ground.checked; },
+    get sharedLand() { return ground.checked; },
     get fittingLand() { return land.fitting || shared.fitting; },
     get landRange() { return land.range; },
     get linearLand() { return land.linear; },

@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { FERRY_EDITION, MOUNTAIN_EDITION, WRECK_EDITION } from "../src/config.js";
+import { FERRY_EDITION, GEOLOGY_EDITION, MOUNTAIN_EDITION, WRECK_EDITION } from "../src/config.js";
 
 const output = resolve("dist-functions");
 await mkdir(output, { recursive: false });
@@ -20,6 +20,7 @@ for (const name of [
   "index.html", "styles.css", "field-atlas.css", "sw.js", "manifest.webmanifest", "PRIVACY.md", "src",
   "chart/world-land.json", "chart/undersea-landmarks.json", `chart/wreck-dives/${WRECK_EDITION}`,
   `chart/ferry-routes/${FERRY_EDITION}`, `chart/mountain-names/${MOUNTAIN_EDITION}`,
+  `chart/geology/${GEOLOGY_EDITION}`,
   "chart/README.md", "chart/BATHYMETRY.md", "vendor", "icons", "images", "samples",
 ]) {
   await cp(name, resolve(output, "public", name), { recursive: true });

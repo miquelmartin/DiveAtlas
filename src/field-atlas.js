@@ -660,8 +660,8 @@ export function createFieldAtlas(navigate) {
       },
     };
   }
-  for (const id of ["terrain", "contours", "extrema", "mountains", "rivers", "ferries", "landmarks", "wreck-dives"]) {
-    const control = by(id), preference = layerPreference(id, control.defaultChecked);
+  for (const id of ["roads", "contours", "extrema", "mountains", "rivers", "ferries", "landmarks", "wreck-dives", "plates", "volcanoes", "earthquakes"]) {
+    const control = by(id), preference = layerPreference(id === "roads" ? "terrain-roads" : id, control.defaultChecked);
     control.checked = preference.enabled;
     control.addEventListener("change", () => { preference.enabled = control.checked; });
   }
@@ -676,20 +676,15 @@ export function createFieldAtlas(navigate) {
       landPreference.enabled = landColours.checked;
     });
   }
-  const roads = by("roads"), baseRoads = layerPreference("roads", true), terrainRoads = layerPreference("terrain-roads");
-  const roadPreference = () => by("terrain").checked ? terrainRoads : baseRoads;
-  const showRoadPreference = () => { roads.checked = roadPreference().enabled; };
-  showRoadPreference();
-  by("terrain").addEventListener("change", showRoadPreference);
-  roads.addEventListener("change", () => { roadPreference().enabled = roads.checked; });
   const tray = by("layer-tray"), layerGroups = options.querySelectorAll(".field-groups button");
   function showGroup(button) {
-    for (const group of layerGroups) group.setAttribute("aria-expanded", String(group === button));
+    for (const group of layerGroups) {
+      group.setAttribute("aria-expanded", String(group === button));
+      document.getElementById(`${group.id}-options`).hidden = group !== button;
+    }
     tray.hidden = !button;
     if (!button) return;
     tray.setAttribute("aria-labelledby", button.id);
-    by("land-options").hidden = button !== by("land");
-    by("sea-options").hidden = button !== by("sea");
     tray.scrollTop = 0;
   }
   for (const group of layerGroups) {
