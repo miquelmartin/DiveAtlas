@@ -21,7 +21,7 @@ for (const name of [
   "chart/world-land.json", "chart/undersea-landmarks.json", `chart/wreck-dives/${WRECK_EDITION}`,
   `chart/ferry-routes/${FERRY_EDITION}`, `chart/mountain-names/${MOUNTAIN_EDITION}`,
   `chart/geology/${GEOLOGY_EDITION}`,
-  "chart/README.md", "chart/BATHYMETRY.md", "vendor", "icons", "images", "samples",
+  "chart/README.md", "chart/BATHYMETRY.md", "vendor", "icons", "samples",
 ]) {
   await cp(name, resolve(output, "public", name), { recursive: true });
 }

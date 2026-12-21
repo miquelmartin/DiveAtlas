@@ -7,7 +7,7 @@ describe("browser coverage for the tested merge diff", () => {
   it("only narrows a PR with both expected merge parents, never a release or manual run", () => {
     const env = { GITHUB_EVENT_NAME: "pull_request", PR_BASE: "base", PR_HEAD: "head" };
     const git = command => command === "log" ? "base head\n" : modified("src/statistics-chart.js");
-    expect(selectScope(env, git)).toBe("tests/browser/import-ui.spec.js");
+    expect(selectScope(env, git)).toBe("tests/browser/field-atlas.spec.js tests/browser/import-ui.spec.js");
     for (const change of [{ PR_BASE: "old" }, { GITHUB_EVENT_NAME: "push" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }]) {
       expect(selectScope({ ...env, ...change }, git)).toBe("full");
     }

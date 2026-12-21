@@ -2340,10 +2340,8 @@ test("My location takes one fix per tap, anchors a single dot and leaves Fit ind
   expect(await offset([-16, 27])).toBeLessThan(1);
   await page.getByRole("button", { name: "Fit mapped dives" }).click();
   expect(await camera(page)).toEqual(startup);
-  await page.locator("#field-settings").click();
-  await page.locator("#field-go-view").click();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
   await expect(dot).toHaveCount(0);
-  await page.locator(".return-atlas").click();
   await expect(centre).toBeHidden();
 });
 
@@ -2371,9 +2369,7 @@ test("My location reports denial, timeout and unavailable fixes without moving o
   }
   await locate.click();
   await expect(locate).toHaveAttribute("aria-busy", "true");
-  await page.locator("#field-settings").click();
-  await page.locator("#field-go-view").click();
-  await page.locator(".return-atlas").click();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
   await page.evaluate(() => fixes.shift().success({ coords: { latitude: 28, longitude: -15 } }));
   await expect(status).toBeEmpty();
   await expect(page.locator(".field-location-dot")).toHaveCount(0);
@@ -2529,7 +2525,7 @@ test("a missing Genoa tile, its contours and the centre sounding recover without
   expect([...requests].filter(([url,count]) => url !== target && count !== 1)).toEqual([]);
 });
 
-test("phone tile status tracks basemap cancellation, leaving the atlas and a failed tile without motion", async ({ page }) => {
+test("phone tile status tracks basemap cancellation and a failed tile without motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const release = await holdTile(page, 8);
   await open(page, 390, 785, [], []);
@@ -2543,11 +2539,6 @@ test("phone tile status tracks basemap cancellation, leaving the atlas and a fai
     await jump(page, 1);
     await expect(status).toBeEmpty();
     await jump(page, 8.6);
-    await expect(status).toHaveText("Loading map tiles");
-    await page.locator("#field-settings").click();
-    await page.locator("#field-go-view").click();
-    await expect(status).toBeEmpty();
-    await page.locator(".return-atlas").click();
     await expect(status).toHaveText("Loading map tiles");
   } finally { release("fail"); }
   await expect(page.locator("#field-chart-warning")).toContainText("basemap tiles unavailable", { timeout:15000 });
@@ -2978,6 +2969,119 @@ test("desktop Field Atlas compares actual records and keeps map, left picker and
   );
 });
 
+for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 844]]) {
+  test.describe(`logbook on ${device}`, () => {
+    test.use({ hasTouch: device === "phone", timezoneId: "UTC" });
+    test("filters sites, inspects unmapped dives and drills into library charts", async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      await mockChartSources(page);
+      await page.route("**/ImageServer/exportImage?*", r => r.fulfill({
+        contentType: "application/octet-stream", body: Buffer.from(numeric(-75)),
+      }));
+      const api = await mockCloud(page);
+      fixture(api, [
+        ["Blue Arch", -13.96, 28.7], ["North Wall", -16.74, 28.04],
+        ["The Caves", -8.35, 37.07], ["Twin Peaks", -16.85, 32.63],
+      ], [0, 1, 2, 0, 3, 1, 2, 2, 0, 3, 1, -1]);
+      const { dives, mappings } = api.backup.data;
+      mappings.forEach((m, i) => { m.country = ["Spain", "Spain", "Portugal", "Portugal"][i]; });
+      dives.forEach((d, i) => Object.assign(d, {
+        dateTime: `2025-0${6 - Math.floor(i / 2)}-${i % 2 ? "10" : "20"}T10:12:45Z`,
+        location: ["Fuerteventura", "Tenerife", "Algarve", "Madeira"][Number(d.mappingKey.at(-1))],
+        region: "North Atlantic", decoDive: i % 3 === 0, maxCns: 10 + i, maxGf99: 60 + i,
+        computer: { manufacturer: "Example", model: "Ocean One" },
+        decompression: { model: "ZHL-16C", gfLow: 35, gfHigh: 85 },
+      }));
+      Object.assign(dives.at(-1), { location: "Remote Island, East", site: "Blue Arch" });
+      await page.goto("/");
+      await expect(page.locator("#field-gate")).toBeHidden({ timeout: 15000 });
+      await page.locator("#field-find").click();
+      const rows = page.locator(".field-row"), panel = page.locator("#field-detail");
+      await expect(rows).toHaveCount(12);
+      await expect(rows.last()).toContainText("Remote Island, East · Not mapped");
+      await page.locator("#field-filter-toggle").click();
+      await page.locator("#field-in-view").check();
+      await expect(rows).toHaveCount(11);
+      await page.locator("#field-in-view").uncheck();
+      await page.locator("#field-sort").selectOption("country");
+      await expect(rows.first()).toContainText("Not mapped");
+      await page.locator("#field-direction").selectOption("desc");
+      await expect(rows.first()).toContainText("Spain");
+      await page.locator("#field-min-depth").fill("29");
+      await page.locator("#field-min-duration").fill("50");
+      await page.locator("#field-from").fill("2025-05-01");
+      await page.locator("#field-to").fill("2025-05-20");
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText("#125");
+      await expect(page.locator("#field-count")).toHaveText("1 dive in view");
+      await page.locator("#field-reset").click();
+      await page.locator("#field-filter-toggle").click();
+      await page.locator("#field-query").fill("Remote Island");
+      await rows.locator("input").check();
+      await page.locator("#field-open-detail").click();
+      await expect(panel.locator("h1")).toHaveText("Blue Arch");
+      await expect(panel).toContainText("10:12:45");
+      await expect(panel).toContainText("No recorded profile samples");
+      for (const value of ["Remote Island, East", "Blue Arch", "Not mapped", "Example Ocean One", "No-decompression", "ZHL-16C", "35 / 85", "71%", "21%"])
+        await expect(panel.locator(".field-facts")).toContainText(value);
+      await page.keyboard.press("Escape");
+      await page.locator("#field-clear").click();
+      await page.locator("#field-query").fill("");
+      await page.locator("#field-stats").click();
+      await expect(panel.locator(".selection-stats section")).toHaveCount(9);
+      const month = panel.locator(".monthly-histogram .histogram-hit-area").last();
+      await month.focus();
+      await expect(panel.locator(".monthly-histogram output")).toHaveText("2025-06 · All dives: 2 · Selected dives: 0");
+      await month.press("Enter");
+      await expect(panel.locator("tbody tr")).toHaveCount(2);
+      await expect(panel.locator("tbody")).toContainText("Fuerteventura");
+      if (device === "desktop") {
+        const picker = await page.locator("#field-picker").boundingBox();
+        const right = (await panel.boundingBox()).x;
+        await expect(page.locator(".field-pin.picked")).toHaveCount(2);
+        for (const pin of await page.locator(".field-pin.picked").all()) {
+          const rect = await pin.boundingBox();
+          expect(rect.x).toBeGreaterThan(picker.x + picker.width);
+          expect(rect.x + rect.width).toBeLessThan(right);
+        }
+      }
+      const profile = panel.locator(".field-profile svg");
+      if (device === "phone") await profile.tap();
+      else await profile.hover();
+      await expect(panel.locator(".chart-tooltip")).toBeVisible();
+      await expect(panel.locator(".chart-tooltip")).toHaveText(/Dive 12[78] · (Tenerife|Fuerteventura) · .+ · .+ m · .+ min/);
+      await profile.press("ArrowRight");
+      await expect(panel.locator(".chart-tooltip")).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`profiles-${device}.png`) });
+      await panel.getByRole("button", { name: /Library statistics/ }).click();
+      await expect(panel.locator(".scatter-point-selected")).toHaveCount(2);
+      await expect(panel.locator(".library-totals dd")).toHaveText(["390.0 m", "55.0 m", "10.6 hours", "1.6 hours"]);
+      await expect(panel.locator(".donut-legend")).toContainText("Decompression 4 (1 selected)");
+      await page.screenshot({ path: info.outputPath(`statistics-${device}.png`) });
+      await panel.locator(".donut-segment.donut-decompression").press("Space");
+      await expect(panel.locator(".field-profile polygon")).toHaveCount(1);
+      await panel.getByRole("button", { name: "Overlay individual profiles" }).click();
+      await expect(panel.locator(".field-profile polyline")).toHaveCount(4);
+      await panel.getByRole("button", { name: /Library statistics/ }).click();
+      const point = panel.locator(".scatter-hit-area").first();
+      await point.focus();
+      await expect(panel.locator(".scatter-tooltip")).toContainText("Dive 128 · Fuerteventura · Blue Arch");
+      await point.press("Enter");
+      await expect(panel.locator(".field-facts")).toContainText("Spain");
+      await expect(panel.locator(".field-facts")).toContainText("Decompression");
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.mouse.click(1, 1);
+      await page.screenshot({ path: info.outputPath(`facts-${device}.png`) });
+      await panel.getByRole("button", { name: /Library statistics/ }).click();
+      await panel.locator(".distribution-chart").first().getByRole("button").last().click();
+      await expect(panel).toContainText("Remote Island, East");
+      await page.keyboard.press("Escape");
+      await expect(rows.locator("input:checked")).toHaveCount(2);
+      await expect(rows.last().locator("input")).toBeChecked();
+    });
+  });
+}
+
 for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
   test.describe(`comparison table on ${device}`, () => {
     test.use({ hasTouch: device === "phone" });
@@ -3163,13 +3267,11 @@ test.describe("borderless focus", () => {
     expect(systemFocus.outline).toBe("none");
   });
 
-  test("dark dashboard search, menu and Leaflet map have keyboard cues without rings", async ({ page }) => {
+  test("search and statistics have keyboard cues without rings in dark system mode", async ({ page }) => {
     await page.emulateMedia({colorScheme:"dark"});
-    await page.route(/https:\/\/(?:server\.arcgisonline|[^/]*tile\.openstreetmap|tiles\.openseamap)\.org\/|https:\/\/server\.arcgisonline\.com\//, route => route.abort());
     await open(page, 1000, 750);
-    await page.locator("#field-settings").click();
-    await page.locator("#field-go-view").click();
-    const search = page.locator("#view-search"), menu = page.locator("#app-menu-button");
+    await page.locator("#field-find").click();
+    const search = page.locator("#field-query");
     await expect(search).toBeFocused();
     await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
     const plain = await paint(search);
@@ -3178,19 +3280,7 @@ test.describe("borderless focus", () => {
     await expect(search).toBeFocused();
     expect((await paint(search)).fill).not.toBe(plain.fill);
     expect(await paint(search)).toMatchObject({ outline:"none", border:plain.border, shadow:plain.shadow });
-    await menu.focus();
-    await menu.press("Enter");
-    await expect(menu).toHaveAttribute("aria-expanded","true");
-    await expect(menu).toHaveCSS("outline-style","none");
-    await menu.press("Enter");
-    await page.locator("#map").focus();
-    expect(await page.locator("#map").evaluate(el => getComputedStyle(el,"::after").content)).toContain("Map keyboard focus");
-    const zoom = page.locator(".leaflet-control-zoom-in");
-    await zoom.focus();
-    await expect(zoom).toHaveCSS("outline-style","none");
-    await expect(zoom).toHaveCSS("text-decoration-line","underline");
-    await page.locator("#select-list-dives").click();
-    await page.keyboard.press("Tab");
+    await page.locator("#field-stats").press("Enter");
     const point = page.locator(".scatter-hit-area").first();
     await point.focus();
     await expect(point).toHaveCSS("outline-style", "none");

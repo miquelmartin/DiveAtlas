@@ -1,10 +1,6 @@
 .field-home {
   overflow: hidden;
 }
-.field-home > .app-header,
-.field-home > .account-panel {
-  display: none;
-}
 .field-home #workspace {
   position: fixed;
   inset: 0;
@@ -844,8 +840,31 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   padding: 9px 10px 0;
   display: flex;
   flex-direction: column;
+  overflow: auto;
   z-index: 3;
 }
+#field-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 0;
+  color: var(--muted);
+  font-size: 11px;
+  border-block: 1px solid var(--rule);
+}
+#field-options :is(input:not([type=checkbox]), select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  padding: 2px;
+  font-size: 12px;
+}
+#field-options label:has(input[type=checkbox]) { display: flex; align-items: center; }
+#field-filters { flex: none; }
 #field-picker h2 {
   font-size: 18px;
   letter-spacing: -0.4px;
@@ -875,6 +894,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 #field-rows {
   overflow: auto;
+  min-height: min(80px, 20vh);
   max-height: min(34vh, 330px);
 }
 .field-row {
@@ -885,6 +905,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   border-top: 1px solid var(--rule);
   font-size: 12px;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .field-row input {
   appearance: none;
@@ -956,6 +977,14 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   max-height: calc(100% - 140px);
   padding: 18px 20px;
   overflow: auto;
+  overflow-wrap: anywhere;
+  z-index: 2;
+  scroll-padding-top: 52px;
+}
+#field-detail header {
+  position: sticky;
+  top: -18px;
+  background: var(--paper);
   z-index: 2;
 }
 #field-detail header span {
@@ -1016,8 +1045,66 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 .field-facts strong {
   display: block;
-  font-size: 17px;
+  font-size: 14px;
 }
+#field-detail tbody th button { font-weight: 400; overflow-wrap: anywhere; }
+#field-detail tbody th strong { text-decoration: underline; }
+.field-profile, .histogram-chart, .scatter-chart { position: relative; }
+.chart-tooltip, .histogram-tooltip, .scatter-tooltip {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  width: max-content;
+  max-width: calc(100% - 8px);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--muted);
+  font-size: 12px;
+  padding: 4px 6px;
+  box-shadow: 0 2px 6px #102e3022;
+}
+.chart-tooltip { left: 4px; }
+.histogram-tooltip { top: 20px; transform: translateX(-50%); }
+.scatter-tooltip { transform: translate(-50%, -100%); }
+.field-stat-key { display: flex; gap: 16px; }
+.field-stat-key span::before, .donut-key {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  background: var(--field-accent);
+}
+.field-stat-key span:first-child::before { background: #b22c74; }
+.selection-stats section { margin-top: 12px; }
+.selection-stats h3 { font-size: 13px; color: var(--ink); }
+.library-totals, .total-metric dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.total-metric dl { margin: 4px 0 0; grid-template-columns: 1fr; font-size: 12px; }
+.total-metric dt { color: var(--muted); }
+.total-metric dd { font-weight: bold; margin: 0; }
+.histogram-bar-all, .scatter-point-all { fill: var(--field-accent); }
+.histogram-bar-selected, .scatter-point-selected { fill: #b22c74; pointer-events: none; }
+.histogram-hit-area, .scatter-hit-area { fill: transparent; cursor: pointer; }
+.histogram-hit-area[aria-hidden] { cursor: default; }
+.selection-axis { stroke: var(--muted); }
+#field-detail .selection-stats svg text { font-size: 16px; pointer-events: none; }
+.dive-type-summary { display: grid; grid-template-columns: 92px 1fr; align-items: center; }
+.dive-type-summary h3 { grid-column: 1 / -1; }
+.donut-background, .donut-segment, .donut-selection-segment { fill: none; stroke-width: 12; }
+.donut-background { stroke: var(--rule); }
+.donut-segment { cursor: pointer; stroke: var(--category); }
+.donut-selection-segment { stroke: #b22c74; pointer-events: none; }
+.donut-decompression { --category: #5b5794; }
+.donut-no-decompression { --category: var(--field-accent); }
+.donut-unknown { --category: #ad8547; }
+.donut-key { background: var(--category); }
+.donut-legend { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+#field-detail .donut-legend button { font-size: 12px; text-align: left; overflow-wrap: anywhere; }
+#field-detail .selection-stats svg .donut-label { font-size: 10px; }
 #field-detail table {
   border-collapse: collapse;
   table-layout: fixed;
@@ -1301,6 +1388,8 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   #field-detail h1 {
     font-size: 28px;
   }
+  #field-picker .field-link, #field-detail .field-link { font-size: 13px; min-height: 36px; }
+  #field-options :is(input:not([type=checkbox]), select), #field-query { font-size: 16px; }
   #field-rows {
     flex: 1;
     max-height: none;

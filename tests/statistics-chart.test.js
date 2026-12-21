@@ -158,7 +158,7 @@ describe("selected dive statistics", () => {
       })),
     ).toEqual([
       { text: "50.0 m", y: 119 },
-      { text: "0 m", y: 9 },
+      { text: "0 m", y: 13 },
     ]);
     const deepestPoint = [...container.querySelectorAll(".scatter-point-all")].find(
       (point) => Number(point.getAttribute("cy")) === 116,
@@ -188,8 +188,7 @@ describe("selected dive statistics", () => {
     expect(tooltip.textContent).toContain("All dives:");
     expect(tooltip.textContent).toContain("Selected dives:");
     firstDepthBin.dispatchEvent(new MouseEvent("click"));
-    expect(selectionEvents.at(-1).dives).toEqual([]);
-    expect(selectionEvents.at(-1).options).toBeUndefined();
+    expect(selectionEvents).toEqual([]);
     const populatedDepthBin = [...container.querySelectorAll(".distribution-chart .histogram-hit-area")]
       .find((bin) => bin.getAttribute("aria-label").includes("All dives: 1"));
     populatedDepthBin.dispatchEvent(new MouseEvent("click"));

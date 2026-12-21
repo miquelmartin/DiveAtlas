@@ -70,9 +70,10 @@ describe("GitHub Pages and offline shell", () => {
     expect(html).toContain("--cp-accent: #087ea4");
     expect(html).toContain("--cp-bg: #eef7fb");
     expect(html.match(/connect-src [^;]+/)[0]).not.toContain("goatcounter");
-    expect(html).toContain("https://*.tile.openstreetmap.org");
-    expect(html).toContain("https://server.arcgisonline.com");
-    expect(html).toContain("https://tiles.openseamap.org");
+    expect(html.match(/connect-src [^;]+/)[0]).toContain("https://server.arcgisonline.com");
+    expect(html.match(/img-src [^;]+/)[0]).not.toContain("server.arcgisonline.com");
+    expect(html).not.toMatch(/tile\.openstreetmap|tiles\.openseamap/);
+    expect(html).toContain("https://tiles.versatiles.org");
     expect(html).toContain("script-src 'self';");
     expect(html.match(/img-src [^;]+/)[0]).toContain("https://miquelmartin.goatcounter.com/count");
     const app = await readFile(rootFile("src/app.js"), "utf8");
@@ -98,9 +99,9 @@ describe("GitHub Pages and offline shell", () => {
     expect(readme).not.toContain("DiveAtlas has no analytics");
   });
 
-  it("keeps data maintenance and compact dashboard hierarchy explicit", async () => {
+  it("keeps maintenance in the single Field Atlas workspace", async () => {
     const html = await readFile(rootFile("index.html"), "utf8");
-    const styles = await readFile(rootFile("styles.css"), "utf8");
+    expect(html).not.toMatch(/view-workspace|field-go-view|leaflet|welcome-dashboard/i);
     expect(html).not.toMatch(/id="(?:settings|data)-workspace"|data-workspace="(?:settings|data)"/);
     expect(html).toContain('id="field-upload-dialog"');
     expect(html).toContain('id="field-locations-dialog"');
@@ -108,11 +109,5 @@ describe("GitHub Pages and offline shell", () => {
     expect(html).toContain('id="clear-all-data" class="danger"');
     expect(html).not.toContain('id="clear-all-data" class="danger danger-filled"');
     expect(html).toContain("Your private dive library is stored in Azure");
-    expect(styles).toContain("min-height: var(--cp-control-compact)");
-    expect(styles).toContain("background: var(--cp-selection-soft)");
-    expect(styles).toContain("scrollbar-color: var(--cp-scrollbar-thumb)");
-    expect(styles).toContain(".profile-pane::-webkit-scrollbar-thumb");
-    expect(styles).not.toContain("opacity: 0.42");
-    expect(styles).not.toContain("filter: grayscale");
   });
 });

@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 const specs = ["cache-startup", "cloud-library", "field-atlas", "import-ui", "settings-import", "shell-upgrade", "wreck-dives"];
 const groups = [
-  [/^(src\/(statistics-chart|profile-chart)\.js|tests\/statistics-chart\.test\.js)$/, ["import-ui"]],
+  [/^(src\/(statistics-chart|field-profile)\.js|tests\/statistics-chart\.test\.js)$/, ["import-ui", "field-atlas"]],
   [/^(src\/(import-worker|importer|parser|country)\.js|tests\/(parser|importer)\.test\.js)$/, ["import-ui", "settings-import", "cloud-library"]],
   [/^(src\/field-wreck-dives\.js|chart\/wreck-dives\/.+|tests\/wreck-dives\.test\.js)$/, ["wreck-dives", "field-atlas", "shell-upgrade"]],
   [/^(src\/field-(contours|contour-worker|hillshade|depth-band|depth-layer)\.js|tests\/field-(contours|hillshade)\.test\.js|chart\/undersea-landmarks\.json)$/, ["field-atlas", "shell-upgrade"]],

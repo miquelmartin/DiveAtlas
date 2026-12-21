@@ -29,10 +29,80 @@ function depthAt(samples, t) {
     : p.depth + ((q.depth - p.depth) * (t - p.time)) / (q.time - p.time);
 }
 
-export function drawFieldProfile(parent, dives, profiles) {
+function inspectProfile(parent, graph, series, x, y, maxTime) {
+  const point = svg("circle", { r: 4, fill: "var(--field-accent)", stroke: "white", hidden: "" }, graph);
+  const tooltip = document.createElement("output");
+  tooltip.className = "chart-tooltip";
+  tooltip.hidden = true;
+  parent.append(tooltip);
+  let line = 0, index = 0;
+  function show() {
+    const { dive, points } = series[line], sample = points[index];
+    point.setAttribute("cx", x(sample.time));
+    point.setAttribute("cy", y(sample.depth));
+    point.removeAttribute("hidden");
+    tooltip.textContent = `Dive ${dive.number ?? "—"} · ${dive.location || "Unknown location"} · ${dive.site || "Unknown site"} · ${sample.depth.toFixed(1)} m · ${(sample.time / 60).toFixed(1)} min`;
+    tooltip.hidden = false;
+    tooltip.style.top = y(sample.depth) > 85 ? "0" : `${graph.clientHeight - tooltip.offsetHeight}px`;
+  }
+  function hide() {
+    point.setAttribute("hidden", "");
+    tooltip.hidden = true;
+  }
+  function inspect(event) {
+    const rect = graph.getBoundingClientRect();
+    const px = (event.clientX - rect.left) * 420 / rect.width;
+    const py = (event.clientY - rect.top) * 192 / rect.height;
+    const time = (px - 30) * maxTime / 376;
+    let best = Infinity;
+    series.forEach(({ points }, i) => {
+      let lo = 0, hi = points.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (points[mid].time < time) lo = mid + 1;
+        else hi = mid;
+      }
+      // A sample farther away in time may still be closer in screen space.
+      for (const step of [-1, 1]) {
+        for (let j = step < 0 ? lo - 1 : lo; points[j]; j += step) {
+          const dx2 = (x(points[j].time) - px) ** 2;
+          if (dx2 > best) break;
+          const distance = dx2 + (y(points[j].depth) - py) ** 2;
+          if (distance < best) {
+            best = distance;
+            line = i;
+            index = j;
+          }
+        }
+      }
+    });
+    show();
+  }
+  graph.setAttribute("tabindex", "0");
+  graph.setAttribute("aria-description", "Left and right step through samples. Up and down change dives.");
+  graph.addEventListener("focus", show);
+  graph.addEventListener("blur", hide);
+  graph.addEventListener("keydown", event => {
+    if (!event.key.startsWith("Arrow")) return;
+    event.preventDefault();
+    if (event.key === "ArrowUp") line = Math.max(0, line - 1);
+    if (event.key === "ArrowDown") line = Math.min(series.length - 1, line + 1);
+    if (event.key === "ArrowLeft") index--;
+    if (event.key === "ArrowRight") index++;
+    index = Math.max(0, Math.min(index, series[line].points.length - 1));
+    show();
+  });
+  graph.addEventListener("pointermove", inspect);
+  graph.addEventListener("pointerdown", inspect);
+  graph.addEventListener("pointerleave", event => {
+    if (event.pointerType !== "touch") hide();
+  });
+}
+
+export function drawFieldProfile(parent, dives, profiles, overlay = false) {
   const series = dives
     .map((d) => ({
-      name: d.site || d.location || "Unnamed dive",
+      dive: d,
       points: (profiles.get(d.id) || [])
         .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.depth))
         .sort((a, b) => a.time - b.time),
@@ -88,9 +158,20 @@ export function drawFieldProfile(parent, dives, profiles) {
     graph,
     "Elapsed time (min)",
   );
-  if (dives.length <= 3) {
-    series.forEach(({ points, name }, i) => {
-      const { color, dash, legend } = seriesStyles[i];
+  if (dives.length > 3) {
+    const toggle = document.createElement("button");
+    toggle.className = "field-link";
+    toggle.textContent = overlay ? "Show range and median" : "Overlay individual profiles";
+    toggle.onclick = () => {
+      parent.replaceChildren();
+      drawFieldProfile(parent, dives, profiles, !overlay);
+      parent.querySelector("button").focus();
+    };
+    parent.append(toggle);
+  }
+  if (dives.length <= 3 || overlay) {
+    series.forEach(({ points, dive }, i) => {
+      const { color, dash, legend } = seriesStyles[i % seriesStyles.length];
       const pointsText = points.map((p) => xy(p.time, p.depth)).join(" ");
       if (points.length === 1)
         svg(
@@ -115,13 +196,15 @@ export function drawFieldProfile(parent, dives, profiles) {
           },
           graph,
         );
+      if (overlay) return;
       const label = document.createElement("span");
       label.className = "field-series";
       label.style.setProperty("--series", color);
       label.style.setProperty("--series-style", legend);
-      label.textContent = name;
+      label.textContent = dive.site || dive.location || "Unnamed dive";
       parent.append(label);
     });
+    inspectProfile(parent, graph, series, x, y, maxTime);
   } else {
     // Include each start/end so even short profiles are represented in the band.
     const times = new Set(

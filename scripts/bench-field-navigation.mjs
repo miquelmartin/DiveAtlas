@@ -379,7 +379,6 @@ try {
         cartography: find("/src/field-cartography.js"),
         engine: find("/vendor/maplibre-gl.mjs"),
         country: find("/vendor/country-coder.js"),
-        helpImage: find("/images/welcome-dashboard.jpg"),
         analytics: find("/src/page-view.js"),
         ...t.mark,
         idle: t.idleAt,

@@ -24,7 +24,7 @@ To turn counting off for this browser, open [the self-exclusion toggle](https://
 
 GoatCounter does not use cookies. Like any network service it receives ordinary request information, such as an IP address and browser headers; it can derive aggregate country and browser statistics. Its hosted service stores aggregate analytics on Hetzner infrastructure in Finland and Germany. To avoid counting repeat visits, GoatCounter temporarily holds a site, IP-address, and user-agent mapping in server memory for up to eight hours. See [GoatCounter's privacy policy](https://www.goatcounter.com/help/privacy).
 
-Neither map starts or requests provider tiles until access is verified. Offline, only the last approved library still bound to this browser unlocks saved Field Atlas tiles. A signed-out, revoked or unverified online session cannot use the tile cache to open the map. This limits access inside DiveAtlas; the underlying public chart data is not private or encrypted.
+Field Atlas does not start the map or request provider tiles until access is verified. Offline, only the last approved library still bound to this browser unlocks saved Field Atlas tiles. A signed-out, revoked or unverified online session cannot use the tile cache to open the map. This limits access inside DiveAtlas; the underlying public chart data is not private or encrypted.
 
 **My location** asks the browser for a single position only when you select it. DiveAtlas uses the fix in memory to centre Field Atlas and show a blue dot. It does not track you in the background, save the fix or send it to a server. Leaving Field Atlas clears the dot. As with panning, tile requests and cached tiles can reveal the area viewed.
 
@@ -42,11 +42,9 @@ The public map cache can reveal **broad areas previously viewed**, including are
 
 Field Atlas **Satellite** is optional and starts off. When enabled above 0% opacity, the browser requests metadata and visible tiles directly from Esri without credentials, referrers or dive records. These images are not saved for offline use. The switch and opacity are not saved across reloads.
 
-The separate Advanced dashboard defaults to Esri World Imagery. For both maps Esri receives requests for satellite tiles plus normal network information such as the visitor's IP address, and tile coordinates can reveal the geographic area being viewed. Esri's services are governed by the [Esri Products & Services Privacy Statement](https://www.esri.com/en-us/privacy/privacy-statements/privacy-statement).
+Esri receives normal network information such as the visitor's IP address, and tile coordinates can reveal the geographic area being viewed. Esri's services are governed by the [Esri Products & Services Privacy Statement](https://www.esri.com/en-us/privacy/privacy-statements/privacy-statement).
 
-The layer control can instead display OpenStreetMap streets and can add OpenSeaMap seamarks. A provider receives requests only while its layer is displayed. OpenStreetMap's services are governed by the [OSMF privacy policy](https://osmfoundation.org/wiki/Privacy_Policy), and OpenSeaMap publishes its [privacy policy](https://www.openseamap.org/index.php?id=privacy&L=1). These tile requests never include dive records, profile samples, imported file contents, coordinate rows, country-inference results, or backup data.
-
-MapLibre GL and its worker, Leaflet, Leaflet.markercluster, and the country-boundary coder are served with DiveAtlas. Country inference runs locally and makes no geocoding request. The Content Security Policy allows only same-origin scripts and permits GoatCounter only as an image. Microsoft sign-in is a server-directed navigation, not a third-party browser data API. The service worker caches only explicitly listed public shell assets; it never caches analytics, API responses, authentication routes, or arbitrary protected pages.
+MapLibre GL, its worker and the country-boundary coder are served with DiveAtlas. Country inference and dive statistics run locally. Map requests never include dive records, profile samples, imported file contents, coordinate rows, country-inference results or backup data. The Content Security Policy allows only same-origin scripts and permits GoatCounter only as an image. Microsoft sign-in is a server-directed navigation, not a third-party browser data API. The service worker caches only explicitly listed public shell assets; it never caches analytics, API responses, authentication routes, or arbitrary protected pages.
 
 ## Backups
 
