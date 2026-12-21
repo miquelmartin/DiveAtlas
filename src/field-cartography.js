@@ -9,6 +9,7 @@ import {
 import { Pbf } from "../vendor/field-vector.js";
 import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
+import { fieldImagery } from "./field-imagery.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
 import { geologyLayers } from "./field-geology.js";
@@ -464,6 +465,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     updateStatus();
   }
   const osmScheme = `field-osm${++nextChart}`;
+  const imagery = fieldImagery(map, `field-imagery${nextChart}`, relative.inkLayer, updateStatus);
   addProtocol(osmScheme, async ({ url }, { signal }) => {
     const { hostname, pathname } = new URL(url), path = pathname.slice(1);
     if (hostname === "world") {
@@ -588,6 +590,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     const { lat } = map.getCenter();
     const warnings = [];
     if (band.level) warnings.push(`Simulated sea level ${band.level > 0 ? "+" : "−"}${Math.abs(band.level).toLocaleString()} m`);
+    if (band.level && imagery.active) warnings.push("Photos show present-day geography");
+    if (imagery.message) warnings.push(imagery.message);
     if (lost)
       warnings.push(
         "WebGL chart interrupted · Find and Settings still available",
@@ -743,7 +747,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if ((event.sourceId === "osm" || event.sourceId === "regional-coast") && tile) {
       detailFailures.set(`${event.sourceId}/${tile.z}/${tile.x}/${tile.y}`, { source: event.sourceId, tile });
       if (detailFailures.size > 96) detailFailures.delete(detailFailures.keys().next().value);
-    } else if (event.sourceId === "world") failedWorld = true;
+    } else if (event.sourceId === "field-imagery") return;
+    else if (event.sourceId === "world") failedWorld = true;
     else if (event.sourceId === "landmarks") landmarksFailed = true;
     else console.warn("Field chart:", event.error?.message);
     updateStatus();
@@ -823,10 +828,13 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     removeProtocol(osmScheme);
     ocean.destroy();
   });
-  return () => {
-    if (!deferDetail) return;
-    deferDetail = false;
-    update();
+  return {
+    imagery,
+    enableDetail() {
+      if (!deferDetail) return;
+      deferDetail = false;
+      update();
+    },
   };
 }
 

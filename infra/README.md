@@ -123,6 +123,12 @@ block blobs under `libraries/sessions/remembered/` after 365 days and
 install the rules. Cleanup can lag; authentication stops at the stored deadline
 regardless of cleanup. Do not restore deleted session blobs from backups.
 
+## Optional Field Atlas imagery
+
+Field Atlas uses the public [World Imagery service](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) directly, without a key or deployment setting. **Keyless access does not grant a licence.** Before rollout, confirm the applicable entitlement: [Esri's terms summary](https://www.esri.com/content/dam/arcgisonline/docs/tou_summary.pdf) requires use with Esri software or an ArcGIS Online subscription and attribution to Esri and its data providers. Do not assume personal use is exempt.
+
+After opt-in, the browser reads MapServer `copyrightText` for [interactive attribution](https://developers.arcgis.com/documentation/esri-and-data-attribution/interactive-maps/) before requesting visible tiles. No proxy, bulk download, offline storage or alternate endpoint. If attribution or imagery is unavailable, the chart remains usable.
+
 ## Frontend API contract
 
 All API responses are `Cache-Control: no-store`; no CORS origins are enabled.

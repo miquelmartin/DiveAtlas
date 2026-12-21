@@ -171,7 +171,7 @@ export function createFieldAtlas(navigate) {
   const picks = new Set(),
     markers = new Map();
   const comparisonSort = { key: "maxDepth", ascending: false };
-  let map, enableDetail,
+  let map, chart,
     unavailable = false,
     dives = [],
     profiles = new Map(),
@@ -232,7 +232,7 @@ export function createFieldAtlas(navigate) {
   }
   function fitAndEnableDetail() {
     if (fitPending) fit(true);
-    if (!fitPending) enableDetail?.();
+    if (!fitPending) chart?.enableDetail();
   }
   function summary() {
     const visible = visibleGroups(),
@@ -755,7 +755,7 @@ export function createFieldAtlas(navigate) {
     clearLocation();
     if (map) stage.append(by("reticle"));
     const previous = map;
-    map = enableDetail = null;
+    map = chart = null;
     for (const { marker } of markers.values()) marker.remove();
     markers.clear();
     previous?.remove();
@@ -841,7 +841,7 @@ export function createFieldAtlas(navigate) {
         }
       };
       startupTimer = setTimeout(() => initialView("slow"), 45000);
-      enableDetail = attachChart(map, by("chart-status"), { deferDetail: true, onInitialView: initialView });
+      chart = attachChart(map, by("chart-status"), { deferDetail: true, onInitialView: initialView });
       map.on("moveend", () => { layoutMarkers(); summary(); });
       map.on("touchstart", event => {
         // Repeated flag taps select dives; they aren't a map double-tap.
@@ -865,7 +865,10 @@ export function createFieldAtlas(navigate) {
       return true;
     },
     show,
-    hide: clearLocation,
+    hide() {
+      clearLocation();
+      chart?.imagery.disable();
+    },
     update(records, mappings, profileRecords, cloud) {
       const hadSites = groups.size > 0;
       if (sessionKey !== cloud.epoch) {
