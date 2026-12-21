@@ -11,6 +11,7 @@ import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
+import { geologyLayers } from "./field-geology.js";
 import { ferryLayer, mountainLayer, mountainTiles, summitLabels } from "./field-regional.js";
 import { near } from "./field-chart-tiles.js";
 import { extremeMarkers } from "./field-extrema.js";
@@ -511,6 +512,13 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     wreckDivesFailed = value;
     updateStatus();
   });
+  const geologyWarnings = new Map();
+  const updateGeology = geologyLayers(map, labelFont, detailReady, (id, message) => {
+    if (geologyWarnings.get(id) === (message || undefined)) return;
+    if (message) geologyWarnings.set(id,message);
+    else geologyWarnings.delete(id);
+    updateStatus();
+  });
   let landmarksFailed = false, landmarkKey, depthLabels = "";
   async function labelLandmarkDepths() {
     if (!landmarks?.checked || lost || landmarksFailed || !oceanVisible || map.isMoving()) return;
@@ -582,6 +590,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (wreckDivesFailed) warnings.push("Some wrecks unavailable · switch off and on to retry");
     if (ferriesFailed) warnings.push("Some ferry routes unavailable · switch off and on to retry");
     if (mountainsFailed) warnings.push("Some mountain names unavailable · switch off and on to retry");
+    warnings.push(...geologyWarnings.values());
     if (extremaFailed) warnings.push("Some summit records unavailable · switch Highest & lowest off and on to retry");
     if (landmarksFailed && landmarks?.checked)
       warnings.push("Undersea landmarks unavailable · switch off and on to retry");
@@ -692,6 +701,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   function update(keepPanReading = false) {
     if (!ready || lost) return;
     updateWreckDives();
+    updateGeology();
     updateFerries();
     updateMountains();
     const showOcean = !deferDetail;
@@ -770,6 +780,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (map.getLayer(relative.id)) map.removeLayer(relative.id);
     lost = true;
     updateWreckDives();
+    updateGeology();
     updateFerries();
     updateMountains();
     panning = false;

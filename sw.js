@@ -13,6 +13,8 @@ const APP_SHELL = [
   "./src/field-wreck-groups.js",
   "./src/field-chart-tiles.js",
   "./src/field-regional.js",
+  "./src/field-geology.js",
+  "./src/field-earthquakes.js",
   "./src/field-depth-layer.js",
   "./src/field-extrema.js",
   "./src/field-depth-band.js",

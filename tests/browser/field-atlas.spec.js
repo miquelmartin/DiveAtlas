@@ -535,7 +535,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(toggle).not.toBeChecked();
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
-  for (const id of ["colours", "land", "sea", "contours", "extrema", "sea-colours", "land-colours"]) {
+  for (const id of ["colours", "land", "sea", "geology", "contours", "extrema", "sea-colours", "land-colours"]) {
     await page.keyboard.press("Tab");
     await expect(page.locator(`#field-${id}`)).toBeFocused();
   }
@@ -560,7 +560,8 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
       const row = y => ctx.getImageData(0, y, bitmap.width, 1).data;
       const track = row(bitmap.height / 2);
       const luma = ([r,g,b]) => .2126*r + .7152*g + .0722*b;
-      const left = track.slice(2*4,2*4+3), right = track.slice((bitmap.width-3)*4,(bitmap.width-3)*4+3);
+      // The paper rings are centred on the limits. Sample the rail just inside them.
+      const left = track.slice(12*4,12*4+3), right = track.slice((bitmap.width-13)*4,(bitmap.width-13)*4+3);
       bitmap.close();
       return { contrast: luma(left)-luma(right) };
     }, png.toString("base64"));
@@ -675,7 +676,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
       const grey = track.every((v,i) => i%4 === 3 || Math.abs(v-track[i-i%4]) <= 1);
       bitmap.close();
       return { left:ink[0], right:thumbs.length/4-1-ink.at(-1), grey,
-        darkest: Math.min(...track), thumb: thumbs[8*4] };
+        darkest: Math.min(...track), thumb: thumbs[1*4] };
     }, png.toString("base64"));
     expect(appearance.left).toBeLessThan(8);
     expect(appearance.right).toBeLessThan(8);
@@ -1925,6 +1926,105 @@ async function checkScaleStatus(page, reduced = false) {
   });
   expect(motion).toEqual([!reduced, !reduced]);
 }
+
+test("Geology loads independent plate and volcano catalogues on demand and inspects them offline", async ({page,context}) => {
+  const requests = [];
+  page.on("request",r=>{ if (r.url().includes("/chart/geology/")) requests.push(r.url().split("/").at(-1)); });
+  await open(page,1024,650,[],[]);
+  const go = (center,zoom)=>page.evaluate(({center,zoom})=>{ chartUnderTest.jumpTo({center,zoom}); },{center,zoom});
+  await go([-71.369,-23.14],6);
+  await page.locator("#field-layers").click();
+  await page.locator("#field-geology").press("ArrowUp");
+  await expect(page.locator("#field-plates")).toBeFocused();
+  expect(requests).toEqual([]);
+  await page.keyboard.press("Space");
+  const centre = page.locator("#field-map canvas.maplibregl-canvas");
+  const visible = id=>page.waitForFunction(layer=>{
+    const map = chartUnderTest;
+    return map.getLayer(layer) && map.queryRenderedFeatures(map.project(map.getCenter()),{layers:[layer]}).length;
+  },id);
+  await visible("plates");
+  expect(requests).toEqual(["plates.json"]);
+  await centre.press("Enter");
+  const details = page.locator(".field-geology-details");
+  await expect(details).toContainText("Nazca beneath South America");
+  await expect(details).toContainText("79.7 mm/year");
+  await go([178.478,-35.745],7);
+  await page.locator("#field-layers").click();
+  await page.locator("#field-geology").click();
+  await page.locator("#field-volcanoes").check();
+  await visible("volcanoes");
+  await centre.click();
+  await expect(details).toContainText("Rumble III");
+  await expect(details).toContainText("Summit depth: 220 m");
+  await expect(details).toContainText("2008 CE");
+  await expect(details.locator("a")).toHaveAttribute("href","https://volcano.si.edu/volcano.cfm?vn=241130");
+  await context.setOffline(true);
+  await page.locator("#field-layers").click();
+  await page.locator("#field-geology").click();
+  await page.locator("#field-volcanoes").uncheck();
+  await expect(details).toHaveCount(0);
+  await expect.poll(()=>page.evaluate(()=>!!chartUnderTest.getSource("plates"))).toBe(true);
+  await page.locator("#field-volcanoes").check();
+  await visible("volcanoes");
+  expect(requests).toEqual(["plates.json","volcanoes.json"]);
+});
+
+test("Earthquakes adapt across the date line, keep manual limits and recolour without refetching", async ({page,context}) => {
+  const requests = [];
+  await page.route("https://earthquake.usgs.gov/**",async route=>{
+    const request = route.request(), url = new URL(request.url()), params = url.searchParams;
+    requests.push(params);
+    expect(request.headers().referer).toBeUndefined();
+    expect(request.headers().cookie).toBeUndefined();
+    const local = +params.get("maxlongitude")-Number(params.get("minlongitude")) < 15;
+    const rows = ["time,latitude,longitude,depth,mag,magType,nst,gap,dmin,rms,net,id,updated,place,type"];
+    for (let i=0;i<301;i++) {
+      const mag = i === 0 ? 8.1 : i < 250 ? (local ? 4.6 : 7.7) : (local ? 4.5 : 7.69);
+      rows.push(`${i%2 ? 2020 : 1910}-01-01T01:02:03Z,0,${i%2 ? -179.95 : 179.95},12,${mag},mw,,,,,us,test${i},,Fiji,earthquake`);
+    }
+    await route.fulfill({contentType:"text/csv",body:rows.join("\n"),headers:{"Access-Control-Allow-Origin":"*"}});
+  });
+  await open(page,390,760,[],[]);
+  const go = zoom=>page.evaluate(z=>{ chartUnderTest.jumpTo({center:[179.95,0],zoom:z}); },zoom);
+  await go(2);
+  await page.locator("#field-layers").click();
+  await page.locator("#field-geology").click();
+  expect(requests).toHaveLength(0);
+  const toggle = page.locator("#field-earthquakes"), mag = page.locator("#field-magnitude");
+  await toggle.check();
+  await expect(mag).toHaveValue("");
+  const status = page.locator("#field-quake-status");
+  const size = ()=>page.evaluate(async()=> (await chartUnderTest.getSource("earthquakes").getData()).features.length);
+  await expect(status).toContainText("M7.7+ (auto)");
+  expect(await size()).toBe(250);
+  await mag.fill("8.0");
+  await expect.poll(size).toBe(1);
+  await go(8);
+  await expect(status).toContainText("M8.0+");
+  expect(await size()).toBe(1);
+  await mag.fill("");
+  await expect(status).toContainText("M4.6+ (auto)");
+  await expect.poll(size).toBe(250);
+  const palette = ()=>page.evaluate(()=>chartUnderTest.getPaintProperty("earthquakes","circle-color"));
+  const before = await palette();
+  await page.getByRole("slider",{name:"Older earthquake colour year"}).press("ArrowRight");
+  await expect(page.locator("#field-quake-window")).toHaveText(`1901 – ${new Date().getUTCFullYear()}`);
+  expect(await palette()).not.toEqual(before);
+  expect(await size()).toBe(250);
+  await context.setOffline(true);
+  await toggle.uncheck();
+  await toggle.check();
+  await expect(status).toContainText("saved snapshot");
+  expect(requests).toHaveLength(2);
+  for (const params of requests) {
+    expect(params.get("eventtype")).toBe("earthquake");
+    expect(params.get("limit")).toBe("301");
+    expect(params.get("orderby")).toBe("magnitude");
+    expect(params.get("starttime")).toBe("1900-01-01");
+    expect(Number(params.get("maxlongitude"))).toBeGreaterThan(180);
+  }
+});
 
 test("the edge tab folds independently of the keyboard-accessible quick trays", async ({page}) => {
   await page.addInitScript(()=>{

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://miquelmartin.goatcounter.com/count https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://miquelmartin.goatcounter.com/count https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://earthquake.usgs.gov https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
     >
     <link rel="modulepreload" href="vendor/maplibre-gl.mjs" fetchpriority="high">
     <link rel="modulepreload" href="src/app.js">
@@ -222,6 +222,7 @@
                     <button type="button" id="field-colours" aria-controls="field-layer-tray" aria-expanded="false"><span class="field-palette" aria-hidden="true"></span>Colours</button>
                     <button type="button" id="field-land" aria-controls="field-layer-tray" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19 10 5l5 8 3-5 5 11H2Zm5-9 3 2 2-3"/></svg>Land</button>
                     <button type="button" id="field-sea" aria-controls="field-layer-tray" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8q2.5-3 5 0t5 0t5 0t5 0M2 13q2.5-3 5 0t5 0t5 0t5 0M2 18q2.5-3 5 0t5 0t5 0t5 0"/></svg>Sea</button>
+                    <button type="button" id="field-geology" aria-controls="field-layer-tray" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 9 7 2 6-5 7 2M2 14l7 2 6-5 7 2M2 19l7 2 6-5 7 2"/></svg>Geology</button>
                   </div>
                   <div class="field-direct">
                     <label>Contour lines<input id="field-contours" type="checkbox" role="switch" aria-describedby="field-contours-hint" autocomplete="off"></label>
@@ -248,6 +249,30 @@
                     <label>Undersea landmarks<input id="field-landmarks" type="checkbox" role="switch" autocomplete="off"></label>
                     <label>Wrecks<input id="field-wreck-dives" type="checkbox" role="switch" aria-describedby="field-wreck-hint" autocomplete="off"></label>
                     <small class="visually-hidden" id="field-wreck-hint">Numbers count nearby mapped wrecks, not dives. Select a group to inspect it or zoom in. A pin does not imply diving access.</small>
+                  </div>
+                  <div id="field-geology-options" hidden>
+                    <div>
+                      <label>Tectonic plates<input id="field-plates" type="checkbox" role="switch" aria-describedby="field-plates-key field-geology-hint" autocomplete="off"></label>
+                      <small id="field-plates-key"><span>Divergent</span><span>Convergent</span><span>Transform</span></small>
+                    </div>
+                    <div>
+                      <label>Volcanoes<input id="field-volcanoes" type="checkbox" role="switch" aria-describedby="field-volcanoes-key field-geology-hint" autocomplete="off"></label>
+                      <small id="field-volcanoes-key"><span>Land</span><span>Submarine</span></small>
+                    </div>
+                    <div id="field-quake-controls">
+                      <label>Earthquakes<input id="field-earthquakes" type="checkbox" role="switch" aria-describedby="field-geology-hint field-quake-status" autocomplete="off"></label>
+                      <label id="field-magnitude-label" hidden>Minimum magnitude<input id="field-magnitude" type="number" min="-10" max="10" step="0.1" placeholder="Auto" aria-describedby="field-quake-status field-quake-hint" autocomplete="off"></label>
+                    </div>
+                    <div id="field-quake-scale" hidden>
+                      <div class="field-band-heading"><strong>Earthquake colours</strong><span id="field-quake-window"></span></div>
+                      <div id="field-quake-band" class="field-band">
+                        <input type="range" min="1900" step="1" aria-label="Older earthquake colour year" aria-describedby="field-quake-hint" autocomplete="off">
+                        <input type="range" min="1900" step="1" aria-label="Newer earthquake colour year" aria-describedby="field-quake-hint" autocomplete="off">
+                      </div>
+                      <small id="field-quake-hint">Larger circles mean stronger earthquakes. Clear the minimum for Auto (up to 300). Years change colour only.</small>
+                    </div>
+                    <small id="field-quake-status" role="status"></small>
+                    <small id="field-geology-hint">Select a map feature, or press Enter at map centre.</small>
                   </div>
                   <div id="field-colours-options" hidden>
                     <div class="field-palettes">
@@ -448,6 +473,13 @@
           <p><strong>Highest &amp; lowest</strong> compares visible NOAA grid samples with 37,354 selected GeoNames summit records and eight surveyed ocean deeps, even when names are off. Triangles point to the recorded location or, for ≈ readings, the grid cell centre. A more extreme grid value wins. Coverage is incomplete: zoom, missing data and different vertical datums can change the result. Heights and depths are rounded to metres. The centre reading and colour scales still use only the grid.</p>
           <p>Mount Everest: <a href="https://ir.china-embassy.gov.cn/eng/zyxw/202012/t20201210_1926302.htm">Nepal–China survey</a>, 8,848.86 m. Challenger Deep: <a href="https://repository.library.noaa.gov/view/noaa/33477/noaa_33477_DS1.pdf">Greenaway et al.</a>, 10,935 m below mean sea level (±6 m at 95% confidence). Seven other sites: <a href="https://doi.org/10.1002/gdj3.122">Bongiovanni, Stewart &amp; Jamieson, Five Deeps</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). These are surveyed points, not depths inferred from landmark labels.</p>
           <p><strong>Roads</strong> starts off and remembers your choice. <strong>Rivers</strong> shows mapped river areas. Zoom in for smaller waterways: lines appear from zoom 9.</p>
+        </section>
+        <section><h3>Geology</h3>
+          <p><strong>Tectonic plates</strong> shows spreading boundaries in red, convergent boundaries in blue and transforms in amber. Teeth point towards the overriding plate. Arrows show the first plate’s motion relative to the second, not absolute motion or speed. Select a line for the modelled local rate.</p>
+          <p>Adapted from <a href="https://doi.org/10.1029/2001GC000252">Peter Bird, PB2002 (2003)</a> via <a href="https://github.com/fraxen/tectonicplates">Hugo Ahlenius, Nordpil</a>, <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-By 1.0</a>. Generalised boundaries, not detailed fault traces.</p>
+          <p><strong>Volcanoes</strong> shows Holocene catalogue entries, not current activity. Hollow teal triangles indicate submerged summits based on recorded elevations, excluding inland depressions. Island volcanoes can also have underwater vents. Zoom in to separate symbols.</p>
+          <p><a href="https://volcano.si.edu/">Global Volcanism Program, Smithsonian Institution</a>, <a href="https://doi.org/10.5479/si.GVP.VOTW5-2026.5.4">Volcanoes of the World v5.4.1</a> (15 November 2026), compiled by E. Venzke. <a href="https://volcano.si.edu/gvp_termsofuse.cfm">CC0 data</a> · <a href="chart/README.md">Sources and preparation</a></p>
+          <p><strong>Earthquakes</strong> requests the rounded map area from the <a href="https://earthquake.usgs.gov/fdsnws/event/1/">USGS Earthquake Catalog</a>. It shows up to 300 events since 1900. Auto raises the minimum magnitude for crowded views, keeping ties together. Set a higher minimum or clear it for Auto. Larger circles indicate stronger earthquakes. Older events stay cool and newer ones warm outside the selected years. Early and smaller events have uneven coverage. Snapshots may be saved or revised; this is not a live warning service.</p>
         </section>
         <section><h3>Mountain names</h3><p>From zoom 6, triangles label selected high summits from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), filtered by height and spacing on 19 December 2026. From zoom 10, OpenStreetMap supplies local names and translations where available. Heights are in metres; ≈ marks a GeoNames terrain-model estimate. A named summit need not coincide with the highest grid sample.</p></section>
         <section><h3>Ferry routes</h3><p>From zoom 6, dashed lines show mapped crossings, not live traffic or timetables. Coverage varies. The worldwide OpenStreetMap extract of 19 December 2026 includes ways tagged as ferries.</p><p><a href="chart/ferry-routes/v1-20261219/index.json">Regional database</a> · <a href="chart/README.md">Download and reuse instructions</a></p></section>

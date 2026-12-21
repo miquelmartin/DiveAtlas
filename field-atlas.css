@@ -534,6 +534,52 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 #field-layer-tray[aria-labelledby="field-land"] { margin-left: calc(var(--tab) + 100px); }
 #field-layer-tray[aria-labelledby="field-sea"] { margin-left: calc(var(--tab) + 130px); }
+#field-layer-tray[aria-labelledby="field-geology"] { margin-left: calc(var(--tab) + 218px); }
+#field-geology-options {
+  display: grid;
+  grid-template-columns: 254px 212px;
+  gap: 8px 22px;
+}
+#field-geology-options small { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+#field-geology-options #field-quake-status:empty { display: none; }
+#field-quake-controls, #field-quake-status { grid-column: 1 / -1; }
+#field-quake-controls {
+  display: grid;
+  grid-template-columns: inherit;
+  column-gap: inherit;
+  border-top: 1px solid var(--rule);
+  padding-top: 4px;
+}
+#field-magnitude {
+  width: 65px;
+  min-height: 30px;
+  padding: 2px 4px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+}
+#field-magnitude::-webkit-inner-spin-button { opacity: 1; }
+#field-magnitude:invalid { border-color: #9e3520; }
+#field-quake-scale { display: grid; grid-column: 1 / -1; grid-template-columns: inherit; column-gap: inherit; }
+#field-quake-hint { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--muted); }
+#field-quake-status { font-variant-numeric: tabular-nums; }
+#field-map .maplibregl-popup:has(.field-geology-details) .maplibregl-popup-content {
+  background: var(--paper); color: var(--ink); border-radius: 2px; padding: 12px 24px 12px 14px;
+}
+.field-geology-details { font: 13px/1.45 "Segoe UI", sans-serif; max-height: 42dvh; overflow: auto; }
+.field-geology-details div { margin: 3px 0; }
+.field-geology-details a { color: var(--field-accent); }
+#field-geology-hint { grid-column: 1 / -1; border-top: 1px solid var(--rule); padding: 6px 0 2px; color: var(--muted); }
+#field-plates-key span::before {
+  content: ""; display: inline-block; width: 12px; height: 3px;
+  vertical-align: middle; margin-right: 4px; background: #be4937;
+}
+#field-plates-key span:nth-child(2)::before { background: #28599a; }
+#field-plates-key span:last-child::before { background: #b27113; }
+#field-volcanoes-key span::before { content: "▲"; color: #9e3520; margin-right: 4px; }
+#field-volcanoes-key span:last-child::before { content: "△"; color: #006069; font-weight: bold; }
 #field-land-options { gap: 16px; }
 #field-colours-options {
   display: grid;
@@ -583,7 +629,14 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 .field-band-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 4px; padding-top: 4px; font-size: 12px; }
 .field-band-heading span { font-variant-numeric: tabular-nums; text-wrap: balance; }
-.field-band { position: relative; height: 36px; --thumb: 24px; touch-action: none; }
+.field-band {
+  position: relative;
+  height: 36px;
+  --thumb: 24px;
+  --rim: #176a61;
+  --ring: radial-gradient(circle, var(--paper) 6.5px, var(--rim) 7px 8.75px, var(--paper) 9.25px 9.5px, transparent 10px);
+  touch-action: none;
+}
 .field-band:not(.field-band-key):has(input:disabled) { filter: grayscale(1) contrast(.12) brightness(1.74); }
 .field-band::before, .field-band::after {
   content: ""; position: absolute; top: calc(50% - 4px); height: 8px; border-radius: 4px;
@@ -593,24 +646,24 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 .field-band::after { left: var(--shallow); right: calc(100% - var(--deep)); background: linear-gradient(to right, var(--palette)); }
 .field-band input {
-  appearance: none; position: absolute; z-index: 1; width: calc(100% - var(--thumb)); height: 100%;
+  appearance: none; position: absolute; z-index: 1; left: -12px; width: calc(100% + var(--thumb)); height: 100%;
   padding: 0; border: 0; margin: 0; background: transparent; pointer-events: none; touch-action: none;
 }
-.field-band input:first-child { left: 0; } .field-band input:last-child { right: 0; }
 .field-band input::-webkit-slider-thumb {
-  appearance: none; width: var(--thumb); height: 36px; border: solid transparent; border-width: 9px 5px;
-  border-radius: 10px; background: var(--paper) padding-box; filter: drop-shadow(0 0 1.3px #153d3b);
+  appearance: none; width: var(--thumb); height: 36px; border: 0;
+  background: var(--ring); filter: drop-shadow(0 1px 1px #133b3244);
   pointer-events: auto; cursor: ew-resize;
 }
 .field-band input::-moz-range-thumb {
-  box-sizing: border-box; width: var(--thumb); height: 36px; border: solid transparent; border-width: 9px 5px;
-  border-radius: 10px; background: var(--paper) padding-box; filter: drop-shadow(0 0 1.3px #153d3b);
+  box-sizing: border-box; width: var(--thumb); height: 36px; border: 0;
+  background: var(--ring); filter: drop-shadow(0 1px 1px #133b3244);
   pointer-events: auto; cursor: ew-resize;
 }
-.field-band input:focus-visible::-webkit-slider-thumb { background-color: var(--field-accent); }
-.field-band input:focus-visible::-moz-range-thumb { background-color: var(--field-accent); }
-.field-band input:disabled::-webkit-slider-thumb { background-color: #9caaa4; pointer-events: none; }
-.field-band input:disabled::-moz-range-thumb { background-color: #9caaa4; pointer-events: none; }
+.field-band input:focus-visible { z-index: 2; --rim: #10283e; }
+.field-band input:focus-visible::-webkit-slider-thumb { filter: drop-shadow(0 0 2px var(--field-accent)); }
+.field-band input:focus-visible::-moz-range-thumb { filter: drop-shadow(0 0 2px var(--field-accent)); }
+.field-band input:disabled::-webkit-slider-thumb { pointer-events: none; }
+.field-band input:disabled::-moz-range-thumb { pointer-events: none; }
 #field-layer-tray label {
   display: flex;
   align-items: center;
@@ -1288,18 +1341,32 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   .field-screen #field-close-tray { align-self: flex-start; }
 }
 @media (max-width: 490px) {
-  .field-groups button { padding: 0 5px; }
-  .field-groups .field-palette { display: none; }
+  .field-groups button { padding: 0 3px; gap: 4px; }
+  .field-groups .field-palette, .field-groups svg { display: none; }
   .field-direct label { font-size: 12px; }
   #field-layer-tray label { font-size: 12px; gap: 5px; }
   #field-layer-tray .field-scale { grid-template-columns: minmax(0, 1fr) 98px; }
   .field-scale label { flex-direction: column; justify-content: center; }
   .field-band-heading { font-size: 11px; }
 }
+@media (max-width: 650px) and (min-height: 541px) and (max-height: 780px) {
+  .field-layers #field-layer-tray[aria-labelledby="field-geology"] { max-width: calc(100vw - 64px); }
+}
+@media (max-width: 545px), (max-width: 650px) and (max-height: 780px) {
+  #field-geology-options { grid-template-columns: 1fr; }
+  #field-quake-hint { grid-column: 1; grid-row: auto; }
+  #field-geology-options small { gap: 4px 8px; }
+  #field-magnitude-label { flex-wrap: wrap; }
+}
 @media (max-width: 360px) {
-  .field-groups svg { display: none; }
+  .field-groups button { font-size: 12px; }
+  .field-groups button::after { display: none; }
   .field-direct label { font-size: 11px; }
   #field-land-options { column-gap: 8px; }
+}
+@media (max-width: 310px) {
+  .field-layers { --tab: 60px; }
+  .field-groups button { font-size: 11px; }
 }
 @media (max-height: 540px) {
   .field-layers #field-layer-tray {
