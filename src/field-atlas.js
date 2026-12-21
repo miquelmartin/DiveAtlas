@@ -660,7 +660,7 @@ export function createFieldAtlas(navigate) {
       },
     };
   }
-  for (const id of ["roads", "contours", "extrema", "mountains", "rivers", "ferries", "landmarks", "wreck-dives", "plates", "volcanoes", "earthquakes"]) {
+  for (const id of ["roads", "contours", "hillshading", "extrema", "mountains", "rivers", "ferries", "landmarks", "wreck-dives", "plates", "volcanoes", "earthquakes"]) {
     const control = by(id), preference = layerPreference(id === "roads" ? "terrain-roads" : id, control.defaultChecked);
     control.checked = preference.enabled;
     control.addEventListener("change", () => { preference.enabled = control.checked; });

@@ -121,6 +121,7 @@ function colourScale(id, title, names, subject, repaint, signal) {
 export function depthBand(repaint) {
   const events = new AbortController(), { signal } = events;
   const sea = by("sea-colours"), ground = by("land-colours"), contours = by("contours");
+  const hillshading = by("hillshading");
   const depth = colourScale("depth", "Depth colours", ["Shallow","Deep"], "depths", repaint, signal);
   const land = colourScale("terrain", "Land colours", ["Low land","High land"], "elevations", repaint, signal);
   const shared = colourScale("shared", "Land & sea", ["Lower shared","Upper shared"], "samples", repaint, signal);
@@ -133,10 +134,12 @@ export function depthBand(repaint) {
   update();
   for (const input of [sea, ground]) input.addEventListener("change", () => { update(); repaint(); }, {signal});
   contours.addEventListener("change", repaint, {signal});
+  hillshading.addEventListener("change", repaint, {signal});
   return {
     get range() { return joined() ? shared.range : depth.range; },
     get following() { return depth.fitting || shared.fitting; },
     get contours() { return contours.checked; },
+    get hillshading() { return hillshading.checked; },
     get shared() { return joined(); },
     get sharedLand() { return ground.checked; },
     get fittingLand() { return land.fitting || shared.fitting; },

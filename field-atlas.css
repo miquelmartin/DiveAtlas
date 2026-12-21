@@ -1301,11 +1301,13 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   }
   #field-detail th button { min-height: 44px; }
 }
-@media (max-width: 980px) {
+@media (max-width: 1100px) {
   .field-layers { --tab: 74px; --bar: 44px; }
   #field-layers[aria-expanded="true"] svg { display: none; }
   .field-direct label, .field-groups button { padding: 0 9px; gap: 6px; }
   .field-palette { width: 24px; }
+}
+@media (max-width: 980px) {
   .field-layers #field-layer-tray {
     margin-left: 0;
     max-width: 100vw;
@@ -1343,7 +1345,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 @media (max-width: 490px) {
   .field-groups button { padding: 0 3px; gap: 4px; }
   .field-groups .field-palette, .field-groups svg { display: none; }
-  .field-direct label { font-size: 12px; }
+  .field-direct label { flex-direction: column; gap: 2px; font-size: 12px; }
   #field-layer-tray label { font-size: 12px; gap: 5px; }
   #field-layer-tray .field-scale { grid-template-columns: minmax(0, 1fr) 98px; }
   .field-scale label { flex-direction: column; justify-content: center; }

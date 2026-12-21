@@ -6,7 +6,7 @@ const groups = [
   [/^(src\/(statistics-chart|profile-chart)\.js|tests\/statistics-chart\.test\.js)$/, ["import-ui"]],
   [/^(src\/(import-worker|importer|parser|country)\.js|tests\/(parser|importer)\.test\.js)$/, ["import-ui", "settings-import", "cloud-library"]],
   [/^(src\/field-wreck-dives\.js|chart\/wreck-dives\/.+|tests\/wreck-dives\.test\.js)$/, ["wreck-dives", "field-atlas", "shell-upgrade"]],
-  [/^(src\/field-(contours|contour-worker|depth-band|depth-layer)\.js|tests\/field-contours\.test\.js|chart\/undersea-landmarks\.json)$/, ["field-atlas", "shell-upgrade"]],
+  [/^(src\/field-(contours|contour-worker|hillshade|depth-band|depth-layer)\.js|tests\/field-(contours|hillshade)\.test\.js|chart\/undersea-landmarks\.json)$/, ["field-atlas", "shell-upgrade"]],
 ];
 
 // Only known, isolated changes can narrow the suite. A deletion (including

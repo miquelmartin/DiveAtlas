@@ -334,6 +334,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await expect(page.locator("#field-terrain-window")).toBeVisible();
     await expect(toggle(page, "Fit land to view")).not.toBeChecked();
     await expect(toggle(page, "Contour lines")).toBeChecked();
+    await expect(toggle(page, "Hillshading")).toBeChecked();
     await expect(toggle(page, "Highest & lowest")).toBeChecked();
     await page.locator("#field-land").click();
     await expect(toggle(page, "Mountain names")).toBeChecked();
@@ -374,6 +375,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await page.locator("#field-colours").click();
     await toggle(page, "Fit land to view").check();
     await toggle(page, "Contour lines").check();
+    await toggle(page, "Hillshading").check();
     await toggle(page, "Highest & lowest").check();
     await page.locator("#field-sea").click();
     await toggle(page, "Undersea landmarks").check();
@@ -399,6 +401,7 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await expect(toggle(fresh, "Roads")).not.toBeChecked();
     await expect(toggle(fresh, "Rivers")).toBeChecked();
     await expect(toggle(fresh, "Contour lines")).not.toBeChecked();
+    await expect(toggle(fresh, "Hillshading")).not.toBeChecked();
     await fresh.locator("#field-sea").click();
     await expect(toggle(fresh, "Undersea landmarks")).not.toBeChecked();
     expect(await fresh.evaluate(() => !!chartUnderTest.getSource("landmarks"))).toBe(false);
@@ -536,7 +539,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(toggle).not.toBeChecked();
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
-  for (const id of ["colours", "land", "sea", "geology", "contours", "extrema", "sea-colours", "land-colours"]) {
+  for (const id of ["colours", "land", "sea", "geology", "contours", "hillshading", "extrema", "sea-colours", "land-colours"]) {
     await page.keyboard.press("Tab");
     await expect(page.locator(`#field-${id}`)).toBeFocused();
   }
@@ -1232,6 +1235,47 @@ test.describe("device-resolution shoreline", () => {
     await page.evaluate(()=>chartUnderTest.jumpTo({zoom:9.15}));
     await check();
   });
+});
+
+test("Hillshading lights land and seabed across a tile edge without changing readings or fetching data", async ({page}) => {
+  await mockChartSources(page, () => oceanTile(2048));
+  const bytes = numeric(-1), cells = new Float32Array(bytes,0,256*256);
+  for (let i=0;i<cells.length;i++) {
+    const x = i%256;
+    cells[i] = x < 128 ? -400-20*x : 4000-20*(x-128);
+  }
+  let requests = 0;
+  await page.route("**/ImageServer/exportImage?*", r => {
+    requests++;
+    return r.fulfill({ contentType:"application/octet-stream",body:Buffer.from(bytes) });
+  });
+  await open(page,512,400,[],[]);
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[.3515625,0],zoom:9});});
+  await page.waitForFunction(()=>chartUnderTest.getLayer("field-bathymetry").implementation.getCoverage().loaded);
+  await page.locator("#field-layers").click();
+  const toggle = page.getByRole("switch",{name:"Hillshading"});
+  const reading = page.locator("#field-sounding");
+  await expect(reading).toHaveText("≈+4,000 m");
+  const count = requests;
+  const sample = () => page.evaluate(()=>new Promise(resolve=>{
+    chartUnderTest.once("render",()=>{
+      const gl=chartUnderTest.getCanvas().getContext("webgl2");
+      const pixel=new Uint8Array(4), red=[];
+      for (const x of [128,384]) for (const y of [180,199,200,220]) {
+        gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+        red.push(pixel[0]);
+      }
+      resolve(red);
+    });
+    chartUnderTest.triggerRepaint();
+  }));
+  const before = await sample();
+  await toggle.check();
+  await expect.poll(async()=>Math.min(...(await sample()).map((v,i)=>before[i]-v))).toBeGreaterThan(5);
+  await expect(reading).toHaveText("≈+4,000 m");
+  await toggle.uncheck();
+  expect(await sample()).toEqual(before);
+  expect(requests).toBe(count);
 });
 
 test("a held world pan reuses contour drawing across the wrap and honours live style changes", async ({ page }) => {

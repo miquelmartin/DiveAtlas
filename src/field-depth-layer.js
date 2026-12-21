@@ -171,6 +171,8 @@ function depthProgram(gl) {
       uniform highp sampler2D samples;
       uniform highp sampler2D shoreline;
       uniform highp sampler2D estimates;
+      uniform highp sampler2D relief;
+      uniform bool shaded;
       uniform sampler2D ink;
       uniform sampler2D sources;
       uniform highp int pass;
@@ -189,6 +191,14 @@ function depthProgram(gl) {
       flat in vec4 stroke;
       out vec4 colour;
       const vec3 luma = vec3(.2126,.7152,.0722);
+      vec3 hillshade(vec3 fill) {
+        if (!shaded) return fill;
+        float width = float(textureSize(relief,0).x);
+        vec2 at = (uv*256. + .5*(width-256.))/width;
+        float light = (texture(relief,at).r*255.-128.)/126.;
+        return light < 0. ? mix(fill,vec3(.045,.105,.145),-.285*light)
+                          : mix(fill,vec3(1.,.985,.91),.245*light);
+      }
       float ringOpacity(float diameter, float width) {
         return diameter == 0. ? 1. : smoothstep(2.,6.,diameter*cssScale-width);
       }
@@ -345,8 +355,12 @@ function depthProgram(gl) {
           vec2 ring = uv.x+uv.y < 1. ? labelLoops.xy : labelLoops.zw;
           if ((ring.y < 0.) != land) discard;
           colour = texture(ink,uv) * (wet*ringOpacity(ring.x,min(abs(ring.y),maxStrokeWidth)));
-        } else if (land) colour = vec4(ground(-1.-depth),1.);
-        else colour = vec4(water(depth)*wet,wet);
+        } else {
+          vec3 fill = land ? ground(-1.-depth) : water(depth);
+          // A display-only coastal estimate isn't a measured slope.
+          if (land || sampleData.x > 0.) fill = hillshade(fill);
+          colour = vec4(fill*wet,wet);
+        }
       }`],
   ]);
 }
@@ -385,10 +399,11 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
   let lastExtrema;
   const ramp = new Float32Array(depthColours.flat().map(c => c / 255));
   let openWater, dryLand, shoreCanvas, maxTextureSize, shoreMap, estimateFrame, estimateSize;
+  let shaded;
   let panFrame, panProgram, panRect, panCacheFailed = false;
   const transparent = new Float32Array(4);
   let program, quad, rect, depths, heights, sharedScale, sharedLand, linearLand, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
-  let worker, job, workerFailed = false;
+  let worker, job, reliefJob, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fittingLand, fitTimer, nextFit = 0;
   function bindShore(gl, tile, resolution, settled, neighbours) {
@@ -469,6 +484,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
     if (tile.texture) gl.deleteTexture(tile.texture);
     if (tile.shoreTexture) gl.deleteTexture(tile.shoreTexture);
     if (tile.estimates) gl.deleteTexture(tile.estimates);
+    if (tile.relief) gl.deleteTexture(tile.relief);
     if (tile.ink) gl.deleteTexture(tile.ink);
     if (tile.source) gl.deleteTexture(tile.source);
     for (const surface of bothSurfaces)
@@ -536,31 +552,55 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,previous);
     return complete;
   }
-  function prepare(tile, neighbours, z, keys, surfaces) {
+  function submit(task, neighbours) {
     if (!worker) {
       worker = new Worker(new URL("./field-contour-worker.js",import.meta.url),{type:"module"});
       worker.onmessage = ({data}) => {
-        if (!job.tile.request.signal.aborted) {
-          job.tile.result = data;
-          job.tile.resultKeys = job.keys;
+        if (data.relief) {
+          reliefJob.forEach(({tile,key},i) => {
+            if (!tile.request.signal.aborted) tile.pendingRelief = {key,image:data.relief[i]};
+          });
+          reliefJob = null;
+        } else {
+          if (!job.tile.request.signal.aborted) {
+            job.tile.result = data;
+            job.tile.resultKeys = job.keys;
+          }
+          job = null;
         }
-        job = null;
         map.triggerRepaint();
       };
       worker.onerror = event => {
-        console.warn("Bathymetry contours:",event.message);
+        console.warn("Bathymetry contours and hillshading:",event.message);
+        worker.terminate();
+        worker = null;
+        sent.clear();
         workerFailed = true;
-        job = null;
+        job = reliefJob = null;
         map.triggerRepaint();
       };
     }
-    const inputs=[];
+    const inputs = [];
     for (const data of neighbours) if (data && !sent.has(data.generation)) {
       const {generation,samples,sources,gridIds}=data;
       inputs.push({generation,samples,sources,gridIds}); sent.add(generation);
     }
-    job = {tile,keys};
-    worker.postMessage({inputs,keys:neighbours.map(n=>n?.generation),z,surfaces});
+    worker.postMessage({...task,inputs});
+  }
+  function installRelief(gl, tile, key) {
+    const result = tile.pendingRelief;
+    tile.pendingRelief = null;
+    if (tile.reliefKey === key) return true;
+    if (result?.key !== key) return false;
+    const width = Math.sqrt(result.image.length);
+    if (!tile.relief) tile.relief = texture(gl,gl.TEXTURE7,gl.LINEAR);
+    else {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D,tile.relief);
+    }
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,width,width,0,gl.RED,gl.UNSIGNED_BYTE,result.image);
+    tile.reliefKey = key;
+    return true;
   }
   function install(gl, tile, surface, key, {segments,labels}) {
     const total=segments.length/8, batches=[];
@@ -665,6 +705,8 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       gl.uniform1i(gl.getUniformLocation(program,"samples"),0);
       gl.uniform1i(gl.getUniformLocation(program,"shoreline"),3);
       gl.uniform1i(gl.getUniformLocation(program,"estimates"),5);
+      gl.uniform1i(gl.getUniformLocation(program,"relief"),7);
+      shaded = gl.getUniformLocation(program,"shaded");
       gl.uniform1i(gl.getUniformLocation(program,"ink"),1);
       gl.uniform1i(gl.getUniformLocation(program,"sources"),2);
       gl.uniform1i(gl.getUniformLocation(program,"segments"),4);
@@ -756,7 +798,8 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
         }
         openingState = Number.isFinite(range[0]) ? "depth" : pending ? "loading" : failed ? "failed" : "no-depth";
       }
-      statusChanged(pending, failed || inlandFailed || (band.contours && workerFailed));
+      const showContours = band.contours, showRelief = band.hillshading;
+      statusChanged(pending, failed || inlandFailed || ((showContours || showRelief) && workerFailed));
       const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}:${pending}:${band.fittingLand}`;
       if (lastFit !== boundsKey) {
         const now = performance.now();
@@ -810,14 +853,25 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       // to fit: at most 32 MiB of RGBA across the visible canonical tiles.
       const pan = !settled && !map.isZooming() && z <= 1 &&
         resolution === target && (resolution*n)**2*4 <= 32*1024**2;
+      // Batch the small lighting textures into a single repaint, rather
+      // than revealing one tile per frame. Wrapped copies share a texture.
+      const lighting = showRelief && settled && !reliefJob && !workerFailed ? new Map() : null;
+      gl.uniform1i(shaded,false);
       for (const { tile, x, y } of draw) {
-        const showContours = band.contours;
-        if (showContours && settled) {
-          const neighbours = [];
+        let apron;
+        if ((showContours || lighting) && settled) {
+          apron = [];
           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
             const k = keyFor(x+dx,y+dy);
-            neighbours.push(visible.has(k) ? tiles.get(k)?.data : undefined);
+            apron.push(visible.has(k) ? tiles.get(k)?.data : undefined);
           }
+        }
+        if (lighting) {
+          const ids = apron.map(t => t?.generation), key = ids.join("/");
+          if (!installRelief(gl,tile,key)) lighting.set(tile,{tile,key,y,ids,apron});
+        }
+        if (showContours && settled) {
+          const neighbours = apron;
           // Submit missing surfaces together. A newly loaded inland neighbour
           // cannot alter marine crossings, and toggles reuse both meshes.
           const keys = {}, missing = [];
@@ -842,7 +896,10 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
           }
           tile.result = null;
           if (changed || tile.labelScale !== contourLabelScale) updateLabels(gl,tile,contourLabelScale);
-          if (missing.length && !job && !workerFailed) prepare(tile,neighbours,z,keys,missing);
+          if (missing.length && !job && !workerFailed) {
+            job = {tile,keys};
+            submit({keys:neighbours.map(n=>n?.generation),z,surfaces:missing},neighbours);
+          }
         }
         let neighbours;
         if (tile.data.drySources) {
@@ -867,8 +924,13 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
           settled, neighbours);
         gl.activeTexture(gl.TEXTURE5);
         gl.bindTexture(gl.TEXTURE_2D,neighbours ? tile.estimates : openWater);
+        if (showRelief) {
+          gl.uniform1i(shaded,!!tile.relief);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D,tile.relief ?? openWater);
+        }
         const cached = pan && !panCacheFailed && paintPanImage(gl,tile,resolution,showContours,
-          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${landRange}:${band.linearLand}:${band.shared}:${band.sharedLand}:${showContours}`);
+          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${landRange}:${band.linearLand}:${band.shared}:${band.sharedLand}:${showContours}:${showRelief && tile.reliefKey}`);
         if (cached) gl.useProgram(panProgram);
         gl.uniform4f(cached ? panRect : rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
           (x+1-left)*side*2/w-1, 1-(y+1-top)*side*2/h);
@@ -879,12 +941,16 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
           gl.useProgram(program);
         } else drawTile(gl,tile,showContours);
       }
+      if (lighting?.size) {
+        reliefJob = [...lighting.values()];
+        submit({z,relief:reliefJob.map(({ids,y}) => ({keys:ids,y}))},reliefJob.flatMap(t=>t.apron));
+      }
       gl.bindVertexArray(null);
       reportOpening(openingState);
     },
     onRemove(_, gl) {
       worker?.terminate();
-      worker=null; job=null; workerFailed=false; sent.clear();
+      worker=null; job=null; reliefJob=null; workerFailed=false; sent.clear();
       for (const tile of tiles.values()) release(gl, tile);
       tiles.clear();
       markers.show([]);
