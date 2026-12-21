@@ -242,7 +242,7 @@
                     </div>
                     <div>
                       <label>Rivers<input id="field-rivers" type="checkbox" role="switch" aria-describedby="field-rivers-hint" autocomplete="off" checked></label>
-                      <small id="field-rivers-hint" hidden>Zoom in for smaller waterways. Lines appear from zoom 9.</small>
+                      <small id="field-rivers-hint" hidden>Zoom in for smaller waterways. Lines appear from zoom 9. Hidden during sea level simulation.</small>
                       <label>Ferry routes<input id="field-ferries" type="checkbox" role="switch" aria-describedby="field-ferries-hint" autocomplete="off"></label>
                       <small id="field-ferries-hint" hidden>Mapped crossings appear from zoom 6. Not live traffic.</small>
                     </div>
@@ -277,9 +277,16 @@
                     <small id="field-geology-hint">Select a map feature, or press Enter at map centre.</small>
                   </div>
                   <div id="field-colours-options" hidden>
-                    <div class="field-palettes">
-                      <label>Use sea colours<input id="field-sea-colours" type="checkbox" role="switch" aria-describedby="field-shared-hint" autocomplete="off"></label>
-                      <label>Use land colours<input id="field-land-colours" type="checkbox" role="switch" aria-describedby="field-shared-hint" autocomplete="off"></label>
+                    <div id="field-level-controls">
+                      <div class="field-band-heading"><strong>Sea level</strong><span id="field-level-state">Today</span></div>
+                      <div id="field-level-band" class="field-band">
+                        <input id="field-sea-level" type="range" step="1" value="0" aria-label="Sea level" aria-describedby="field-level-hint" autocomplete="off">
+                      </div>
+                      <div class="field-level-entry">
+                        <input id="field-level-metres" type="number" step="1" value="0" required aria-label="Sea level in metres" aria-describedby="field-level-hint" autocomplete="off"> m
+                        <button type="button" id="field-level-reset">Reset</button>
+                      </div>
+                      <small id="field-level-hint">Elevation only. Readings stay real.</small>
                     </div>
                     <template id="field-colour-scale">
                       <div class="field-band-heading"><strong></strong><span></span></div>
@@ -295,10 +302,6 @@
                     <div id="field-depth-scale" class="field-scale">
                       <label>Fit to view<input id="field-fit-depths" type="checkbox" role="switch" aria-controls="field-depth-band" aria-describedby="field-depth-hint" autocomplete="off"></label>
                       <small id="field-depth-hint" hidden>Fit to visible water depths. Turn off to adjust the current limits.</small>
-                    </div>
-                    <div id="field-shared-scale" class="field-scale" hidden>
-                      <label>Fit colours to view<input id="field-fit-shared" type="checkbox" role="switch" aria-controls="field-shared-band" aria-describedby="field-shared-hint" autocomplete="off"></label>
-                      <small id="field-shared-hint" hidden>One continuous scale from seabed to summit. Choose either palette or turn both off for separate scales. Fit uses the lowest and highest visible samples. Turn fit off to adjust the limits.</small>
                     </div>
                   </div>
                   <button type="button" id="field-close-tray" aria-label="Close layer options">×</button>
@@ -471,8 +474,9 @@
       <div id="field-about-page" hidden>
         <section><h3>At map centre</h3><p id="field-chart-status">No centre reading yet.</p></section>
         <section><h3>Map layers</h3>
-          <p><strong>Colours</strong> controls the land and depth scales. Land is always coloured where valid elevations are available. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Use sea colours</strong> runs continuously from dark blue at the deepest seabed to pale green at the highest peak. <strong>Use land colours</strong> uses lowland green through to summit white instead. Turn both off for separate scales. Negative metres show depths below the source datum or, in supported lakes, below the lake reference surface. Positive metres show land elevation. Fit uses the lowest and highest visible samples. Contour labels with a + show elevation; unsigned labels show depth.</p>
-          <p><strong>Hillshading</strong> lights land and seabed from the northwest. It emphasises slopes in the available grid without changing depths, elevations or contours. A darker slope is not necessarily deeper.</p>
+          <p><strong>Colours</strong> controls the land and depth scales. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Sea level</strong> changes the colours only. Drag from dry seabed (−12,000 m) to a submerged world (+9,000 m), or enter whole metres. Reset returns to today’s shoreline at 0 m.</p>
+          <p>Simulated colours and fits use height above or depth below the selected level. This compares grid elevations, not connected water or flooding. Grey means no displayed grid. Many lakes show surface heights, not beds. Rivers are hidden. Source datums differ. Readings, contours and markers stay real: negative metres show depths below the source datum or lake reference, positive metres show elevation. Contour labels with a + show elevation; unsigned labels show depth.</p>
+          <p><strong>Hillshading</strong> lights land and seabed from the northwest, including at simulated sea levels. It emphasises slopes in the available grid without changing depths, elevations or contours. A darker slope is not necessarily deeper.</p>
           <p><strong>Highest &amp; lowest</strong> compares visible NOAA grid samples with 37,354 selected GeoNames summit records and eight surveyed ocean deeps, even when names are off. Triangles point to the recorded location or, for ≈ readings, the grid cell centre. A more extreme grid value wins. Coverage is incomplete: zoom, missing data and different vertical datums can change the result. Heights and depths are rounded to metres. The centre reading and colour scales still use only the grid.</p>
           <p>Mount Everest: <a href="https://ir.china-embassy.gov.cn/eng/zyxw/202012/t20201210_1926302.htm">Nepal–China survey</a>, 8,848.86 m. Challenger Deep: <a href="https://repository.library.noaa.gov/view/noaa/33477/noaa_33477_DS1.pdf">Greenaway et al.</a>, 10,935 m below mean sea level (±6 m at 95% confidence). Seven other sites: <a href="https://doi.org/10.1002/gdj3.122">Bongiovanni, Stewart &amp; Jamieson, Five Deeps</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). These are surveyed points, not depths inferred from landmark labels.</p>
           <p><strong>Roads</strong> starts off and remembers your choice. <strong>Rivers</strong> shows mapped river areas. Zoom in for smaller waterways: lines appear from zoom 9.</p>

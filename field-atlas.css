@@ -550,7 +550,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   border-top: 1px solid var(--rule);
   padding-top: 4px;
 }
-#field-magnitude {
+#field-magnitude, #field-level-metres {
   width: 65px;
   min-height: 30px;
   padding: 2px 4px;
@@ -560,8 +560,8 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   color: var(--ink);
   border: 1px solid var(--rule);
 }
-#field-magnitude::-webkit-inner-spin-button { opacity: 1; }
-#field-magnitude:invalid { border-color: #9e3520; }
+:is(#field-magnitude, #field-level-metres)::-webkit-inner-spin-button { opacity: 1; }
+:is(#field-magnitude, #field-level-metres):invalid { border-color: #9e3520; }
 #field-quake-scale { display: grid; grid-column: 1 / -1; grid-template-columns: inherit; column-gap: inherit; }
 #field-quake-hint { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--muted); }
 #field-quake-status { font-variant-numeric: tabular-nums; }
@@ -587,18 +587,31 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   column-gap: 16px;
   align-items: center;
 }
-.field-palettes { grid-row: 1 / 3; }
-#field-depth-scale { border-top: 1px solid var(--rule); }
+#field-level-controls { grid-row: 1 / 3; width: 206px; }
+#field-level-band { margin: 0 8px; }
+#field-level-band::before {
+  background: linear-gradient(to right, #aa885c, #c1d196 var(--today), #c6ded0 var(--today), #285570);
+}
+#field-level-band::after {
+  left: var(--today); width: 2px; height: 14px; top: calc(50% - 7px); background: var(--ink);
+}
+#field-level-band input { pointer-events: auto; cursor: ew-resize; }
+.field-level-entry { display: flex; gap: 4px; align-items: center; }
+#field-level-metres { width: 84px; }
+.field-screen #field-level-reset { margin-left: auto; min-height: 30px; padding: 0 10px; color: var(--field-accent); }
+#field-level-hint { display: block; margin: 5px 0; color: var(--muted); }
+#field-rivers:disabled { opacity: .5; cursor: not-allowed; }
+#field-terrain-scale:not([hidden]) + #field-depth-scale { border-top: 1px solid var(--rule); }
 @media (min-width: 871px) {
   #field-land-options > div + div {
     padding-left: 16px;
     border-left: 1px solid var(--rule);
   }
-  .field-palettes {
+  #field-level-controls {
     padding-right: 16px;
     border-right: 1px solid var(--rule);
   }
-  #field-shared-scale { grid-row: 1 / 3; }
+  #field-colours-options:has(.field-scale[hidden]) .field-scale { grid-row: 1 / 3; }
 }
 .field-scale {
   display: grid;
@@ -637,7 +650,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   --ring: radial-gradient(circle, var(--paper) 6.5px, var(--rim) 7px 8.75px, var(--paper) 9.25px 9.5px, transparent 10px);
   touch-action: none;
 }
-.field-band:not(.field-band-key):has(input:disabled) { filter: grayscale(1) contrast(.12) brightness(1.74); }
+.field-band:has(input:disabled) { filter: grayscale(1) contrast(.12) brightness(1.74); }
 .field-band::before, .field-band::after {
   content: ""; position: absolute; top: calc(50% - 4px); height: 8px; border-radius: 4px;
 }
@@ -1337,8 +1350,13 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   #field-colours-options { display: block; }
   #field-land-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
   #field-land-options > div { display: contents; }
-  #field-sea-options, .field-palettes { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 10px; }
-  .field-palettes { border-bottom: 1px solid var(--rule); }
+  #field-sea-options { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 10px; }
+  #field-level-controls { width: auto; border-bottom: 1px solid var(--rule); }
+  @media (min-width: 360px) {
+    #field-level-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }
+    .field-level-entry { grid-area: 1 / 2 / 3; align-self: center; }
+    #field-level-hint { grid-column: 1 / -1; margin-top: 0; }
+  }
   #field-layer-tray .field-scale { grid-template-columns: minmax(0, 1fr) 144px; }
   .field-screen #field-close-tray { align-self: flex-start; }
 }
@@ -1353,6 +1371,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 }
 @media (max-width: 650px) and (min-height: 541px) and (max-height: 780px) {
   .field-layers #field-layer-tray[aria-labelledby="field-geology"] { max-width: calc(100vw - 64px); }
+  .field-layers #field-layer-tray[aria-labelledby="field-colours"] { max-height: calc(100dvh - 414px); }
 }
 @media (max-width: 545px), (max-width: 650px) and (max-height: 780px) {
   #field-geology-options { grid-template-columns: 1fr; }
@@ -1401,5 +1420,5 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   #field-layer-tray .field-scale { grid-template-columns: minmax(0, 1fr) 64px; }
   #field-layer-tray .field-scale label { text-align: center; }
   #field-land-options { grid-template-columns: 1fr; }
-  .field-palettes label, #field-sea-options label { width: 100%; }
+  #field-sea-options label { width: 100%; }
 }

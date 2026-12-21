@@ -1,4 +1,4 @@
-import { depthColours, terrainStops } from "./field-bathymetry.js";
+import { depthColours, seaLevelLimits, terrainStops } from "./field-bathymetry.js";
 
 // Round up, keeping about twenty divisions of headroom precision (635 -> 650).
 function ceiling(depth) {
@@ -12,8 +12,20 @@ const by = id => document.getElementById(`field-${id}`);
 const normal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const precise = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 });
 const rgb = values => `rgb(${values.join(" ")})`;
-const seaKey = depthColours.map(rgb), landKey = terrainStops.map(stop => rgb(stop.slice(1)));
-const sharedSeaKey = seaKey.toReversed();
+const seaKey = depthColours.map(rgb).join(",");
+const summit = terrainStops.at(-1)[0];
+
+// Ease from today's lowland detail to even steps across a drained world.
+// The key and the shader use the same stop positions, including after a fit.
+function terrainRamp(weight) {
+  const stops = terrainStops.map(([height, ...colour], i) =>
+    [height * (1 - weight) + summit * weight * i / (terrainStops.length - 1), ...colour]);
+  return {
+    weight, key: stops.map(([h, ...colour]) => `${rgb(colour)} ${100*h/summit}%`).join(","),
+    values: new Float32Array(stops.flatMap(([h,r,g,b]) => [h,r/255,g/255,b/255])),
+  };
+}
+const lowlands = terrainRamp(0), linear = terrainRamp(1);
 
 function colourScale(id, title, names, subject, repaint, signal) {
   const root = by(`${id}-scale`), fit = root.querySelector("input[type=checkbox]");
@@ -23,20 +35,19 @@ function colourScale(id, title, names, subject, repaint, signal) {
   output.id = `field-${id}-window`;
   track.id = `field-${id}-band`;
   const [low, high] = track.children;
-  const land = id === "terrain", shared = id === "shared";
-  const minimum = shared ? -12000 : 0;
-  const initialMax = land ? terrainStops.at(-1)[0] : shared ? 9000 : 12000;
-  let maximum = initialMax;
+  const land = id === "terrain", minimum = 0;
+  let maximum = land ? summit : -seaLevelLimits.min;
   let range = [minimum, maximum];
-  let visible, last, pending = false;
-  // The original terrain ramp gives more space to low elevations. Fitting
-  // uses even steps and unlocking retains that mapping and the exact limits.
-  const fixed = land && landKey.map((c,i) => `${c} ${100*terrainStops[i][0]/maximum}%`).join(",");
+  let visible, last, today, pending = false;
+  let ramp = lowlands;
+  const colours = land ? terrainStops.map(stop => stop.slice(1)) : depthColours;
+  track.style.setProperty("--first", rgb(colours[0]));
+  track.style.setProperty("--last", rgb(colours.at(-1)));
   function show() {
     const [lo, hi] = range, fitted = fit.checked;
     const format = (lo !== 0 && Math.abs(lo) < .005) || (hi !== 0 && Math.abs(hi) < .005) ||
       (lo !== hi && normal.format(lo) === normal.format(hi)) ? precise : normal;
-    const value = v => shared && v !== 0 ? `${v < 0 ? "−" : "+"}${format.format(Math.abs(v))}` : format.format(v);
+    const value = v => format.format(v);
     const metres = lo === hi ? `${value(lo)} m` : `${value(lo)} – ${value(hi)} m`;
     const unknown = fitted && !visible;
     let label = metres;
@@ -53,21 +64,14 @@ function colourScale(id, title, names, subject, repaint, signal) {
     const position = v => `${100 * (v - minimum) / (maximum - minimum)}%`;
     track.style.setProperty("--shallow", position(fitted ? minimum : lo));
     track.style.setProperty("--deep", position(fitted ? maximum : hi));
-    const colours = shared ? (by("land-colours").checked ? landKey : sharedSeaKey) : land ? landKey : seaKey;
-    track.style.setProperty("--first", colours[0]);
-    track.style.setProperty("--last", colours.at(-1));
-    const palette = fixed && !linear ? fixed : colours.join(",");
-    const flat = shared && fitted && visible && lo === hi;
-    track.style.setProperty("--palette", flat ? "var(--last),var(--last)" : palette);
-    track.classList.toggle("field-band-key", shared && !unknown);
+    track.style.setProperty("--palette", land ? ramp.key : seaKey);
     output.textContent = label;
   }
-  let linear = !land;
   function sync() {
     if (fit.checked && last && !root.hidden) {
-      linear = true;
+      ramp = linear;
       range = last;
-      maximum = shared ? Math.max(initialMax, range[1]) : ceiling(range[1]);
+      maximum = ceiling(range[1]);
     }
     show();
   }
@@ -98,12 +102,28 @@ function colourScale(id, title, names, subject, repaint, signal) {
   }
   fit.addEventListener("change", () => { sync(); repaint(); }, {signal});
   root.prepend(fragment);
+  root.hidden = fit.disabled = false;
+  sync();
   return {
     get range() { return range; },
-    get linear() { return linear; },
+    get ramp() { return ramp; },
     get fitting() { return fit.checked && !root.hidden; },
-    enable(enabled) {
-      root.hidden = fit.disabled = !enabled;
+    setExtent(extent, palette = lowlands) {
+      // Keep today's exact manual limits and fit preference across a simulation.
+      // A new waterline changes the origin of both simulated scales.
+      if (extent === undefined) {
+        ({ range, maximum, ramp } = today);
+        fit.checked = today.fitting;
+        today = undefined;
+      } else {
+        today ??= { range, maximum, ramp, fitting: fit.checked };
+        maximum = Math.max(1, extent);
+        range = [0, maximum];
+        ramp = palette;
+      }
+      root.hidden = fit.disabled = extent === 0;
+      visible = last = undefined;
+      pending = true;
       sync();
     },
     observe(lo, hi, loading) {
@@ -118,43 +138,61 @@ function colourScale(id, title, names, subject, repaint, signal) {
   };
 }
 
-export function depthBand(repaint) {
+export function depthBand(repaint, levelChanged) {
   const events = new AbortController(), { signal } = events;
-  const sea = by("sea-colours"), ground = by("land-colours"), contours = by("contours");
   const hillshading = by("hillshading");
+  const slider = by("sea-level"), entry = by("level-metres"), contours = by("contours");
+  const state = by("level-state"), reset = by("level-reset");
   const depth = colourScale("depth", "Depth colours", ["Shallow","Deep"], "depths", repaint, signal);
   const land = colourScale("terrain", "Land colours", ["Low land","High land"], "elevations", repaint, signal);
-  const shared = colourScale("shared", "Land & sea", ["Lower shared","Upper shared"], "samples", repaint, signal);
-  const joined = () => sea.checked || ground.checked;
-  function update() {
-    depth.enable(!joined());
-    land.enable(!joined());
-    shared.enable(joined());
+  let level = 0, revision = 0;
+  const { min, max } = seaLevelLimits;
+  entry.min = slider.min = min;
+  entry.max = slider.max = max;
+  slider.parentElement.style.setProperty("--today", `${100 * -min / (max - min)}%`);
+  function setLevel(value) {
+    slider.value = value;
+    if (entry.valueAsNumber !== value) entry.value = value;
+    reset.disabled = !value;
+    state.textContent = !value ? "Today" : value === min ? "All land" : value === max ? "All water" : "Simulated";
+    slider.setAttribute("aria-valuetext", `${normal.format(value)} metres, ${state.textContent}`);
+    if (level === value) return;
+    const changedMode = (level === 0) !== (value === 0);
+    level = value;
+    revision++;
+    depth.setExtent(level ? level - min : undefined);
+    land.setExtent(level ? max - level : undefined, level < 0 ? terrainRamp(level / min) : lowlands);
+    levelChanged(changedMode);
   }
-  update();
-  for (const input of [sea, ground]) input.addEventListener("change", () => { update(); repaint(); }, {signal});
+  setLevel(0);
+  slider.addEventListener("input", () => setLevel(slider.valueAsNumber), {signal});
+  entry.addEventListener("input", () => {
+    if (entry.validity.valid) setLevel(entry.valueAsNumber);
+  }, {signal});
+  entry.addEventListener("blur", () => { entry.value = level; }, {signal});
+  entry.addEventListener("keydown", event => {
+    if (event.key === "Enter" && entry.reportValidity()) entry.blur();
+  }, {signal});
+  reset.addEventListener("click", () => { setLevel(0); slider.focus(); }, {signal});
   contours.addEventListener("change", repaint, {signal});
   hillshading.addEventListener("change", repaint, {signal});
   return {
-    get range() { return joined() ? shared.range : depth.range; },
-    get following() { return depth.fitting || shared.fitting; },
+    get level() { return level; },
+    get revision() { return revision; },
+    get range() { return depth.range; },
+    get following() { return depth.fitting; },
     get contours() { return contours.checked; },
     get hillshading() { return hillshading.checked; },
-    get shared() { return joined(); },
-    get sharedLand() { return ground.checked; },
-    get fittingLand() { return land.fitting || shared.fitting; },
+    get fittingLand() { return land.fitting; },
     get landRange() { return land.range; },
-    get linearLand() { return land.linear; },
+    get landRamp() { return land.ramp; },
     observe([lo, hi, bottom, top], loading) {
       depth.observe(lo, hi, loading);
-      if (bottom !== undefined) {
-        land.observe(bottom, top, loading);
-        shared.observe(Math.min(-hi, bottom), Math.max(-lo, top), loading);
-      }
+      if (bottom !== undefined) land.observe(bottom, top, loading);
     },
     destroy() {
       events.abort();
-      for (const scale of [depth, land, shared]) scale.remove();
+      for (const scale of [depth, land]) scale.remove();
     },
   };
 }

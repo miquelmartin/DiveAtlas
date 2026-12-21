@@ -27,7 +27,7 @@ Fixed reference heights are 2022 observed water-level medians, rounded to the ne
 | Caspian Sea | −28 | NASA 000270 | −653 → 625 |
 | Baker Lake (Nunavut) | 0 | 8322578083 | −24 → 24 |
 
-Depth is the reference height minus a valid ETOPO bed height, only when positive and inside the identified lake. Contours cannot join across different lake references. Lake depth participates in the water fit and signed shared colours; the negative value on the shared scale is **relative to the lake**, not the bed's global elevation. The centre details also quote the bed height in EGM2008. Shoreline islands, omitted features, invalid cells, and points where a native cell centre falls outside the lake do not supply lake readings. Shortbread omits the named polygons at world overview zooms; the Caspian’s duplicate `ocean` geometry is not a substitute. Survey epochs, coarse cells, changing water levels and shoreline disagreement all limit accuracy.
+Depth is the reference height minus a valid ETOPO bed height, only when positive and inside the identified lake. Contours cannot join across different lake references. Today’s water fit uses depth **relative to the lake**, not the bed's global elevation. The centre details also quote the bed height in EGM2008. Shoreline islands, omitted features, invalid cells, and points where a native cell centre falls outside the lake do not supply lake readings. Shortbread omits the named polygons at world overview zooms; the Caspian’s duplicate `ocean` geometry is not a substitute. Survey epochs, coarse cells, changing water levels and shoreline disagreement all limit accuracy.
 
 The other four Table 3 entries were checked against actual XYZ 9 tiles. **Lake Melville, Bras d’Or and Selawik** already have `ocean` coverage at the listed centres (ETOPO elevations −177, −11 and −3 m); the ordinary marine datum and clipping are retained, not relabelled as verified lake levels. **Laguna Merín/Mirim** is withheld: its near-sea-level surface and shallow-lagoon setting do not reconcile with the grid (−34 m at the table centre; the fifth percentile of eligible sampled elevations in that tile was −43 m). A listed waterbody is not by itself proof that its depths are reliable.
 
@@ -108,21 +108,27 @@ limits for dragging or keyboard adjustment. Until first fitted, the terrain
 scale retains its closer lowland colour stops. Neither independent fit changes
 contour levels, source resolution or the other surface's colours.
 
-**Use sea colours** and **Use land colours** are mutually exclusive. Either
-replaces both controls with one signed elevation scale, initially −12,000 to
-+9,000 m. From lowest to highest, sea colours run from dark blue to the pale
-shallows colour, and land colours from lowland green to summit white. Neither
-restarts at zero. Values are relative to each grid's datum, as on the crosshair.
-Switching palettes keeps the range and fit. The browser remembers the palette
-on reload, not the limits or fit.
-**Fit colours to view** uses the lowest and highest valid visible samples.
-An ocean-only range can be entirely negative, a land-only range entirely
-positive. A uniform view has one value and colour. Missing or masked cells
-do not contribute. Turning fit off keeps the limits for adjustment. Turning
-off shared colours restores the independent settings. Fitting stays active
-when changing trays or folding the Layers bar. No additional
-grid requests are needed. A fine ocean edge (0.625 CSS px, `#215461` at 32%
-opacity) overlays the shared ramp even with **Contour lines** off.
+### Sea level
+
+At 0 m the chart uses today's water masks and the scale settings described
+above. Drag **Sea level**, use the arrow keys or enter whole metres. **Reset**
+restores 0 m and the original scale settings. Reloading also starts at 0 m.
+
+Away from zero, a cell below the selected level uses the depth ramp; other
+cells use the land ramp. Each scale now measures metres from that level.
+Moving the waterline resets manual limits to the new span; enabled fits keep
+following the visible grid, even with Layers folded. At −12,000 m the entire
+range uses the land ramp; at +9,000 m it uses the depth ramp. These rounded
+limits bracket the surveyed extremes, not new measurements.
+
+This is not a flood prediction. There is no test for ocean connectivity,
+tides, barriers or drainage. Source datums and sampling intervals differ.
+Today's shoreline, rivers and land fills are hidden; grey denotes missing,
+loading or out-of-scale grid coverage. The comparison uses unmodified grid
+heights, including below-datum land and lake beds where available. Many
+inland waters have only a surface height, so draining them cannot reveal
+unknown relief. Crosshair readings, contours, records and other overlays
+retain their original values and masks. No simulated depth becomes a reading.
 
 While panning the world overview (XYZ 0–1), the chart can reuse a full-density
 image of each visible depth tile, including its shore mask, contours and metre

@@ -665,17 +665,6 @@ export function createFieldAtlas(navigate) {
     control.checked = preference.enabled;
     control.addEventListener("change", () => { preference.enabled = control.checked; });
   }
-  const seaColours = by("sea-colours"), landColours = by("land-colours");
-  const seaPreference = layerPreference("sea-colours"), landPreference = layerPreference("land-colours");
-  seaColours.checked = seaPreference.enabled;
-  landColours.checked = !seaColours.checked && landPreference.enabled;
-  for (const [control, other] of [[seaColours, landColours], [landColours, seaColours]]) {
-    control.addEventListener("change", () => {
-      if (control.checked) other.checked = false;
-      seaPreference.enabled = seaColours.checked;
-      landPreference.enabled = landColours.checked;
-    });
-  }
   const tray = by("layer-tray"), layerGroups = options.querySelectorAll(".field-groups button");
   function showGroup(button) {
     for (const group of layerGroups) {

@@ -1,5 +1,5 @@
 import { MercatorCoordinate } from "../vendor/maplibre-gl.mjs";
-import { bathymetryGrids, depthColours, paintWaterMask, terrainStops, tileAt } from "./field-bathymetry.js";
+import { bathymetryGrids, depthColours, paintWaterMask, seaLevelLimits, terrainStops, tileAt } from "./field-bathymetry.js";
 import { contourLabels, indexContourWidth, mayHaveContours, ordinaryContourWidth } from "./field-contours.js";
 
 const size = 256, block = 16;
@@ -28,7 +28,7 @@ function scan(samples, x0, y0, x1, y1, range) {
   }
 }
 
-function indexTile({ samples, sources, shore, inland, drySources }) {
+function indexTile({ samples, sources, shore, inland, drySources, elevations, elevationSources }) {
   const blocks = [];
   const depthRange = [Infinity, -Infinity], landRange = [Infinity, -Infinity];
   for (let y = 0; y < size; y += block) {
@@ -47,7 +47,7 @@ function indexTile({ samples, sources, shore, inland, drySources }) {
     if (!sources[i] || !samples[2*i+1]) continue;
     gridIds.add(samples[2*i] < 0 ? -sources[i] : sources[i]);
   }
-  return { samples, sources, shore, inland, drySources, gridIds, blocks, depthRange, landRange };
+  return { samples, sources, shore, inland, drySources, elevations, elevationSources, gridIds, blocks, depthRange, landRange };
 }
 
 // Only already-loaded neighbours supply the gutter. An absent tile, invalid
@@ -71,7 +71,26 @@ function coastalCells(neighbours, z) {
   return cells;
 }
 
-function includeVisible(tile, x0, y0, x1, y1, range) {
+function includeVisible(tile, x0, y0, x1, y1, range, level = 0) {
+  // The present-day block index cannot tell which cells have crossed the
+  // new waterline. Scan only the visible grid when simulation fit is on.
+  if (level) {
+    for (let y = y0; y < y1; y++) {
+      for (let i = y * size + x0; i < y * size + x1; i++) {
+        const height = tile.elevations[i] - level;
+        if (!Number.isFinite(height)) continue;
+        if (height < 0 || level === seaLevelLimits.max) {
+          const depth = Math.max(0, -height);
+          range[0] = Math.min(range[0], depth);
+          range[1] = Math.max(range[1], depth);
+        } else {
+          range[2] = Math.min(range[2], height);
+          range[3] = Math.max(range[3], height);
+        }
+      }
+    }
+    return;
+  }
   for (let y = y0 - y0 % block; y < y1; y += block) {
     for (let x = x0 - x0 % block; x < x1; x += block) {
       if (x >= x0 && x + block <= x1 && y >= y0 && y + block <= y1) {
@@ -183,7 +202,8 @@ function depthProgram(gl) {
       uniform vec2 depths;
       uniform vec3 colours[${depthColours.length}];
       uniform vec2 heights;
-      uniform bool sharedScale, sharedLand, linearLand;
+      uniform float seaLevel;
+      uniform highp sampler2D elevations;
       uniform vec4 ramp[${terrainStops.length}];
       in vec2 uv;
       in vec2 offset;
@@ -202,23 +222,15 @@ function depthProgram(gl) {
       float ringOpacity(float diameter, float width) {
         return diameter == 0. ? 1. : smoothstep(2.,6.,diameter*cssScale-width);
       }
-      vec3 landPalette(float ratio) {
-        float t = ratio * float(${terrainStops.length-1});
-        int i = int(t);
-        return mix(ramp[i].yzw,ramp[min(i+1,${terrainStops.length-1})].yzw,fract(t));
-      }
       vec3 water(float depth) {
         float t = depths.y > depths.x ? (depth - depths.x) / (depths.y - depths.x) : float(depth > depths.y);
         t = clamp(t, 0., 1.);
-        if (sharedLand) return landPalette(1.-t);
         float pos = t * float(${depthColours.length - 1});
         int i = int(pos);
         return mix(colours[i], colours[min(i+1, ${depthColours.length - 1})], fract(pos));
       }
       vec3 ground(float height) {
-        if (sharedScale) return water(-height);
         float ratio = heights.y > heights.x ? clamp((height-heights.x)/(heights.y-heights.x),0.,1.) : float(height > heights.y);
-        if (linearLand) return landPalette(ratio);
         height = ratio * ramp[${terrainStops.length-1}].x;
         vec4 a = ramp[0];
         for (int i=1; i<${terrainStops.length}; i++) {
@@ -279,32 +291,14 @@ function depthProgram(gl) {
           colour = vec4(packedOffset,0.,1.);
           return;
         }
-        // A shoreline pixel straddles both surfaces. Paint its signed grid
-        // colour once under the hairline so the paper cannot bleed through.
-        if (sharedScale && pass == 0 && textureSize(shoreline,0).x > 1) {
-          float radius = ${ordinaryContourWidth} * .5 * shoreMap.x/(256.*cssScale);
-          float lo = wet, hi = wet;
-          const vec2 rays[4] = vec2[4](vec2(1,0),vec2(0,1),vec2(.707107),vec2(.707107,-.707107));
-          for (int i=0;i<4;i++) {
-            float a = texture(shoreline,maskUV+radius*rays[i]).r;
-            float b = texture(shoreline,maskUV-radius*rays[i]).r;
-            lo = min(lo,min(a,b));
-            hi = max(hi,max(a,b));
-          }
-          float alpha = (hi-lo) * .32;
-          if (alpha > 0.) {
-            vec3 ink = vec3(33.,84.,97.)/255.;
-            if (depth == 0. || mask.g > 0.) colour = vec4(ink*alpha,alpha);
-            else colour = vec4(mix(water(depth < 0. ? 1.+depth : depth),ink,alpha),1.);
-            return;
-          }
-        }
+        // Only the simulated fill bypasses today's water masks. Contours and
+        // their labels still belong to the original surface and datum.
         bool land = wet == 0.;
-        if (land) {
+        if (seaLevel != 0. && pass == 0) wet = 1.;
+        else if (land) {
           if (depth >= 0. || mask.g > 0.) discard;
           wet = 1.;
-        } else if (wet == 0.) discard;
-        else if (depth <= 0.) {
+        } else if (depth <= 0.) {
           if (pass != 0 || pad == 0 || sampleData.y >= 0.) discard;
           int factor = textureSize(estimates,0).x/256;
           ivec2 base = clamp(ivec2(cell),ivec2(0),ivec2(255));
@@ -318,17 +312,31 @@ function depthProgram(gl) {
           depth = donor.x;
           wet *= float(alpha)/127.;
         }
+        if (pass == 2) {
+          // Each label is confined to its own half of the two-anchor texture.
+          vec2 ring = uv.x+uv.y < 1. ? labelLoops.xy : labelLoops.zw;
+          if ((ring.y < 0.) != land) discard;
+          colour = texture(ink,uv) * (wet*ringOpacity(ring.x,min(abs(ring.y),maxStrokeWidth)));
+          return;
+        }
+        float height = land ? -1.-depth : -depth;
+        bool exposed = land;
+        if (seaLevel != 0.) {
+          height = texelFetch(elevations,clamp(ivec2(cell),ivec2(0),ivec2(255)),0).r - seaLevel;
+          if (isnan(height)) discard;
+          exposed = height >= 0. && seaLevel != ${seaLevelLimits.max}.;
+        }
+        vec3 fill = exposed ? ground(height) : water(-height);
         if (pass == 1) {
           if (round(texture(sources,uv).r*255.) != (land ? -stroke.z : stroke.z)) discard;
           float u = clamp(dot(offset,delta)/max(dot(delta,delta),1e-14),0.,1.);
           float distance = length(offset-u*delta);
           float alpha = clamp(.5+(stroke.y*.5-distance)/pixel,0.,1.) * wet * ringOpacity(stroke.w,stroke.y);
-          if (land && !sharedScale) {
-            vec3 line = mix(ground(-1.-depth),vec3(.32,.20,.12),.42);
+          if (exposed) {
+            vec3 line = mix(fill,vec3(.32,.20,.12),.42);
             colour = vec4(line*alpha,alpha);
             return;
           }
-          vec3 fill = water(land ? 1.+depth : depth);
           // Choose the lighter or darker contour ink by post-blend contrast
           // against this fragment's current depth fill. In near ties, anchor to
           // the contour sample's own fill luma so neighbouring middle tones
@@ -338,7 +346,7 @@ function depthProgram(gl) {
           const float baseOpacity = .30;
           float darkContrast = abs(dot(mix(fill,darkInk,baseOpacity)-fill,luma));
           float lightContrast = abs(dot(mix(fill,lightInk,baseOpacity)-fill,luma));
-          float fillLuma = dot(fill,luma), sampleLuma = dot(water(land ? -stroke.x : stroke.x),luma);
+          float fillLuma = dot(fill,luma), sampleLuma = seaLevel == 0. ? dot(water(stroke.x),luma) : fillLuma;
           float chooseLight = fillLuma <= .44 ? 1. : fillLuma >= .56 ? 0. : float(sampleLuma < .5);
           float preferredContrast = mix(darkContrast, lightContrast, chooseLight);
           float alternateContrast = mix(lightContrast, darkContrast, chooseLight);
@@ -350,15 +358,9 @@ function depthProgram(gl) {
           float opacity = baseOpacity + clamp((.11 - chosenContrast) * 2.2, 0., .2);
           vec3 line = mix(fill, ink, opacity);
           colour = vec4(line*alpha,alpha);
-        } else if (pass == 2) {
-          // Each label is confined to its own half of the two-anchor texture.
-          vec2 ring = uv.x+uv.y < 1. ? labelLoops.xy : labelLoops.zw;
-          if ((ring.y < 0.) != land) discard;
-          colour = texture(ink,uv) * (wet*ringOpacity(ring.x,min(abs(ring.y),maxStrokeWidth)));
         } else {
-          vec3 fill = land ? ground(-1.-depth) : water(depth);
           // A display-only coastal estimate isn't a measured slope.
-          if (land || sampleData.x > 0.) fill = hillshade(fill);
+          if (seaLevel != 0. || land || sampleData.x > 0.) fill = hillshade(fill);
           colour = vec4(fill*wet,wet);
         }
       }`],
@@ -402,7 +404,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
   let shaded;
   let panFrame, panProgram, panRect, panCacheFailed = false;
   const transparent = new Float32Array(4);
-  let program, quad, rect, depths, heights, sharedScale, sharedLand, linearLand, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
+  let program, quad, rect, depths, heights, seaLevel, landRamp, colours, pass, cssScale, pixel, maxStrokeWidth, labelLoops, generation = 0;
   let worker, job, reliefJob, workerFailed = false;
   const sent = new Set();
   let coverage = { keys: new Set(), loaded: false }, lastFit, following, fittingLand, fitTimer, nextFit = 0;
@@ -482,6 +484,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
     tile.request.abort();
     if (tile.panImage) gl.deleteTexture(tile.panImage);
     if (tile.texture) gl.deleteTexture(tile.texture);
+    if (tile.elevations) gl.deleteTexture(tile.elevations);
     if (tile.shoreTexture) gl.deleteTexture(tile.shoreTexture);
     if (tile.estimates) gl.deleteTexture(tile.estimates);
     if (tile.relief) gl.deleteTexture(tile.relief);
@@ -582,12 +585,12 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
     }
     const inputs = [];
     for (const data of neighbours) if (data && !sent.has(data.generation)) {
-      const {generation,samples,sources,gridIds}=data;
-      inputs.push({generation,samples,sources,gridIds}); sent.add(generation);
+      const {generation,samples,sources,gridIds,elevations,elevationSources}=data;
+      inputs.push({generation,samples,sources,gridIds,elevations,elevationSources}); sent.add(generation);
     }
     worker.postMessage({...task,inputs});
   }
-  function installRelief(gl, tile, key) {
+  function installRelief(gl, tile, key, simulated) {
     const result = tile.pendingRelief;
     tile.pendingRelief = null;
     if (tile.reliefKey === key) return true;
@@ -600,6 +603,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
     }
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,width,width,0,gl.RED,gl.UNSIGNED_BYTE,result.image);
     tile.reliefKey = key;
+    tile.simulatedRelief = simulated;
     return true;
   }
   function install(gl, tile, surface, key, {segments,labels}) {
@@ -689,9 +693,8 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       rect = gl.getUniformLocation(program, "rect");
       depths = gl.getUniformLocation(program, "depths");
       heights = gl.getUniformLocation(program, "heights");
-      sharedScale = gl.getUniformLocation(program, "sharedScale");
-      sharedLand = gl.getUniformLocation(program, "sharedLand");
-      linearLand = gl.getUniformLocation(program, "linearLand");
+      seaLevel = gl.getUniformLocation(program, "seaLevel");
+      landRamp = gl.getUniformLocation(program, "ramp");
       colours = gl.getUniformLocation(program, "colours");
       pass = gl.getUniformLocation(program, "pass");
       cssScale = gl.getUniformLocation(program, "cssScale");
@@ -700,11 +703,10 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       labelLoops = gl.getUniformLocation(program, "labelLoops");
       shoreMap = gl.getUniformLocation(program, "shoreMap");
       estimateSize = gl.getUniformLocation(program, "estimateSize");
-      gl.uniform4fv(gl.getUniformLocation(program,"ramp"),
-        terrainStops.flatMap(([height,r,g,b]) => [height,r/255,g/255,b/255]));
       gl.uniform1i(gl.getUniformLocation(program,"samples"),0);
       gl.uniform1i(gl.getUniformLocation(program,"shoreline"),3);
       gl.uniform1i(gl.getUniformLocation(program,"estimates"),5);
+      gl.uniform1i(gl.getUniformLocation(program,"elevations"),6);
       gl.uniform1i(gl.getUniformLocation(program,"relief"),7);
       shaded = gl.getUniformLocation(program,"shaded");
       gl.uniform1i(gl.getUniformLocation(program,"ink"),1);
@@ -800,16 +802,17 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       }
       const showContours = band.contours, showRelief = band.hillshading;
       statusChanged(pending, failed || inlandFailed || ((showContours || showRelief) && workerFailed));
-      const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}:${pending}:${band.fittingLand}`;
-      if (lastFit !== boundsKey) {
+      const level = band.level;
+      const boundsKey = `${z}:${west}:${east}:${north}:${south}:${generation}:${pending}:${band.fittingLand}:${band.revision}`;
+      if (lastFit !== boundsKey && (!level || band.following || band.fittingLand)) {
         const now = performance.now();
         if (now >= nextFit || (settled && !pending) || (band.following && !following) || (band.fittingLand && !fittingLand)) {
           clearTimeout(fitTimer);
           fitTimer = undefined;
-          const range = band.fittingLand ? [Infinity, -Infinity, Infinity, -Infinity] : [Infinity, -Infinity];
+          const range = level || band.fittingLand ? [Infinity, -Infinity, Infinity, -Infinity] : [Infinity, -Infinity];
           for (const { tile, x, y } of draw) includeVisible(tile.data,
             Math.max(0, west - x * size), Math.max(0, north - y * size),
-            Math.min(size, east - x * size), Math.min(size, south - y * size), range);
+            Math.min(size, east - x * size), Math.min(size, south - y * size), range, level);
           band.observe(range, pending);
           lastFit = boundsKey;
           nextFit = now + 100;
@@ -827,15 +830,11 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
 
       gl.useProgram(program);
       gl.bindVertexArray(quad);
-      // The sea palette runs light to dark in depth coordinates. A shared
-      // elevation range [lowest, highest] runs the other way.
-      if (band.shared) gl.uniform2f(depths, -band.range[1], -band.range[0]);
-      else gl.uniform2fv(depths, band.range);
+      gl.uniform2fv(depths, band.range);
       const landRange = band.landRange;
       gl.uniform2fv(heights, landRange);
-      gl.uniform1i(sharedScale, band.shared);
-      gl.uniform1i(sharedLand, band.sharedLand);
-      gl.uniform1i(linearLand, band.linearLand);
+      gl.uniform1f(seaLevel, level);
+      gl.uniform4fv(landRamp, band.landRamp.values);
       gl.uniform3fv(colours, ramp);
       gl.activeTexture(gl.TEXTURE0);
       gl.disable(gl.CULL_FACE);
@@ -856,6 +855,8 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       // Batch the small lighting textures into a single repaint, rather
       // than revealing one tile per frame. Wrapped copies share a texture.
       const lighting = showRelief && settled && !reliefJob && !workerFailed ? new Map() : null;
+      // All nonzero waterlines share the same slopes, without today's mask.
+      const simulated = level !== 0;
       gl.uniform1i(shaded,false);
       for (const { tile, x, y } of draw) {
         let apron;
@@ -867,8 +868,8 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
           }
         }
         if (lighting) {
-          const ids = apron.map(t => t?.generation), key = ids.join("/");
-          if (!installRelief(gl,tile,key)) lighting.set(tile,{tile,key,y,ids,apron});
+          const ids = apron.map(t => t?.generation), key = `${simulated}:${ids.join("/")}`;
+          if (!installRelief(gl,tile,key,simulated)) lighting.set(tile,{tile,key,y,ids,apron});
         }
         if (showContours && settled) {
           const neighbours = apron;
@@ -902,7 +903,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
           }
         }
         let neighbours;
-        if (tile.data.drySources) {
+        if (!level && tile.data.drySources) {
           const nearby = adjacent.map(([dx,dy])=>{
             const data = tiles.get(keyFor(x+dx,y+dy))?.data;
             return data?.shore ? data : undefined;
@@ -920,17 +921,25 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
           tile.cellsKey = cellsKey;
           tile.shoreSize = 0;
         } else gl.bindTexture(gl.TEXTURE_2D, tile.texture);
-        bindShore(gl, tile, neighbours ? Math.min(resolution,Math.floor((maxTextureSize-2)*size/(size+2*coastPad))) : resolution,
+        gl.activeTexture(gl.TEXTURE6);
+        if (level && !tile.elevations) {
+          tile.elevations = texture(gl, gl.TEXTURE6, gl.NEAREST);
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,size,size,0,gl.RED,gl.FLOAT,tile.data.elevations);
+        } else gl.bindTexture(gl.TEXTURE_2D,level ? tile.elevations : dryLand);
+        if (level && !showContours) {
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D,dryLand);
+        } else bindShore(gl, tile, neighbours ? Math.min(resolution,Math.floor((maxTextureSize-2)*size/(size+2*coastPad))) : resolution,
           settled, neighbours);
         gl.activeTexture(gl.TEXTURE5);
         gl.bindTexture(gl.TEXTURE_2D,neighbours ? tile.estimates : openWater);
         if (showRelief) {
-          gl.uniform1i(shaded,!!tile.relief);
+          gl.uniform1i(shaded,tile.simulatedRelief === simulated);
           gl.activeTexture(gl.TEXTURE7);
           gl.bindTexture(gl.TEXTURE_2D,tile.relief ?? openWater);
         }
         const cached = pan && !panCacheFailed && paintPanImage(gl,tile,resolution,showContours,
-          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${landRange}:${band.linearLand}:${band.shared}:${band.sharedLand}:${showContours}:${showRelief && tile.reliefKey}`);
+          `${zoom}:${w/gl.drawingBufferWidth}:${h/gl.drawingBufferHeight}:${tile.shoreSize}:${cellsKey}:${band.range}:${landRange}:${band.landRamp.weight}:${level}:${showContours}:${showRelief && tile.reliefKey}`);
         if (cached) gl.useProgram(panProgram);
         gl.uniform4f(cached ? panRect : rect, (x-left)*side*2/w-1, 1-(y-top)*side*2/h,
           (x+1-left)*side*2/w-1, 1-(y+1-top)*side*2/h);
@@ -943,7 +952,7 @@ export function viewportDepthLayer(map, provider, band, markers, statusChanged, 
       }
       if (lighting?.size) {
         reliefJob = [...lighting.values()];
-        submit({z,relief:reliefJob.map(({ids,y}) => ({keys:ids,y}))},reliefJob.flatMap(t=>t.apron));
+        submit({z,simulated,relief:reliefJob.map(({ids,y}) => ({keys:ids,y}))},reliefJob.flatMap(t=>t.apron));
       }
       gl.bindVertexArray(null);
       reportOpening(openingState);

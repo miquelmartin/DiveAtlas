@@ -6,16 +6,24 @@ const weights = [.23, .27, .20, .14, .10, .06];
 // so bilinear samples on either side of a tile edge use the same slopes.
 const pad = gutter + 4 * weights.length, width = size + 2 * pad;
 
-export function hillshadeTile(neighbours, z, tileY) {
+export function hillshadeTile(neighbours, z, tileY, simulated = false) {
   const heights = new Float32Array(width * width), ids = new Int16Array(width * width);
   for (let k = 0; k < neighbours.length; k++) {
     const tile = neighbours[k];
     if (!tile) continue;
-    const { samples, sources } = tile;
+    const { samples, sources, elevations, elevationSources = sources } = tile;
     const left = (k % 3 - 1) * size + pad, top = (Math.floor(k / 3) - 1) * size + pad;
     for (let y = Math.max(0, -top); y < Math.min(size, width - top); y++) {
       for (let x = Math.max(0, -left); x < Math.min(size, width - left); x++) {
         const i = y * size + x, j = (y + top) * width + x + left;
+        // A simulated shoreline is a colour boundary, not a break in the
+        // underlying grid. Never differentiate lake-relative soundings here.
+        if (simulated) {
+          if (!Number.isFinite(elevations[i])) continue;
+          heights[j] = elevations[i];
+          ids[j] = elevationSources[i];
+          continue;
+        }
         const v = samples[2*i];
         if (!v || !samples[2*i+1] || !Number.isFinite(v)) continue;
         // Undo the zero-height offset. Keep different grids and opposite
@@ -48,7 +56,7 @@ export function hillshadeTile(neighbours, z, tileY) {
         slope += weights[r/step-1] / r * (heights[i+d+r] - heights[i-d-r] +
           heights[i+r] - heights[i-r] + heights[i+d] - heights[i-d]);
       }
-      result[out] = 128 + Math.round(126 * Math.tanh(slope * scale * (id > 0 ? 4.1 : 5.5)));
+      result[out] = 128 + Math.round(126 * Math.tanh(slope * scale * (heights[i] >= 0 ? 4.1 : 5.5)));
     }
   }
   return result;

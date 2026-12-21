@@ -11,13 +11,27 @@ function grid(height) {
   return {samples,sources};
 }
 
-function shade(centre, {west,east,z=9} = {}) {
+function shade(centre, {west,east,z=9,simulated=false} = {}) {
   const tiles = Array(9);
   tiles[3]=west; tiles[4]=centre; tiles[5]=east;
-  const pixels = hillshadeTile(tiles,z,2**(z-1));
+  const pixels = hillshadeTile(tiles,z,2**(z-1),simulated);
   const width = Math.sqrt(pixels.length), pad = (width-256)/2;
   return (x,y=100) => pixels[(y+pad)*width+x+pad];
 }
+
+it("lights continuous raw slopes across today's water mask only during simulation", () => {
+  const tile = grid(x => (x-100)*20);
+  tile.elevations = Float32Array.from(tile.sources, (_,i) => (i%256-100)*20);
+  tile.elevationSources = tile.sources.slice();
+  tile.sources[100*256+100] = 0;
+  tile.sources[100*256+101] = 2;
+  tile.samples[2*(100*256+100)+1] = 0;
+  tile.elevations[100*256+120] = NaN;
+  expect(shade(tile)(100)).toBe(128);
+  const relief = shade(tile,{simulated:true});
+  for (const x of [99,100,101]) expect(relief(x)).toBeGreaterThan(128);
+  expect(relief(119)).toBe(128);
+});
 
 it("lights northwest-facing slopes continuously through both tile gutters", () => {
   const west = grid((x,y)=>10*(x+y)), east = grid((x,y)=>10*(256+x+y));

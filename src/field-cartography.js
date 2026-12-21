@@ -259,7 +259,9 @@ export function chartMap(container) {
       version: 8,
       sources: {},
       layers: [
-        { id: "sea", type: "background", paint: { "background-color": sea } },
+        { id: "sea", type: "background", paint: {
+          "background-color": sea, "background-color-transition": { duration: 0 },
+        } },
       ],
     },
   });
@@ -418,7 +420,11 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     readout = "",
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
-  const band = depthBand(() => map.triggerRepaint());
+  const band = depthBand(() => map.triggerRepaint(), changedMode => {
+    if (changedMode) updateBasemap();
+    updateStatus();
+    map.triggerRepaint();
+  });
   const summits = mountainTiles(map);
   let extremaFailed = false;
   const markers = extremeMarkers(map, summits, failed => {
@@ -440,9 +446,9 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (state === "no-depth") {
       // Outside a grid's display scale no depth request is necessary. A blank
       // background (notably on an uncached offline site) is still not a chart.
-      if (detailVisible && !map.queryRenderedFeatures({ layers: ["osm-paper"] }).length) {
+      if (!band.level && detailVisible && !map.queryRenderedFeatures({ layers: ["osm-paper"] }).length) {
         state = [...detailFailures.values()].some(({ source, tile }) => source === "osm" && tileVisible(map, tile)) ? "failed" : "loading";
-      } else if (!detailVisible && (!map.isSourceLoaded("world") || failedWorld)) {
+      } else if (!band.level && !detailVisible && (!map.isSourceLoaded("world") || failedWorld)) {
         state = failedWorld ? "failed" : "loading";
       }
     }
@@ -581,6 +587,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (!ready) return;
     const { lat } = map.getCenter();
     const warnings = [];
+    if (band.level) warnings.push(`Simulated sea level ${band.level > 0 ? "+" : "−"}${Math.abs(band.level).toLocaleString()} m`);
     if (lost)
       warnings.push(
         "WebGL chart interrupted · Find and Settings still available",
@@ -606,10 +613,11 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     const message = warnings.join(" · ");
     if (warning.textContent !== message) warning.textContent = message;
     warning.hidden = !message;
-    const details = (lastSample && readoutAt ? `Last pan sample: ${readout}` : readout) ||
-      message || "No centre reading yet.";
+    const sample = lastSample && readoutAt ? `Last pan sample: ${readout}` : readout;
+    const details = (band.level ? "Simulation affects colours only. " : "") +
+      (sample || message || "No centre reading yet.");
     if (status.textContent !== details) status.textContent = details;
-    const label = centreLabel ? `${lastSample ? "Last: " : ""}${centreLabel}` : panning ? "—" : "";
+    const label = centreLabel ? `${band.level ? "Actual: " : ""}${lastSample ? "Last: " : ""}${centreLabel}` : panning ? "—" : "";
     if (sounding.textContent !== label) sounding.textContent = label;
     reticle.hidden = lost || !oceanVisible || (!panning && !centreLabel);
   }
@@ -618,8 +626,18 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     ["osm-mountains", document.getElementById("field-mountains")]]);
   function updateBasemap() {
     if (!ready || lost) return;
+    const today = !band.level;
+    const visibility = (id, show) => map.setLayoutProperty(id, "visibility", show ? "visible" : "none");
+    // No present-day coastline or water colour behind a gap in the DEM.
+    map.setPaintProperty("sea", "background-color", today ? sea : "#d5d5d2");
+    visibility("world-land", today);
+    visibility("regional-coast", today && oceanVisible);
+    for (const id of ["osm-paper", "osm-land", "osm-ocean", "osm-water_polygons", "osm-buildings"])
+      visibility(id, today && detailVisible);
+    visibility("osm-places", detailVisible);
+    rivers.disabled = !today;
     for (const [id, control] of overlays)
-      map.setLayoutProperty(id, "visibility", detailVisible && control.checked ? "visible" : "none");
+      visibility(id, detailVisible && control.checked && !control.disabled);
   }
   const baseControls = new Set(overlays.values());
   for (const control of baseControls) control.addEventListener("change", updateBasemap);
@@ -706,16 +724,10 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     updateMountains();
     const showOcean = !deferDetail;
     const visible = showOcean && map.getZoom() >= 4;
-    if (visible !== detailVisible) {
+    if (visible !== detailVisible || showOcean !== oceanVisible) {
       detailVisible = visible;
-      for (const {id, source} of map.getStyle().layers)
-        if (source === "osm" && !overlays.has(id))
-          map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
-      updateBasemap();
-    }
-    if (showOcean !== oceanVisible) {
       oceanVisible = showOcean;
-      map.setLayoutProperty("regional-coast", "visibility", showOcean ? "visible" : "none");
+      updateBasemap();
       updateDepthLayers();
     }
     cancelReading();

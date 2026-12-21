@@ -324,6 +324,8 @@ export function paintWaterMask(ctx, shore, inland) {
   }
 }
 
+export const seaLevelLimits = { min: -12000, max: 9000 };
+
 // Depth in metres; use more of the colour scale offshore than the local 0–200 m chart.
 const stops = [
   [0, 225, 239, 218],
@@ -365,11 +367,6 @@ function paintUnresolved(gridTile, sub, rgba, resolved, chart, source, lakeMap, 
       const pixel = y * SIZE + x;
       if (resolved?.[pixel]) continue;
       const lakeID = lakeMap?.[pixel];
-      if (lakeID === -2) {
-        if (resolved) resolved[pixel] = 1;
-        filled++;
-        continue;
-      }
       if (lakeID > 0 && source !== 1) continue;
       let value = elevation(
         gridTile,
@@ -378,6 +375,13 @@ function paintUnresolved(gridTile, sub, rgba, resolved, chart, source, lakeMap, 
       if (!Number.isFinite(value)) continue;
       if (resolved) resolved[pixel] = 1;
       filled++;
+      // Sea-level colours use the source height, before lake datum conversion
+      // or present-day shoreline exclusions. This is never a new sounding.
+      if (chart) {
+        chart.elevations[pixel] = value;
+        if (chart.elevationSources) chart.elevationSources[pixel] = source;
+      }
+      if (lakeID === -2) continue;
       if (lakeID > 0) {
         value -= lakes[lakeID - bathymetryGrids.length - 1].surface;
         if (value >= 0) continue;
@@ -728,7 +732,6 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
       if (!shore && !includeInland?.()) return null;
       if (relative && shore !== true) {
         inland = addFootprint(inland, waterFootprint(otherWaters(mask), t));
-        if (!shore && inland === true) return null;
       }
       [catalogResult] = await registering;
     } finally {
@@ -746,8 +749,13 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
     canvas.width = canvas.height = SIZE;
     const ctx = canvas.getContext("2d", { willReadFrequently: relative }),
       image = relative ? null : ctx.createImageData(SIZE, SIZE);
-    const chart = relative ? { shore, inland, samples: new Float32Array(COUNT * 2), sources: new Uint8Array(COUNT) } : null;
+    const chart = relative ? {
+      shore, inland, samples: new Float32Array(COUNT * 2), sources: new Uint8Array(COUNT),
+      elevations: new Float32Array(COUNT).fill(NaN),
+    } : null;
     const lakeMap = lakeCells(ctx, lakePaths, parentTile(t,bathymetryGrids[0].nativeZoom).scale);
+    // Only lake tiles can change or exclude a source ID during datum conversion.
+    if (chart && lakeMap) chart.elevationSources = new Uint8Array(COUNT);
     const resolved = grids.length ? new Uint8Array(COUNT) : null;
     let remaining = COUNT;
     while (true) {

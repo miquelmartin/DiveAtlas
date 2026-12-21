@@ -2,11 +2,11 @@ import { contourGeometry } from "./field-contours.js";
 import { hillshadeTile } from "./field-hillshade.js";
 
 const tiles = new Map();
-self.onmessage = ({ data: { drop, inputs, keys, z, surfaces, relief } }) => {
+self.onmessage = ({ data: { drop, inputs, keys, z, surfaces, relief, simulated } }) => {
   if (drop !== undefined) { tiles.delete(drop); return; }
   for (const tile of inputs) tiles.set(tile.generation,tile);
   if (relief) {
-    const images = relief.map(({keys,y}) => hillshadeTile(keys.map(key => tiles.get(key)),z,y));
+    const images = relief.map(({keys,y}) => hillshadeTile(keys.map(key => tiles.get(key)),z,y,simulated));
     self.postMessage({relief:images},images.map(image => image.buffer));
     return;
   }
