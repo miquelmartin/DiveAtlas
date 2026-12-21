@@ -971,7 +971,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   color: var(--field-on-accent);
 }
 #field-detail {
-  --stop-ink: #b4480d;
+  --stop-ink: #c51b25;
   --preview-ink: #aa2468;
   right: 16px;
   top: 66px;
@@ -1043,7 +1043,13 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
     padding-bottom: 4px;
   }
 }
-.field-stop-key { --series-style: solid; --series: var(--stop-ink); font-weight: 600; }
+.field-stop-key { font-weight: 600; }
+.field-stop-key::before {
+  height: 9px;
+  border: 0;
+  border-inline: 2px solid var(--stop-ink);
+  background: linear-gradient(var(--stop-ink), var(--stop-ink)) center / 100% 2px no-repeat;
+}
 .field-preview {
   display: block;
   margin-top: 5px;

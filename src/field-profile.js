@@ -103,19 +103,23 @@ function inspectProfile(parent, graph, series, x, y, maxTime) {
 }
 
 function drawStops(graph, points, x, y, dash) {
-  let path = "", previous;
-  for (const { time, stop, breakAfter } of points) {
-    if (stop) {
-      const left = x(time).toFixed(2), top = y(stop).toFixed(2);
-      // Round caps keep a single reported waypoint visible without extending it.
-      path += previous ? `H${left}${previous === stop ? "" : `V${top}`}` : `M${left},${top}h0`;
-    }
-    previous = breakAfter ? undefined : stop;
+  let path = "", caps = "";
+  for (const [i, { time, stop, breakAfter }] of points.entries()) {
+    if (!stop) continue;
+    const previous = points[i - 1];
+    const start = !previous?.stop || previous.breakAfter;
+    const end = breakAfter || !points[i + 1]?.stop;
+    const left = x(time).toFixed(2), top = y(stop).toFixed(2);
+    path += start ? `M${left},${top}` : `H${left}${previous.stop === stop ? "" : `V${top}`}`;
+    // Solid ticks stay visible on dashed series. An isolated stop gets one tick.
+    if (start || end) caps += `M${left},${(y(stop) - 5).toFixed(2)}v10`;
   }
-  if (path) svg("path", {
-    class: "field-stop-depth", d: path, fill: "none", stroke: "var(--stop-ink)",
-    "stroke-width": 2.5, "stroke-linecap": "round", "stroke-dasharray": dash,
+  if (!path) return;
+  const ink = { fill: "none", stroke: "var(--stop-ink)", "stroke-width": 2.5 };
+  svg("path", {
+    ...ink, class: "field-stop-depth", d: path, "stroke-dasharray": dash,
   }, graph);
+  svg("path", { ...ink, class: "field-stop-caps", d: caps }, graph);
 }
 
 export function drawFieldProfile(parent, dives, profiles) {

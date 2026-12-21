@@ -3053,7 +3053,13 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
       }
       const profile = panel.locator(".field-profile svg");
       await expect(profile.locator(".field-stop-depth")).toHaveCount(1);
+      const caps = profile.locator(".field-stop-caps");
+      await expect(caps).toHaveAttribute("d", /^M[^M]+v10M[^M]+v10$/);
+      await expect(caps).toHaveCSS("stroke", "rgb(197, 27, 37)");
+      await expect(profile.locator(".field-stop-depth")).toHaveCSS("stroke", "rgb(197, 27, 37)");
       await expect(panel.locator(".field-stop-key")).toHaveText("Recorded stop depth");
+      expect(await panel.locator(".field-stop-key").evaluate(el =>
+        getComputedStyle(el, "::before").borderLeftColor)).toBe("rgb(197, 27, 37)");
       await profile.focus();
       await profile.press("ArrowRight");
       await profile.press("ArrowRight");
@@ -3076,6 +3082,8 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
       await panel.getByRole("button", { name: "Overlay individual profiles" }).click();
       await expect(panel.locator(".field-profile polyline")).toHaveCount(4);
       await expect(profile.locator(".field-stop-depth")).toHaveCount(4);
+      await expect(caps).toHaveCount(4);
+      await expect(caps.nth(1)).toHaveCSS("stroke-dasharray", "none");
       await panel.getByRole("button", { name: /Library statistics/ }).click();
       const point = panel.locator(".scatter-hit-area").first();
       await point.focus();
@@ -3138,17 +3146,21 @@ for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
       if (device === "desktop") await barCell(128).hover();
       else await target(128).focus();
       await expect(label).toContainText("#128 · El Cotillo");
-      await expect(stops).toHaveAttribute("d", /^M[^M]+H[^M]+V[^M]+M[^M]+h0$/);
+      await expect(stops).toHaveAttribute("d", /^M[^M]+H[^M]+V[^M]+M[\d.,]+$/);
+      const caps = preview.locator(".field-stop-caps");
+      await expect(caps).toHaveAttribute("d", "M55.07,52.90v10M220.09,39.60v10M322.44,26.30v10");
       expect(await base()).toEqual(baseline);
       if (device === "desktop") {
         await row(127).hover();
         await expect(label).toContainText("Deco: No");
         await expect(stops).toHaveCount(0);
+        await expect(caps).toHaveCount(0);
         await graph.hover();
         await expect(preview.locator("path")).toHaveCount(0);
       }
       await target(126).focus();
-      await expect(stops).toHaveAttribute("d", /^M[^M]+h0M[^M]+H[^M]+V[^M]+$/);
+      await expect(stops).toHaveAttribute("d", /^M[\d.,]+M[^M]+H[^M]+V[^M]+$/);
+      await expect(caps).toHaveAttribute("d", /^M[^M]+v10M[^M]+v10M[^M]+v10$/);
       await target(125).focus();
       await expect(label).toContainText("Stop data unavailable");
       await expect(stops).toHaveCount(0);
@@ -3208,6 +3220,7 @@ for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
       await expect(label).toContainText("Pinned · #128");
       await expect(target(128)).toHaveAttribute("aria-pressed", "true");
       await expect(stops).toHaveCount(1);
+      await expect(caps).toHaveCount(1);
       await page.screenshot({ path: info.outputPath(`preview-${device}.png`) });
       await detail.getByRole("button", { name: "Overlay individual profiles" }).click();
       await expect(label).toContainText("Pinned · #128");
