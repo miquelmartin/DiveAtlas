@@ -247,7 +247,7 @@
                         <input id="field-opacity" type="range" min="0" max="100" step="1" value="50" aria-label="Satellite opacity" aria-describedby="field-imagery-hint" autocomplete="off" disabled>
                       </div>
                       <label>Satellite<input id="field-imagery" type="checkbox" role="switch" aria-controls="field-opacity" aria-describedby="field-imagery-hint" autocomplete="off"></label>
-                      <small id="field-imagery-hint" hidden>Esri World Imagery shows present-day geography, even at simulated sea levels. Online only.</small>
+                      <small id="field-imagery-hint" hidden>Satellite imagery shows present-day geography, even at simulated sea levels. Online only.</small>
                     </div>
                   </div>
                   <button type="button" id="field-close-tray" aria-label="Close layer options">×</button>
@@ -255,9 +255,6 @@
               </div>
             </div>
           </div>
-          <details id="field-imagery-credits" hidden>
-            <summary>Powered by Esri · <span>Sources</span></summary>
-          </details>
           <div class="field-maptools">
             <button type="button" id="field-plus" aria-label="Zoom in">+</button>
             <button type="button" id="field-minus" aria-label="Zoom out">−</button>
@@ -274,7 +271,6 @@
             <span id="field-location-status" role="status"></span>
           </div>
           <span id="field-reticle" aria-hidden="true" hidden>+<span id="field-sounding"></span></span>
-          <a id="field-credits" href="https://www.openstreetmap.org/copyright" aria-haspopup="dialog" aria-label="© OpenStreetMap contributors · Chart details and credits" title="Chart details and credits">© OpenStreetMap contributors</a>
         </div>
         <section id="field-picker" class="field-paper" role="dialog" aria-labelledby="field-picker-title" hidden>
           <header><div><button type="button" id="field-picker-back">‹ Atlas</button><small>Dive selection</small><h2 id="field-picker-title">Find dives</h2></div><button type="button" class="field-dismiss" aria-label="Back to atlas">×</button></header>
@@ -386,6 +382,10 @@
       </div>
       <div id="field-about-page" hidden>
         <section><h3>At map centre</h3><p id="field-chart-status">No centre reading yet.</p></section>
+        <section><h3>Map data</h3>
+          <p>Ferry database, ocean mask and detailed basemap © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a> (ODbL 1.0). Basemap tiles supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p>
+          <p>Satellite imagery: Powered by Esri. <span id="field-imagery-credits"></span></p>
+        </section>
         <section><h3>Map layers</h3>
           <p><strong>Colours</strong> controls the land and depth scales. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Sea level</strong> changes the colours only. Drag from dry seabed (−12,000 m) to a submerged world (+9,000 m), or enter whole metres. Reset returns to today’s shoreline at 0 m.</p>
           <p>Simulated colours and fits use height above or depth below the selected level. This compares grid elevations, not connected water or flooding. Grey means no displayed grid. Many lakes show surface heights, not beds. Rivers are hidden. Source datums differ. Readings, contours and markers stay real: negative metres show depths below the source datum or lake reference, positive metres show elevation. Contour labels with a + show elevation; unsigned labels show depth.</p>
@@ -406,7 +406,6 @@
         <section><h3>Ferry routes</h3><p>From zoom 6, dashed lines show mapped crossings, not live traffic or timetables. Coverage varies. The worldwide OpenStreetMap extract of 19 December 2026 includes ways tagged as ferries.</p><p><a href="chart/ferry-routes/v1-20261219/index.json">Regional database</a> · <a href="chart/README.md">Download and reuse instructions</a></p></section>
         <section><h3>Wrecks</h3><p>A liner marks a wreck record. It may indicate a historical or generalised position, dive entry or mooring. Numbers count nearby records, not logbook dives. Select a group to zoom in or inspect its members. Select a wreck for its location type and sources. Pins do not confirm remains, access or dive suitability.</p><p>UKHO · NMS · MaSS · Submersion · Scuba Guide · © OpenStreetMap contributors<br><a href="chart/wreck-dives/v13-20261215/credits.html" target="_blank" rel="noopener">Sources, licences and catalogue downloads</a></p></section>
         <section><h3>Undersea landmarks</h3><p>IHO-IOC GEBCO Gazetteer of Undersea Feature Names, <a href="https://www.gebco.net/data-products/undersea-feature-names">www.gebco.net</a>. Where available, ≈− marks the approximate NOAA grid depth in metres at the representative label point. It can change with zoom and is not the feature’s relief, summit or deepest point.</p></section>
-        <section><h3>Map data</h3><p>Ferry database and detailed basemap © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a> (ODbL 1.0). Basemap tiles supplied via <a href="https://versatiles.org/">VersaTiles</a>. World overview: public-domain <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p></section>
         <section><h3>Worldwide water depths</h3><p>MapLibre GL displays viewport tiles from <a href="https://doi.org/10.25921/fd45-gt74">NOAA NCEI ETOPO 2022</a> (CC0; 15 arc-seconds, about 460 m north–south; EGM2008). Selected <a href="https://www.ncei.noaa.gov/products/coastal-relief-model">NOAA coastal DEMs</a> refine coverage to 1 or ⅓ arc-second where available. DiveAtlas clips the grids to OpenStreetMap water polygons. In the five Great Lakes, Baikal, the Caspian Sea and Baker Lake, depth is estimated from a fixed 2022 lake level, not today’s water level. At map centre gives the reference surface and bed elevation. Other inland waters without verified depths stay unshaded. This is not a NOAA-endorsed product.</p><p>Zooming closer does not create soundings: the centre shows the source grid and its vertical datum, not a tide-corrected or survey-accuracy depth. Local datums differ. Unshaded water is not zero depth. The Mercator chart stops at 85.05° N/S.</p></section>
         <p>Small gaps at the shoreline may borrow nearby water colour. This estimated shading does not supply a depth or a contour.</p>
         <p>Land elevation uses the same grids and zoom limits. Mapped water, below-datum land and missing elevations receive no land colour.</p>

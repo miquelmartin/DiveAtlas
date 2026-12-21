@@ -146,7 +146,7 @@
   text-decoration: none;
 }
 #field-stage[data-covered]:not([data-map-error]) .field-actions,
-#field-stage[data-covered] > :is(.field-maptools, .field-lower-tools, #field-explore, #field-credits, #field-notice, #field-reticle),
+#field-stage[data-covered] > :is(.field-maptools, .field-lower-tools, #field-explore, #field-notice, #field-reticle),
 #field-stage[data-covered] .field-brand p { display: none; }
 #field-stage[data-covered] #field-map { opacity: 0; }
 #field-stage[data-map-error] #field-area { display: none; }
@@ -365,52 +365,6 @@
   top: auto;
   bottom: 37px;
   flex-direction: row;
-}
-.field-screen #field-credits {
-  position: absolute;
-  bottom: 6px;
-  right: 16px;
-  min-height: 0;
-  font:
-    12px/1.3 "Segoe UI",
-    sans-serif;
-  text-decoration: underline;
-  padding: 3px 4px;
-  background: #fafbf1eb;
-  color: #213d37;
-  border: 0;
-  animation: field-credit-display 5s step-end paused;
-}
-#field-imagery-credits {
-  position: absolute;
-  right: 8px;
-  bottom: 6px;
-  max-width: min(620px, calc(100% - 16px));
-  font: 12px/1.35 "Segoe UI", sans-serif;
-  background: #fafbf1f5;
-  color: #213d37;
-  padding: 4px 6px;
-  z-index: 5;
-}
-#field-imagery-credits summary { cursor: pointer; overflow-wrap: anywhere; }
-#field-imagery-credits:not([open]) { max-width: min(620px, calc(100% - 245px)); }
-#field-imagery-credits:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#field-stage:has(#field-imagery-credits:not([hidden])) #field-credits { bottom: 30px; }
-@media (max-width: 490px) {
-  #field-imagery-credits:not([open]) { max-width: none; }
-  #field-imagery-credits:not([open]) span { display: none; }
-  #field-imagery-credits:not([open]) summary::after { content: "Sources"; }
-  #field-stage:has(#field-imagery-credits:not([hidden])) .field-scale-row { left: 6px; gap: 3px; bottom: 18px; }
-  #field-stage:has(#field-imagery-credits:not([hidden])) #field-credits { bottom: 18px; right: 8px; max-width: none; padding-block: 1px; }
-  #field-imagery-credits { bottom: 0; padding-block: 1px; }
-}
-@keyframes field-credit-display {
-  from { visibility: visible; }
-  to { visibility: hidden; }
-}
-/* Count only exposed map time. A modal or full-screen picker covers the map. */
-body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-visible]:not(:is(:focus, :hover, :active)) {
-  animation-play-state: running;
 }
 .field-screen #field-chart-warning,
 .field-screen #field-notice {
@@ -1229,6 +1183,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
 .field-dialog a {
   color: #245653;
 }
+#field-imagery-credits { overflow-wrap: anywhere; }
 .library-dialog {
   width: min(460px, calc(100% - 32px));
   overflow-wrap: anywhere;
@@ -1314,12 +1269,6 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   display: none !important;
 }
 @media (max-width: 760px) {
-  .field-screen #field-credits {
-    max-width: 100px;
-    bottom: 4px;
-    line-height: 1.15;
-    text-align: right;
-  }
   .field-brand {
     left: 12px;
     top: 12px;
@@ -1371,9 +1320,6 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
     left: 12px;
     max-width: min(200px, calc(100vw - 80px));
     padding: 6px 8px;
-  }
-  #field-stage:has(#field-imagery-credits:not([hidden])) #field-chart-warning {
-    max-width: min(200px, 50vw - 66px);
   }
   #field-picker,
   #field-detail {

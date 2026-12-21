@@ -23,9 +23,7 @@ export function fieldImagery(map, scheme, inkLayer, changed) {
       removeProtocol(scheme);
       installed = false;
     }
-    credits.hidden = true;
-    credits.open = false;
-    credits.querySelector("span").textContent = "";
+    credits.textContent = "";
   }
 
   function disable(reason = "") {
@@ -52,8 +50,7 @@ export function fieldImagery(map, scheme, inkLayer, changed) {
       signal.throwIfAborted();
       if (metadata.error || typeof metadata.copyrightText !== "string" || !metadata.copyrightText.trim())
         throw Error("Missing imagery attribution");
-      credits.querySelector("span").textContent = metadata.copyrightText;
-      credits.hidden = false;
+      credits.textContent = metadata.copyrightText;
 
       addProtocol(scheme, async ({ url }, tile) => {
         const path = new URL(url).pathname;

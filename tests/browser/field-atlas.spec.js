@@ -1241,9 +1241,8 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   const base = await gpuPixel(page), photo = [60,100,140,255];
   expect(imagery.requests).toHaveLength(0);
   await toggle.check();
-  await expect(credits).toBeVisible();
-  await expect(credits).toContainText("Powered by Esri");
-  await expect(credits).toContainText(imagery.metadata.copyrightText);
+  await expect(credits).toHaveText(imagery.metadata.copyrightText);
+  await expect(credits).toBeHidden();
   await waitForChartTiles(page);
   const half = await gpuPixel(page);
   for (let i=0;i<3;i++) expect(Math.abs(half[i]-(base[i]+photo[i])/2)).toBeLessThanOrEqual(1);
@@ -1280,7 +1279,7 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   expect(imagery.requests).toHaveLength(count);
   await slider.press("Home");
   await expect.poll(()=>gpuPixel(page)).toEqual(base);
-  await expect(credits).toBeHidden();
+  await expect(credits).toBeEmpty();
   await page.evaluate(()=>{chartUnderTest.jumpTo({zoom:10});});
   await waitForChartTiles(page);
   expect(imagery.requests).toHaveLength(count);
@@ -1290,7 +1289,7 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   await slider.press("End");
   await expect.poll(()=>gpuPixel(page)).toEqual(photo);
   await context.setOffline(true);
-  await expect(credits).toBeHidden();
+  await expect(credits).toBeEmpty();
   await expect.poll(()=>page.evaluate(()=>!!chartUnderTest.getSource("field-imagery"))).toBe(false);
   await expect.poll(()=>gpuPixel(page)).not.toEqual(photo);
 });
@@ -1307,14 +1306,15 @@ test("Satellite cancels pending activation and removes imagery on sign-out", asy
     await expect.poll(()=>imagery.requests.length).toBe(1);
     await toggle.uncheck();
   } finally { hold.resolve(); }
-  await expect(page.locator("#field-imagery-credits")).toBeHidden();
+  const credits = page.locator("#field-about-page #field-imagery-credits");
+  await expect(credits).toBeEmpty();
   expect(imagery.requests).toHaveLength(1);
   await toggle.check();
-  await expect(page.locator("#field-imagery-credits")).toBeVisible();
+  await expect(credits).toHaveText(imagery.metadata.copyrightText);
   await page.locator("#field-account").click();
   await page.locator("#sign-out").click();
   await expect(page.locator("#field-map canvas")).toHaveCount(0);
-  await expect(page.locator("#field-imagery-credits")).toBeHidden();
+  await expect(credits).toBeEmpty();
 });
 
 test("Satellite on mobile rejects missing credits and quota errors without disturbing the map", async ({page}) => {
@@ -1334,7 +1334,7 @@ test("Satellite on mobile rejects missing credits and quota errors without distu
   await toggle.check();
   await expect.poll(()=>imagery.requests.length).toBeGreaterThan(2);
   await expect(toggle).not.toBeChecked();
-  await expect(credits).toBeHidden();
+  await expect(credits).toBeEmpty();
   await expect(warning).toContainText("Satellite unavailable");
   await expect.poll(()=>gpuPixel(page)).toEqual(original);
   imagery.status = 200;
@@ -1343,12 +1343,12 @@ test("Satellite on mobile rejects missing credits and quota errors without distu
   await slider.press("End");
   await expect(slider).toBeInViewport({ratio:1});
   await expect.poll(()=>gpuPixel(page)).toEqual([60,100,140,255]);
-  await credits.locator("summary").click();
-  await expect(credits.locator("span")).toBeVisible();
+  await expect(credits).toHaveText(imagery.metadata.copyrightText);
+  await expect(credits).toBeHidden();
   await page.reload();
   await page.locator("#field-layers").click();
   await expect(toggle).not.toBeChecked();
-  await expect(credits).toBeHidden();
+  await expect(credits).toBeEmpty();
 });
 
 test("Hillshading lights land and seabed across a tile edge without changing readings or fetching data", async ({page}) => {
@@ -2077,11 +2077,10 @@ async function checkScaleStatus(page, reduced = false) {
   const indicator = page.locator(".field-tile-status");
   await expect(indicator).toHaveText("Loading map tiles");
   await expect(indicator).toHaveRole("status");
-  const [scale, grid, ring, credits] = await Promise.all([
+  const [scale, grid, ring] = await Promise.all([
     page.locator(".maplibregl-ctrl-scale").boundingBox(),
     page.locator(".field-grid-spacing").boundingBox(),
     indicator.boundingBox(),
-    page.locator("#field-credits").boundingBox(),
   ]);
   if (grid) {
     expect(grid.x - scale.x - scale.width).toBeCloseTo(7, 0);
@@ -2091,7 +2090,6 @@ async function checkScaleStatus(page, reduced = false) {
   expect([ring.width, ring.height]).toEqual([13, 13]);
   expect(ring.x - previous.x - previous.width).toBeCloseTo(7, 0);
   expect(Math.abs(ring.y + ring.height / 2 - scale.y - scale.height / 2)).toBeLessThan(1);
-  if (credits) expect(ring.x + ring.width).toBeLessThan(credits.x);
   const sweep = indicator.locator("circle");
   await expect(sweep).toHaveCSS("stroke", "rgb(255, 255, 255)");
   await expect(sweep).toHaveCSS("fill", "none");
@@ -2383,50 +2381,54 @@ test("My location reports denial, timeout and unavailable fixes without moving o
   expect(await camera(page)).toEqual(startup);
 });
 
-test("the browser title and startup map credit leave permanent licence and chart details in Settings", async ({ page }) => {
-  await page.addInitScript(() => {
-    document.addEventListener("animationend", e => {
-      if (e.target.id === "field-credits") window.creditDuration = e.elapsedTime;
+for (const width of [320, 1100]) {
+  test(`map credits appear only in About from startup through Satellite changes at ${width}px`, async ({ page }) => {
+    const imagery = await mockImagery(page);
+    await page.addInitScript(() => {
+      window.mapCreditSeen = false;
+      new MutationObserver(() => {
+        const stage = document.getElementById("field-stage");
+        if (stage?.querySelector("#field-credits, #field-imagery-credits, .maplibregl-ctrl-attrib, .maplibregl-ctrl-logo") ||
+            /OpenStreetMap contributors|Powered by Esri|Fixture contributors/.test(stage?.textContent))
+          window.mapCreditSeen = true;
+      }).observe(document, { childList: true, subtree: true, characterData: true });
     });
-  });
-  await open(page, 320, 700);
-  await expect(page).toHaveTitle("Dive Atlas");
-  const credit = page.getByRole("link", { name: /OpenStreetMap contributors · Chart details/ });
-  await expect(credit).toBeVisible();
-  await expect(credit).toHaveText("© OpenStreetMap contributors");
-  await expect(credit).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
-  // An obscured map doesn't use up the credit's five visible seconds.
-  await page.locator("#field-settings").click();
-  await expect(page.locator("#field-settings-dialog")).toBeVisible();
-  await page.waitForTimeout(5150);
-  await page.getByRole("button", { name: "Close settings" }).click();
-  await expect(credit).toBeVisible();
-  await expect(page.locator("#field-credits")).toBeHidden({ timeout: 8000 });
-  expect(await page.evaluate(() => window.creditDuration)).toBeGreaterThanOrEqual(5);
-  await page.locator("#field-settings").click();
-  await page.getByRole("button", { name: "About", exact: true }).click();
-  const about = page.locator("#field-about-page");
-  await expect(about.getByRole("link", { name: "OpenStreetMap contributors" })).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
-  await expect(about.getByRole("link", { name: "Open Database License" })).toHaveAttribute("href", "https://opendatacommons.org/licenses/odbl/1-0/");
-  await expect(about.getByRole("link", { name: "VersaTiles" })).toHaveAttribute("href", "https://versatiles.org/");
-  await expect(about.getByRole("heading", { name: "At map centre" })).toBeVisible();
-});
+    await open(page, width, 700, [], []);
+    await expect(page).toHaveTitle("Dive Atlas");
+    const settings = page.locator("#field-settings");
+    const about = page.locator("#field-about-page");
+    const credits = about.locator("#field-imagery-credits");
+    const toggle = page.getByRole("switch", { name: "Satellite" });
+    await settings.click();
+    await page.getByRole("button", { name: "About", exact: true }).click();
+    await expect(about.getByRole("heading", { name: "At map centre" })).toBeVisible();
+    await expect(about).toContainText("© OpenStreetMap contributors");
+    await expect(about.getByRole("link", { name: "OpenStreetMap contributors" })).toHaveAttribute("href", "https://www.openstreetmap.org/copyright");
+    await expect(about.getByRole("link", { name: "Open Database License" })).toHaveAttribute("href", "https://opendatacommons.org/licenses/odbl/1-0/");
+    await expect(about.getByRole("link", { name: "VersaTiles" })).toHaveAttribute("href", "https://versatiles.org/");
+    await expect(about.getByRole("link", { name: "Esri World Imagery" })).toHaveAttribute("href", "https://www.esri.com/");
+    await expect(about).toContainText("Powered by Esri");
+    await expect(credits).toBeEmpty();
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeFocused();
+    expect(imagery.requests).toHaveLength(0);
 
-test("startup map credit stays usable while focused and returns focus after keyboard activation", async ({ page }) => {
-  await open(page, 960, 640);
-  const credit = page.locator("#field-credits");
-  await page.locator("#field-fit").focus();
-  await page.keyboard.press("Tab");
-  await expect(credit).toBeFocused();
-  await page.waitForTimeout(5150);
-  await expect(credit).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.locator("#field-settings-heading")).toHaveText("About & credits");
-  await page.keyboard.press("Escape");
-  await expect(credit).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(credit).toBeHidden({ timeout: 8000 });
-});
+    await page.locator("#field-layers").click();
+    await toggle.check();
+    await expect(credits).toHaveText(imagery.metadata.copyrightText);
+    await expect(credits).toBeHidden();
+    await page.keyboard.press("Escape");
+    await settings.click();
+    await page.getByRole("button", { name: "About", exact: true }).click();
+    await expect(credits).toBeVisible();
+    await expect(credits).toHaveText(imagery.metadata.copyrightText);
+    await page.keyboard.press("Escape");
+    await page.locator("#field-layers").click();
+    await toggle.uncheck();
+    await expect(credits).toBeEmpty();
+    expect(await page.evaluate(() => window.mapCreditSeen)).toBe(false);
+  });
+}
 
 test("tile status waits for bathymetry even after the basemap settles, without flashing on a warm revisit", async ({ page }) => {
   // An empty NOAA catalogue produces failed tiles, which aren't kept warm.
