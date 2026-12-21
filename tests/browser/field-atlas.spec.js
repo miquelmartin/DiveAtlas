@@ -274,10 +274,13 @@ test("Undersea landmarks loads only on demand and reveals actual Gazetteer label
   await go([-122.4, 36.6], 7);
   await expect.poll(names).toEqual(expect.arrayContaining(["Monterey Canyon", "Davidson Seamount"]));
   await expect.poll(labels).toContain("Monterey Canyon\n≈−1783 m");
+  // The canyon can have a depth before the other visible tiles finish loading.
+  await waitForChartTiles(page);
   const loaded = exports;
   await toggle.uncheck();
   await toggle.check();
   await expect.poll(labels).toContain("Monterey Canyon\n≈−1783 m");
+  await waitForChartTiles(page);
   expect(exports).toBe(loaded);
   expect(new Set(requests)).toEqual(new Set([new URL("/chart/undersea-landmarks.json", page.url()).href]));
   await expect(page.getByRole("switch", { name: "Contour lines" })).not.toBeChecked();
