@@ -147,4 +147,4 @@ Unsupported UDDF versions, malformed XML, missing dive profiles, and profiles wi
 
 ## License
 
-Application code: MIT. Bundled libraries retain their notices in `vendor`. Cartography uses public-domain Natural Earth world land, OpenStreetMap data under ODbL 1.0, and NOAA NCEI bathymetry. See **Settings → About** for layer guidance, attribution and original sources, even when the layers are off.
+Application code: MIT. Bundled libraries retain their notices in `vendor`. Cartography uses public-domain Natural Earth world land, OpenStreetMap data under ODbL 1.0, and NOAA NCEI bathymetry. **Settings → About** lists map credits, layer guidance and original sources even when the layers are off. With Satellite active, **Map data** also shows the current Esri World Imagery contributors.

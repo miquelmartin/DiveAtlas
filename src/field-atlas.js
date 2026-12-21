@@ -650,9 +650,9 @@ export function createFieldAtlas() {
     settings.scrollTop = 0;
     by("settings-heading").focus();
   }
-  function openSettings(about = false) {
+  function openSettings() {
     settings.showModal();
-    settingsPage(about);
+    settingsPage(false);
   }
   by("account").onclick = openAccount;
   accountDialog.querySelector("header button").onclick = () =>
@@ -661,20 +661,6 @@ export function createFieldAtlas() {
   by("settings").onclick = event => {
     event.currentTarget.focus();
     openSettings();
-  };
-  const credits = by("credits");
-  const creditVisibility = () => credits.toggleAttribute("data-page-visible", !document.hidden);
-  creditVisibility();
-  document.addEventListener("visibilitychange", creditVisibility);
-  credits.addEventListener("animationend", () => {
-    credits.hidden = true;
-    document.removeEventListener("visibilitychange", creditVisibility);
-  }, { once: true });
-  credits.onclick = (event) => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
-      return;
-    event.preventDefault();
-    openSettings(true);
   };
   by("about").onclick = () => settingsPage(true);
   by("settings-back").onclick = () => settingsPage(false);
