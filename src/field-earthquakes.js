@@ -11,7 +11,9 @@ export function earthquakeArea({west,east,south,north}) {
   if (east < west) east += 360;
   const scale = east-west > 20 ? 1 : 10;
   const left = Math.floor(west*scale)/scale, right = Math.ceil(east*scale)/scale;
-  const shift = 360*Math.floor((left+180)/360);
+  let shift = 360*Math.floor((left+180)/360);
+  // USGS accepts wrapped longitudes only within [-360, 360].
+  if (right-shift > 360) shift += 360;
   return {
     minlatitude:Math.floor(south*scale)/scale, maxlatitude:Math.ceil(north*scale)/scale,
     minlongitude:right-left >= 360 ? -180 : +(left-shift).toFixed(1),

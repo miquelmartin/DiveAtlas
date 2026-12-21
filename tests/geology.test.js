@@ -21,6 +21,9 @@ test("USGS queries round outwards and span the date line in one region", () => {
     minlongitude:178.3,maxlongitude:183,minlatitude:-22.8,maxlatitude:-20.1,
   });
   expect(earthquakeArea({...area,west:-181.66})).toEqual(earthquakeArea(area));
+  expect(earthquakeArea({...area,west:120,east:410})).toEqual({
+    minlongitude:-240,maxlongitude:50,minlatitude:-23,maxlatitude:-20,
+  });
 });
 
 test("the overflow magnitude excludes the whole tie and accounts for repeated worlds", () => {
