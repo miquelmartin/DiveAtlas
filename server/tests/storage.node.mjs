@@ -2,6 +2,7 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { memoryBlobStore } from "../../tests/fixtures/memory-blob-store.js";
 import { emptyBackup } from "../library.js";
+import { profileFingerprint } from "../../src/utils.js";
 
 let store;
 let names;
@@ -39,6 +40,27 @@ test("original bytes and parse receipts are private, immutable, deduplicated and
   await assert.rejects(store.archiveOriginal("alice", revision, filename, bytes), { status: 412 });
   await store.beginArchive("alice", cleared);
   assert.equal([...archives.values()].at(-1).size, 0);
+});
+
+test("stop recovery reads only the account's current archive and returns sparse per-dive records", async () => {
+  const revision = await store.beginArchive("alice", "0");
+  const bytes = Buffer.from(`<u:uddf xmlns:u="http://www.streit.cc/uddf/3.2/"><u:profiledata><u:repetitiongroup>
+    <u:dive><u:informationbeforedive><u:divenumber>2</u:divenumber></u:informationbeforedive><u:samples>
+      <u:waypoint><u:divetime>0</u:divetime><u:depth>0</u:depth></u:waypoint>
+      <u:waypoint><u:divetime>60</u:divetime><u:depth>20</u:depth><u:decostop kind="mandatory" decodepth="6" duration="0"/>
+        <u:decostop kind="mandatory" decodepth="3" duration="180"/></u:waypoint>
+    </u:samples></u:dive>
+    <u:dive><u:samples><u:waypoint><u:divetime>0</u:divetime><u:depth>5</u:depth>
+      <u:decostop kind="safety" decodepth="5" duration="180"/></u:waypoint></u:samples></u:dive>
+    </u:repetitiongroup></u:profiledata></u:uddf>`);
+  const hash = await store.archiveOriginal("alice", revision, "original.uddf", bytes);
+  assert.deepEqual(await store.readStops("bob", "0", [hash]), {});
+  await assert.rejects(store.readStops("alice", "0", [hash]), { status: 412 });
+  assert.deepEqual(await store.readStops("alice", revision, [hash]), { [hash]: [
+    { fingerprint: await profileFingerprint(2, [{time:0,depth:0},{time:60,depth:20}]), decoStops: { 1: 6 } },
+    { fingerprint: await profileFingerprint(null, [{time:0,depth:5}]), decoStops: {} },
+  ] });
+  assert.deepEqual([...archives.values()][0].values().next().value.bytes, bytes);
 });
 
 test("blob CAS protects initial creation and updates, with isolated hashed user paths", async () => {

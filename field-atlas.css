@@ -971,6 +971,8 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   color: var(--field-on-accent);
 }
 #field-detail {
+  --stop-ink: #b4480d;
+  --preview-ink: #aa2468;
   right: 16px;
   top: 66px;
   width: clamp(290px, 32%, 428px);
@@ -1031,6 +1033,34 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   border-top: 2px var(--series-style) var(--series);
   margin: 0 3px;
 }
+@media (min-height: 700px) {
+  #field-detail:has(.field-preview) { scroll-padding-top: 390px; }
+  .field-profile:has(.field-preview) {
+    position: sticky;
+    top: 30px;
+    z-index: 1;
+    background: var(--paper);
+    padding-bottom: 4px;
+  }
+}
+.field-stop-key { --series-style: solid; --series: var(--stop-ink); font-weight: 600; }
+.field-preview {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.field-preview.active { color: var(--preview-ink); }
+#field-detail tbody tr { cursor: pointer; }
+#field-detail tr.field-highlight { background: #f8e2ec; }
+#field-detail tr.field-highlight button:not(:focus-visible) strong { color: var(--preview-ink); }
+#field-detail tr.field-pinned th { box-shadow: inset 3px 0 var(--preview-ink); }
+#field-detail tbody .field-inspect { min-height: 30px; text-decoration: underline; color: var(--field-accent); }
 .field-facts {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1048,7 +1078,7 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   font-size: 14px;
 }
 #field-detail tbody th button { font-weight: 400; overflow-wrap: anywhere; }
-#field-detail tbody th strong { text-decoration: underline; }
+#field-detail tbody th button:focus-visible small { color: inherit; }
 .field-profile, .histogram-chart, .scatter-chart { position: relative; }
 .chart-tooltip, .histogram-tooltip, .scatter-tooltip {
   position: absolute;
@@ -1126,7 +1156,9 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
   letter-spacing: normal;
   font-size: inherit;
 }
-#field-detail thead th:first-child { width: 34%; }
+#field-detail thead th:first-child { width: 29%; }
+#field-detail thead th:last-child { width: 13%; }
+#field-detail td:last-child { text-align: center; font-weight: 600; }
 #field-detail th button {
   width: 100%;
   min-height: 36px;
@@ -1436,6 +1468,12 @@ body:not(:has(dialog[open])) #field-stage:not([inert]) #field-credits[data-page-
     font-size: 13px;
   }
   #field-detail th button { min-height: 44px; }
+}
+@media (max-width: 400px) {
+  #field-detail table { font-size: 11px; }
+  #field-detail thead th:first-child { width: 26%; }
+  #field-detail td { padding-inline: 2px; }
+  #field-detail th button { overflow-wrap: anywhere; }
 }
 @media (max-width: 1100px) {
   .field-layers { --tab: 74px; --bar: 44px; }

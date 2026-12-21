@@ -17,6 +17,12 @@ beforeEach(() => {
   ]);
   invites = new Map();
   const store = {
+    readStops: async (id, revision, hashes) => {
+      assert.equal(id, "alice");
+      assert.equal(revision, "r1");
+      assert.deepEqual(hashes, ["a".repeat(64)]);
+      return {};
+    },
     archiveOriginal: async (id, revision, filename, bytes) => {
       assert.equal(id, "alice");
       assert.equal(revision, "0");
@@ -85,6 +91,21 @@ function call(path, { user, method = "GET", body, headers = {} } = {}) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
+
+test("archived stop recovery requires approval, current account, CSRF and an exact library revision", async () => {
+  const headers = { "x-diveatlas-account": "alice", "if-match": "r1" };
+  const read = (extra = {}, user = "alice") => call("sources/stops", {
+    method: "POST", user, headers: { ...headers, ...extra }, body: { hashes: ["a".repeat(64)] },
+  });
+  assert.equal((await read({}, "unknown")).status, 403);
+  assert.equal((await read({}, "bob")).status, 403);
+  assert.equal((await read({ "x-csrf-token": "" })).status, 403);
+  assert.equal((await read({ "if-match": "" })).status, 428);
+  const response = await read();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers["Cache-Control"], "no-store");
+  assert.deepEqual(response.jsonBody, { sources: {} });
+});
 
 test("session distinguishes anonymous, uninvited, approved, denied and configured owner without enrolling accounts", async () => {
   assert.equal((await call("session")).jsonBody.status, "unauthenticated");

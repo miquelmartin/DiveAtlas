@@ -2991,10 +2991,13 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
       dives.forEach((d, i) => Object.assign(d, {
         dateTime: `2025-0${6 - Math.floor(i / 2)}-${i % 2 ? "10" : "20"}T10:12:45Z`,
         location: ["Fuerteventura", "Tenerife", "Algarve", "Madeira"][Number(d.mappingKey.at(-1))],
-        region: "North Atlantic", decoDive: i % 3 === 0, maxCns: 10 + i, maxGf99: 60 + i,
+        region: "North Atlantic", maxCns: 10 + i, maxGf99: 60 + i,
         computer: { manufacturer: "Example", model: "Ocean One" },
         decompression: { model: "ZHL-16C", gfLow: 35, gfHigh: 85 },
       }));
+      api.backup.data.profiles.forEach((p, i) => {
+        p.decoStops = i % 3 === 0 ? { 2: 9, 3: 6, 4: 3, 5: 3 } : {};
+      });
       Object.assign(dives.at(-1), { location: "Remote Island, East", site: "Blue Arch" });
       await page.goto("/");
       await expect(page.locator("#field-gate")).toBeHidden({ timeout: 15000 });
@@ -3025,7 +3028,7 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
       await expect(panel.locator("h1")).toHaveText("Blue Arch");
       await expect(panel).toContainText("10:12:45");
       await expect(panel).toContainText("No recorded profile samples");
-      for (const value of ["Remote Island, East", "Blue Arch", "Not mapped", "Example Ocean One", "No-decompression", "ZHL-16C", "35 / 85", "71%", "21%"])
+      for (const value of ["Remote Island, East", "Blue Arch", "Not mapped", "Example Ocean One", "Unknown", "ZHL-16C", "35 / 85", "71%", "21%"])
         await expect(panel.locator(".field-facts")).toContainText(value);
       await page.keyboard.press("Escape");
       await page.locator("#field-clear").click();
@@ -3049,6 +3052,13 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
         }
       }
       const profile = panel.locator(".field-profile svg");
+      await expect(profile.locator(".field-stop-depth")).toHaveCount(1);
+      await expect(panel.locator(".field-stop-key")).toHaveText("Recorded stop depth");
+      await profile.focus();
+      await profile.press("ArrowRight");
+      await profile.press("ArrowRight");
+      await expect(panel.locator(".chart-tooltip")).toContainText("Recorded stop depth: 9 m");
+      await page.screenshot({ path: info.outputPath(`stops-${device}.png`) });
       if (device === "phone") await profile.tap();
       else await profile.hover();
       await expect(panel.locator(".chart-tooltip")).toBeVisible();
@@ -3065,6 +3075,7 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
       await expect(panel.locator(".field-profile polygon")).toHaveCount(1);
       await panel.getByRole("button", { name: "Overlay individual profiles" }).click();
       await expect(panel.locator(".field-profile polyline")).toHaveCount(4);
+      await expect(profile.locator(".field-stop-depth")).toHaveCount(4);
       await panel.getByRole("button", { name: /Library statistics/ }).click();
       const point = panel.locator(".scatter-hit-area").first();
       await point.focus();
@@ -3088,6 +3099,131 @@ for (const [device, width, height] of [["desktop", 1440, 960], ["phone", 390, 84
 for (const [device, width] of [["desktop", 1440], ["phone", 320]]) {
   test.describe(`comparison table on ${device}`, () => {
     test.use({ hasTouch: device === "phone" });
+    test("previews and pins a sorted dive and its recorded ceiling without changing the range or selection", async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 850 });
+      const api = await mockCloud(page);
+      fixture(api, sites, [0, 1, 2, 3, -1]);
+      const { dives, profiles } = api.backup.data;
+      profiles[0].decoStops = { 1: 9, 2: 9, 3: 6, 4: 6, 6: 3 };
+      profiles[1].decoStops = {};
+      profiles[1].samples[2].depth = 14;
+      profiles[1].samples[3].depth = 16;
+      profiles[1].samples[4].depth = 12;
+      dives[1].maxDepth = 19;
+      profiles[2].decoStops = { 3: 9, 4: 6, 5: 3 };
+      profiles[2].stopBreaks = [3];
+      dives[3].decoDive = true;
+      profiles[3].samples[2].nodeco = 0;
+      await page.goto("/");
+      await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
+      await page.locator("#field-find").click();
+      await page.locator("#field-select-results").click();
+      await page.locator("#field-open-detail").click();
+      const detail = page.locator("#field-detail"), table = detail.getByRole("table");
+      const graph = detail.locator(".field-profile svg"), label = detail.locator(".field-preview");
+      const preview = graph.locator(".field-profile-highlight"), stops = preview.locator(".field-stop-depth");
+      const base = () => graph.locator("polygon,polyline,text").evaluateAll(nodes => nodes.map(n => n.outerHTML));
+      const baseline = await base();
+      expect(baseline.some(n => n.includes("polygon"))).toBe(true);
+      const sort = table.getByRole("button", { name: /^Deco:/ });
+      await sort.click();
+      const values = table.locator("tbody td:last-child");
+      await expect(values).toHaveText(["Yes", "Yes", "No", "—", "—"]);
+      await sort.press("Enter");
+      await expect(values).toHaveText(["No", "Yes", "Yes", "—", "—"]);
+      const row = n => table.locator("tbody tr").filter({ hasText: `#${n}` });
+      const target = n => row(n).getByRole("button", { name: /^Pin profile/ });
+      const activate = locator => device === "phone" ? locator.tap() : locator.click();
+      const barCell = n => row(n).locator("td").first();
+      if (device === "desktop") await barCell(128).hover();
+      else await target(128).focus();
+      await expect(label).toContainText("#128 · El Cotillo");
+      await expect(stops).toHaveAttribute("d", /^M[^M]+H[^M]+V[^M]+M[^M]+h0$/);
+      expect(await base()).toEqual(baseline);
+      if (device === "desktop") {
+        await row(127).hover();
+        await expect(label).toContainText("Deco: No");
+        await expect(stops).toHaveCount(0);
+        await graph.hover();
+        await expect(preview.locator("path")).toHaveCount(0);
+      }
+      await target(126).focus();
+      await expect(stops).toHaveAttribute("d", /^M[^M]+h0M[^M]+H[^M]+V[^M]+$/);
+      await target(125).focus();
+      await expect(label).toContainText("Stop data unavailable");
+      await expect(stops).toHaveCount(0);
+      await target(124).focus();
+      await expect(label).toContainText("No recorded profile");
+      await expect(preview.locator("path")).toHaveCount(0);
+      await sort.focus();
+      await expect(label).not.toContainText("#");
+      await activate(target(128));
+      await expect(target(128)).toHaveAttribute("aria-pressed", "true");
+      await expect(label).toContainText("Pinned · #128");
+      await activate(sort);
+      await expect(label).toContainText("Pinned · #128");
+      await expect(stops).toHaveCount(1);
+      expect(await base()).toEqual(baseline);
+      if (device === "desktop") {
+        await barCell(127).hover();
+        await expect(label).toContainText("#127");
+        await expect(stops).toHaveCount(0);
+        await graph.hover();
+        await expect(label).toContainText("Pinned · #128");
+      }
+      await target(126).focus();
+      await expect(label).toContainText("#126");
+      await sort.focus();
+      await expect(label).toContainText("Pinned · #128");
+      await activate(barCell(127));
+      await expect(target(128)).toHaveAttribute("aria-pressed", "false");
+      await expect(label).toContainText("Pinned · #127");
+      await expect(stops).toHaveCount(0);
+      await activate(barCell(127));
+      await expect(preview.locator("path")).toHaveCount(0);
+      await target(128).press("Enter");
+      await expect(label).toContainText("Pinned · #128");
+      await target(128).press("Space");
+      await expect(target(128)).toBeFocused();
+      await expect(preview.locator("path")).toHaveCount(0);
+      await activate(target(128));
+      await detail.evaluate(el => { el.scrollTop = 0; });
+      if (device === "phone") {
+        const cdp = await page.context().newCDPSession(page);
+        const swipe = async (start, end) => {
+          const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", {
+            type, touchPoints: type === "touchEnd" ? [] : [{ x: 160, y }],
+          });
+          await touch("touchStart", start);
+          for (let i = 1; i <= 18; i++)
+            await touch("touchMove", end + (start - end) * (1 - i / 18) ** 2);
+          await touch("touchEnd");
+        };
+        await swipe(740, 510);
+        await expect.poll(() => detail.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+        await swipe(380, 810);
+        await expect.poll(() => detail.evaluate(el => el.scrollTop)).toBe(0);
+        await cdp.detach();
+      }
+      await expect(label).toContainText("Pinned · #128");
+      await expect(target(128)).toHaveAttribute("aria-pressed", "true");
+      await expect(stops).toHaveCount(1);
+      await page.screenshot({ path: info.outputPath(`preview-${device}.png`) });
+      await detail.getByRole("button", { name: "Overlay individual profiles" }).click();
+      await expect(label).toContainText("Pinned · #128");
+      await expect(stops).toHaveCount(1);
+      await expect(graph.locator("polyline")).toHaveCount(4);
+      await expect(page.locator("#field-rows input:checked")).toHaveCount(5);
+      await activate(row(128).getByRole("button", { name: /^Details for dive/ }));
+      await expect(detail.locator(".field-facts")).toContainText("Decompression");
+      await expect(graph.locator(".field-stop-depth")).toHaveCount(1);
+      if (device === "phone") await page.locator("#field-detail-back").tap();
+      await activate(page.locator("#field-select-results"));
+      await activate(page.locator("#field-open-detail"));
+      await expect(table.locator('[aria-pressed="true"]')).toHaveCount(0);
+      await expect(preview.locator("path")).toHaveCount(0);
+    });
+
     test("sorts only selected rows and shades raw values from zero", async ({ page }, info) => {
       await page.setViewportSize({ width, height: 850 });
       const api = await mockCloud(page);

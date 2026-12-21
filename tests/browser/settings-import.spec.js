@@ -66,6 +66,38 @@ async function chooseFromCog(page, action, file, touch = false) {
 const csv = new URL("../fixtures/mappings.csv", import.meta.url);
 const uddf = new URL("../fixtures/representative.uddf", import.meta.url);
 
+test("recovers mandatory stops from a retained original without reuploading or changing the cloud library", async ({ page, library }) => {
+  const xml = (await readFile(uddf, "utf8"))
+    .replace("<depth>12.5</depth>", '<depth>12.5</depth><decostop kind="mandatory" decodepth="6" duration="90"/>')
+    .replace("<depth>24.2</depth>", '<depth>24.2</depth><decostop kind="mandatory" decodepth="3" duration="0"/>');
+  await page.goto(library.origin);
+  await chooseFromCog(page, "Import UDDF files", { name: "retained.uddf", mimeType: "application/xml", buffer: Buffer.from(xml) });
+  await expect(page.locator("#dive-import-status")).toContainText("saved to your cloud library");
+  const { backup, revision } = await library.store.getLibrary(user.id);
+  expect(backup.data.profiles[0].decoStops).toEqual({ 1: 6, 2: 3 });
+  delete backup.data.profiles[0].decoStops;
+  backup.data.dives[0].decoDive = false;
+  backup.data.imports[0].importVersion = 3;
+  const legacyRevision = await library.store.putLibrary(user.id, backup, revision);
+  library.writes.length = 0;
+  await page.reload();
+  await page.locator("#field-find").click();
+  await page.locator("#field-select-results").click();
+  await page.locator("#field-open-detail").click();
+  await expect(page.locator(".field-stop-depth")).toHaveAttribute("d", /^M.+H.+V.+$/);
+  await expect(page.locator(".field-facts")).toContainText("Decompression");
+  expect(library.writes).toEqual(["/api/sources/stops"]);
+  expect((await library.store.getLibrary(user.id)).revision).toBe(legacyRevision);
+  expect([...library.archives.values()][0].values().next().value.bytes).toEqual(Buffer.from(xml));
+  await page.reload();
+  await expect(page.locator("#workspace")).toHaveAttribute("aria-busy", "false");
+  await page.locator("#field-find").click();
+  await page.locator("#field-select-results").click();
+  await page.locator("#field-open-detail").click();
+  await expect(page.locator(".field-stop-depth")).toHaveCount(1);
+  expect(library.writes).toEqual(["/api/sources/stops"]);
+});
+
 for (const width of [1280, 390]) test.describe(`Settings at ${width}px`, () => {
   test.use({ viewport: { width, height: 844 }, isMobile: width === 390, hasTouch: width === 390 });
   test("imports original bytes, dives and mappings", async ({ page, context, library }, info) => {

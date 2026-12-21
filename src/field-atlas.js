@@ -11,6 +11,7 @@ import { drawFieldProfile } from "./field-profile.js";
 import { flagInView, groupFlags, sailEnd } from "./field-flags.js";
 import { filterDives, sortDives } from "./view-model.js";
 import { renderSelectionStatistics } from "./statistics-chart.js";
+import { deriveDecoDive } from "./utils.js";
 
 const by = (id) => document.getElementById(`field-${id}`);
 const mobile = matchMedia("(max-width:760px)");
@@ -40,7 +41,7 @@ const comparisonMetrics = [
   { key: "durationSeconds", label: "Duration", format: duration, unit: "min" },
   { key: "minTemperature", label: "Min. temp.", format: temp, unit: "°C" },
 ];
-const comparisonColumns = [{ key: "site", label: "Dive" }, ...comparisonMetrics];
+const comparisonColumns = [{ key: "site", label: "Dive" }, ...comparisonMetrics, { key: "decoDive", label: "Deco" }];
 const siteOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function rangeEnd(value, unit) {
@@ -51,7 +52,8 @@ function rangeEnd(value, unit) {
   return `${Number(value.toPrecision(4))} ${unit}`;
 }
 
-function drawComparison(body, ds, sort, select) {
+function drawComparison(body, ds, comparison, select, highlight) {
+  const { sort } = comparison;
   const table = text("table", "", body);
   table.setAttribute("aria-label", "Side by side: selected dives");
   table.setAttribute("aria-describedby", "field-comparison-scales");
@@ -81,21 +83,66 @@ function drawComparison(body, ds, sort, select) {
     scales.push(`${label}: ${recorded ? range : "not recorded"}`);
   }
   const legend = text("p", `Selected scales · ${scales.join(" · ")}. ` +
-    "Dashed line = 0 °C. — = not recorded.", body);
+    "Dashed line = 0 °C. Deco = mandatory stop recorded, excluding safety stops. — = data unavailable.", body);
   legend.id = "field-comparison-scales";
 
   const rowFor = new Map();
+  let pinned = ds.find(d => d.id === comparison.pinnedId);
+  let hovered, focused, highlighted, suppressed;
+  function preview(pinChanged = false) {
+    const next = hovered ?? focused ?? pinned;
+    if (!pinChanged && next === highlighted) return;
+    rowFor.get(highlighted)?.classList.remove("field-highlight");
+    highlighted = next;
+    rowFor.get(next)?.classList.add("field-highlight");
+    highlight(next, Boolean(next && next === pinned));
+  }
+  function markPinned(dive, active) {
+    const row = rowFor.get(dive);
+    row.classList.toggle("field-pinned", active);
+    row.querySelector(".field-preview-toggle").setAttribute("aria-pressed", String(active));
+  }
   for (const d of ds) {
     const row = rows.insertRow();
     rowFor.set(d, row);
+    // Scrolling to keyboard focus can move a row under a stationary cursor.
+    row.onpointermove = event => {
+      if (event.pointerType === "touch" || hovered === d || suppressed === d) return;
+      hovered = d;
+      preview();
+    };
+    row.onpointerleave = () => {
+      if (suppressed === d) suppressed = null;
+      if (hovered === d) { hovered = null; preview(); }
+    };
+    row.onclick = () => {
+      if (pinned) markPinned(pinned, false);
+      pinned = pinned === d ? null : d;
+      comparison.pinnedId = pinned?.id;
+      if (pinned) markPinned(pinned, true);
+      // Unpin immediately even if the pointer or keyboard focus stays on this button.
+      suppressed = pinned ? null : d;
+      hovered = focused = null;
+      preview(true);
+    };
     const dive = text("th", "", row);
     dive.scope = "row";
-    const inspect = text("button", "", dive);
+    const toggle = text("button", "", dive, "field-preview-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-pressed", "false");
+    toggle.onfocus = () => { focused = d; hovered = suppressed = null; preview(); };
+    toggle.onblur = () => { focused = null; preview(); };
+    text("span", "Pin profile: ", toggle, "visually-hidden");
+    text("strong", d.site || "Unknown site", toggle);
+    text("span", d.location || "Unknown location", toggle);
+    text("small", `#${d.number ?? "—"}`, toggle);
+    const inspect = text("button", "Details →", dive, "field-inspect");
     inspect.type = "button";
-    inspect.onclick = () => select([d], { fitMap: false });
-    text("strong", d.site || "Unknown site", inspect);
-    text("span", d.location || "Unknown location", inspect);
-    text("small", `#${d.number ?? "—"}`, inspect);
+    inspect.setAttribute("aria-label", `Details for dive #${d.number ?? "—"} · ${name(d)}`);
+    inspect.onclick = event => {
+      event.stopPropagation();
+      select([d], { fitMap: false });
+    };
     for (const { key, format } of comparisonMetrics) {
       const cell = row.insertCell(), v = d[key];
       if (!Number.isFinite(v)) {
@@ -114,9 +161,14 @@ function drawComparison(body, ds, sort, select) {
       bar.style.setProperty("--length", `${Math.abs(v) / span * 100}%`);
       text("span", format(d), cell);
     }
+    const deco = row.insertCell();
+    deco.textContent = d.decoDive == null ? "—" : d.decoDive ? "Yes" : "No";
+    if (d.decoDive == null) deco.setAttribute("aria-label", "Stop data unavailable");
   }
 
   function renderRows() {
+    hovered = focused = null;
+    preview();
     comparisonColumns.forEach(({ key, label }, i) => {
       const th = header.cells[i], button = th.firstChild, active = key === sort.key;
       if (active) th.setAttribute("aria-sort", sort.ascending ? "ascending" : "descending");
@@ -129,8 +181,8 @@ function drawComparison(body, ds, sort, select) {
     const ordered = [...ds].sort((a, b) => {
       const x = byName ? a.site || a.location : a[sort.key];
       const y = byName ? b.site || b.location : b[sort.key];
-      const hasX = byName ? Boolean(x) : Number.isFinite(x);
-      const hasY = byName ? Boolean(y) : Number.isFinite(y);
+      const hasX = byName ? Boolean(x) : typeof x === "boolean" || Number.isFinite(x);
+      const hasY = byName ? Boolean(y) : typeof y === "boolean" || Number.isFinite(y);
       if (hasX !== hasY) return hasX ? -1 : 1;
       if (!hasX) return 0;
       let cmp = byName ? siteOrder.compare(x, y) : x - y;
@@ -145,6 +197,7 @@ function drawComparison(body, ds, sort, select) {
     for (const d of ordered) fragment.append(rowFor.get(d));
     rows.replaceChildren(fragment);
   }
+  if (pinned) markPinned(pinned, true);
   renderRows();
 }
 
@@ -199,7 +252,7 @@ export function createFieldAtlas() {
     settings = by("settings-dialog");
   const picks = new Set(),
     markers = new Map();
-  const comparisonSort = { key: "maxDepth", ascending: false };
+  const comparison = { sort: { key: "maxDepth", ascending: false }, pinnedId: undefined };
   let map, chart,
     unavailable = false,
     dives = [],
@@ -530,10 +583,10 @@ export function createFieldAtlas() {
       one ? "Depth profile" : ds.length > 3 ? "Depth range" : "Depth profiles",
       body,
     );
-    drawFieldProfile(text("div", "", body, "field-profile"), ds, profiles);
+    const highlight = drawFieldProfile(text("div", "", body, "field-profile"), ds, profiles);
     text("h2", one ? "Dive facts" : "Side by side", body);
     if (one) drawFacts(body, ds[0]);
-    else drawComparison(body, ds, comparisonSort, selectDives);
+    else drawComparison(body, ds, comparison, selectDives, highlight);
   }
   function renderPicker() {
     if (picker.hidden) return;
@@ -554,6 +607,7 @@ export function createFieldAtlas() {
     rows(by("rows"), sortDives(result, sort.value, direction), visible);
   }
   function sync() {
+    if (picks.size < 2 || !picks.has(comparison.pinnedId)) comparison.pinnedId = undefined;
     if (!dives.length || (!picks.size && !statistics)) {
       detail.hidden = true;
       by("detail-body").replaceChildren();
@@ -983,9 +1037,9 @@ export function createFieldAtlas() {
         fitPending = true;
       }
       locations = new Map(mappings.map((m) => [m.key, m]));
-      dives = records.map(d => ({ ...d, country: locations.has(d.mappingKey)
+      profiles = new Map(profileRecords.map(p => [p.diveId, p]));
+      dives = records.map(d => ({ ...d, decoDive: deriveDecoDive(profiles.get(d.id)), country: locations.has(d.mappingKey)
         ? locations.get(d.mappingKey).country || "Checking country…" : "Not mapped" }));
-      profiles = new Map(profileRecords.map((p) => [p.diveId, p.samples]));
       allGroups = new Map();
       polarSites = false;
       for (const d of dives) {

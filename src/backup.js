@@ -30,6 +30,20 @@ function validateData(data) {
   data.profiles.forEach((profile) => {
     assert(diveIds.has(profile.diveId), `profile ${profile.diveId} has no dive`);
     assert(Array.isArray(profile.samples), `profile ${profile.diveId} has invalid samples`);
+    if (profile.unplacedStopDepth !== undefined)
+      assert(Number.isFinite(profile.unplacedStopDepth) && profile.unplacedStopDepth > 0,
+        `profile ${profile.diveId} has an invalid unplaced stop depth`);
+    if (profile.stopBreaks !== undefined)
+      assert(Array.isArray(profile.stopBreaks) && profile.stopBreaks.every(i =>
+        Number.isInteger(i) && i >= 0 && i < profile.samples.length && profile.decoStops?.[i]),
+        `profile ${profile.diveId} has invalid stop breaks`);
+    if (profile.decoStops !== undefined) {
+      const stops = profile.decoStops;
+      assert(stops && typeof stops === "object" && !Array.isArray(stops) &&
+        Object.entries(stops).every(([i, depth]) => /^(0|[1-9]\d*)$/.test(i) &&
+          Number(i) < profile.samples.length && Number.isFinite(depth) && depth > 0),
+        `profile ${profile.diveId} has invalid recorded stop depths`);
+    }
     assert(
       profile.samples.every(
         (sample) => Number.isFinite(sample?.time) && Number.isFinite(sample?.depth),

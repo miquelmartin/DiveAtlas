@@ -30,10 +30,10 @@ it("round-trips a complete library into empty storage", async () => {
     site: "Site",
     computer: {},
     decompression: {},
-    decoDive: false,
+    decoDive: true,
   };
   dive.id = stableDiveId(dive);
-  const profile = { diveId: dive.id, samples: [{ time: 0, depth: 0 }, { time: 60, depth: 20 }] };
+  const profile = { diveId: dive.id, samples: [{ time: 0, depth: 0 }, { time: 60, depth: 20 }], decoStops: { 1: 6 } };
   const mapping = {
     key: "place\u001fsite",
     location: "Place",

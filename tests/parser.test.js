@@ -30,7 +30,7 @@ describe("UDDF parser", () => {
     expect(dive.decompression).toMatchObject({ model: "buehlmann", gfLow: 40, gfHigh: 85 });
     expect(dive.maxDepth).toBe(24.2);
     expect(dive.durationSeconds).toBe(180);
-    expect(dive.decoDive).toBe(true);
+    expect(dive.decoDive).toBe(false);
     expect(profile.samples).toHaveLength(4);
     expect(profile.samples[0].temperature).toBeCloseTo(20);
     expect(profile.samples[2].nodeco).toBe(0);
@@ -99,12 +99,12 @@ describe("UDDF parser", () => {
       maxDepth: null,
       durationSeconds: 180,
       sampleCount: 0,
-      decoDive: false,
+      decoDive: null,
     });
     expect(profile.samples).toEqual([]);
   });
 
-  it("matches DiveViz Shearwater decompression inference", async () => {
+  it("does not infer a mandatory stop from missing or zero NDL", async () => {
     const source = await fixture("representative.uddf");
     const missing = source.replaceAll(/<nodecotime>[^<]+<\/nodecotime>/g, "");
     const explicitDeco = source.replace(
@@ -113,10 +113,31 @@ describe("UDDF parser", () => {
     );
     const missingRecord = parseUddf(missing)[0];
     const explicitRecord = parseUddf(explicitDeco)[0];
-    expect(missingRecord.dive.decoDive).toBe(true);
-    expect(explicitRecord.dive.decoDive).toBe(true);
+    expect(missingRecord.dive.decoDive).toBe(false);
+    expect(explicitRecord.dive.decoDive).toBe(false);
     expect(stableStringify(normalizedDivePayload(missingRecord.dive, missingRecord.profile))).not
       .toBe(stableStringify(normalizedDivePayload(explicitRecord.dive, explicitRecord.profile)));
+  });
+
+  it("keeps only the deepest positive mandatory decodepth at each waypoint, even with zero duration", async () => {
+    const source = (await fixture("representative.uddf"))
+      .replace("<depth>12.5</depth>", `<depth>12.5</depth>
+        <decostop kind="safety" decodepth="12" duration="30"/>
+        <decostop kind="mandatory" decodepth="6.5" duration="0"/>
+        <decostop kind="mandatory" decodepth="3" duration="300"/>`)
+      .replace("<depth>24.2</depth>", `<depth>24.2</depth>
+        <decostop kind="mandatory" decodepth="0" duration="120"/>
+        <decostop kind="mandatory" duration="300"/>`);
+    const [{ dive, profile }] = parseUddf(source);
+    expect(dive.decoDive).toBe(true);
+    expect(profile.decoStops).toEqual({ 1: 6.5 });
+    expect(parseUddf(source.replaceAll("mandatory", "safety"))[0].dive.decoDive).toBe(false);
+    const [unaligned] = parseUddf(source.replace("<divetime>60</divetime>", ""));
+    expect(unaligned.dive.decoDive).toBe(true);
+    expect(unaligned.profile.decoStops).toEqual({});
+    const [gap] = parseUddf(source.replace("<divetime>120</divetime>", "")
+      .replace("<depth>0.5</depth>", '<depth>0.5</depth><decostop kind="mandatory" decodepth="3"/>'));
+    expect(gap.profile).toMatchObject({ decoStops: { 1: 6.5, 2: 3 }, stopBreaks: [1] });
   });
 
   it("finds metadata-only dive records outside profiledata", async () => {

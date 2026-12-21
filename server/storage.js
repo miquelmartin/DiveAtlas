@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { emptyBackup, HttpError } from "./library.js";
+import { recordedStops } from "./recorded-stops.js";
 
 const userKey = (id) => createHash("sha256").update(id).digest("hex");
 const isMissing = (error) => error.statusCode === 404;
@@ -152,6 +153,23 @@ export class BlobStore {
       filename: Buffer.from(filename).toString("base64url"), sourcehash: sourceHash,
       parsestatus: status, importversion: String(importVersion),
     });
+  }
+
+  async readStops(id, revision, hashes) {
+    const archive = await this.archiveContext(id, revision);
+    if (!archive) return {};
+    const container = this.service.getContainerClient(archive);
+    const sources = {};
+    for (const hash of hashes) {
+      // The same bytes may have been archived under a different filename.
+      for await (const blob of container.listBlobsFlat({ prefix: `${hash}/` })) {
+        const bytes = await container.getBlockBlobClient(blob.name).downloadToBuffer();
+        if (userKey(bytes) !== hash) throw new HttpError(409, "source_mismatch", "Archived source hash mismatch");
+        sources[hash] = await recordedStops(bytes);
+        break;
+      }
+    }
+    return sources;
   }
 
   async access() {

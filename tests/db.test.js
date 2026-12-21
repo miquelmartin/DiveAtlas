@@ -199,7 +199,7 @@ describe("IndexedDB persistence", () => {
     expect(await getRecord("dives", migratedId, connection)).toEqual({
       ...dive,
       id: migratedId,
-      decoDive: false,
+      decoDive: null,
     });
 
     expect(await getRecord("profiles", migratedId, connection)).toEqual({
@@ -211,7 +211,7 @@ describe("IndexedDB persistence", () => {
     ]);
   });
 
-  it("uses DiveViz decompression inference when migrating stored profiles", async () => {
+  it("does not infer mandatory stops from legacy zero NDL samples", async () => {
     const name = `diveatlas-v2-${crypto.randomUUID()}`;
     const request = indexedDB.open(name, 2);
     const legacy = await new Promise((resolve, reject) => {
@@ -245,13 +245,13 @@ describe("IndexedDB persistence", () => {
     databases.push({ name, connection });
     expect(await getRecord("dives", dive.id, connection)).toEqual({
       ...dive,
-      decoDive: true,
+      decoDive: null,
     });
   });
 
-  it("recalculates decompression status when migrating v3 data", async () => {
-    const name = `diveatlas-v3-${crypto.randomUUID()}`;
-    const request = indexedDB.open(name, 3);
+  it.each([3, 5])("recalculates decompression status when migrating v%i data", async version => {
+    const name = `diveatlas-v${version}-${crypto.randomUUID()}`;
+    const request = indexedDB.open(name, version);
     const legacy = await new Promise((resolve, reject) => {
       request.onupgradeneeded = () => {
         const database = request.result;
@@ -269,7 +269,7 @@ describe("IndexedDB persistence", () => {
       request.onerror = () => reject(request.error);
     });
     const { dive, profile } = records("meta|v3");
-    dive.decoDive = null;
+    dive.decoDive = true;
     profile.samples.push({ time: 60, depth: 20, nodeco: 0 });
     const transaction = legacy.transaction(["dives", "profiles"], "readwrite");
     transaction.objectStore("dives").put(dive);
@@ -284,11 +284,11 @@ describe("IndexedDB persistence", () => {
     databases.push({ name, connection });
     expect(await getRecord("dives", dive.id, connection)).toEqual({
       ...dive,
-      decoDive: true,
+      decoDive: null,
     });
   });
 
-  it("classifies stored profileless dives as no-decompression when migrating v4 data", async () => {
+  it("leaves profileless dives unknown when migrating v4 data", async () => {
     const name = `diveatlas-v4-${crypto.randomUUID()}`;
     const request = indexedDB.open(name, 4);
     const legacy = await new Promise((resolve, reject) => {
@@ -323,7 +323,7 @@ describe("IndexedDB persistence", () => {
     databases.push({ name, connection });
     expect(await getRecord("dives", dive.id, connection)).toEqual({
       ...dive,
-      decoDive: false,
+      decoDive: null,
     });
   });
 

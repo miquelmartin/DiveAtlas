@@ -41,9 +41,11 @@ function inspectProfile(parent, graph, series, x, y, maxTime) {
     point.setAttribute("cx", x(sample.time));
     point.setAttribute("cy", y(sample.depth));
     point.removeAttribute("hidden");
-    tooltip.textContent = `Dive ${dive.number ?? "—"} · ${dive.location || "Unknown location"} · ${dive.site || "Unknown site"} · ${sample.depth.toFixed(1)} m · ${(sample.time / 60).toFixed(1)} min`;
+    tooltip.textContent = `Dive ${dive.number ?? "—"} · ${dive.location || "Unknown location"} · ${dive.site || "Unknown site"} · ${sample.depth.toFixed(1)} m · ${(sample.time / 60).toFixed(1)} min` +
+      (sample.stop ? ` · Recorded stop depth: ${sample.stop} m` : "");
     tooltip.hidden = false;
-    tooltip.style.top = y(sample.depth) > 85 ? "0" : `${graph.clientHeight - tooltip.offsetHeight}px`;
+    tooltip.style.top = sample.stop ? `${graph.clientHeight}px`
+      : y(sample.depth) > 85 ? "0" : `${graph.clientHeight - tooltip.offsetHeight}px`;
   }
   function hide() {
     point.setAttribute("hidden", "");
@@ -67,7 +69,8 @@ function inspectProfile(parent, graph, series, x, y, maxTime) {
         for (let j = step < 0 ? lo - 1 : lo; points[j]; j += step) {
           const dx2 = (x(points[j].time) - px) ** 2;
           if (dx2 > best) break;
-          const distance = dx2 + (y(points[j].depth) - py) ** 2;
+          const { depth, stop } = points[j];
+          const distance = dx2 + Math.min((y(depth) - py) ** 2, stop ? (y(stop) - py) ** 2 : Infinity);
           if (distance < best) {
             best = distance;
             line = i;
@@ -99,15 +102,48 @@ function inspectProfile(parent, graph, series, x, y, maxTime) {
   });
 }
 
-export function drawFieldProfile(parent, dives, profiles, overlay = false) {
+function drawStops(graph, points, x, y, dash) {
+  let path = "", previous;
+  for (const { time, stop, breakAfter } of points) {
+    if (stop) {
+      const left = x(time).toFixed(2), top = y(stop).toFixed(2);
+      // Round caps keep a single reported waypoint visible without extending it.
+      path += previous ? `H${left}${previous === stop ? "" : `V${top}`}` : `M${left},${top}h0`;
+    }
+    previous = breakAfter ? undefined : stop;
+  }
+  if (path) svg("path", {
+    class: "field-stop-depth", d: path, fill: "none", stroke: "var(--stop-ink)",
+    "stroke-width": 2.5, "stroke-linecap": "round", "stroke-dasharray": dash,
+  }, graph);
+}
+
+export function drawFieldProfile(parent, dives, profiles) {
   const series = dives
-    .map((d) => ({
-      dive: d,
-      points: (profiles.get(d.id) || [])
-        .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.depth))
-        .sort((a, b) => a.time - b.time),
-    }))
+    .map(dive => {
+      const { samples = [], decoStops, stopBreaks } = profiles.get(dive.id) ?? {};
+      const breaks = new Set(stopBreaks);
+      const points = samples.map(({ time, depth }, i) => ({ time, depth, stop: decoStops?.[i], breakAfter: breaks.has(i) }))
+        .filter(p => Number.isFinite(p.time) && Number.isFinite(p.depth))
+        .sort((a, b) => a.time - b.time);
+      return { dive, points };
+    })
     .filter((d) => d.points.length);
+  let highlight, current, pinned;
+  function render(overlay) {
+    parent.replaceChildren();
+    highlight = renderProfile(parent, dives, series, overlay, render);
+    if (current) highlight?.(current, pinned);
+  }
+  render(false);
+  return (dive, isPinned) => {
+    current = dive;
+    pinned = isPinned;
+    highlight?.(dive, isPinned);
+  };
+}
+
+function renderProfile(parent, dives, series, overlay, render) {
   function note(text) {
     const p = document.createElement("p");
     p.className = "field-note";
@@ -122,7 +158,7 @@ export function drawFieldProfile(parent, dives, profiles, overlay = false) {
     10,
     Math.ceil(
       series.reduce(
-        (v, s) => s.points.reduce((m, p) => Math.max(m, p.depth), v),
+        (v, s) => s.points.reduce((m, p) => Math.max(m, p.depth, p.stop ?? 0), v),
         0,
       ) / 10,
     ) * 10,
@@ -163,13 +199,13 @@ export function drawFieldProfile(parent, dives, profiles, overlay = false) {
     toggle.className = "field-link";
     toggle.textContent = overlay ? "Show range and median" : "Overlay individual profiles";
     toggle.onclick = () => {
-      parent.replaceChildren();
-      drawFieldProfile(parent, dives, profiles, !overlay);
+      render(!overlay);
       parent.querySelector("button").focus();
     };
     parent.append(toggle);
   }
-  if (dives.length <= 3 || overlay) {
+  const individual = dives.length <= 3 || overlay;
+  if (individual) {
     series.forEach(({ points, dive }, i) => {
       const { color, dash, legend } = seriesStyles[i % seriesStyles.length];
       const pointsText = points.map((p) => xy(p.time, p.depth)).join(" ");
@@ -204,6 +240,7 @@ export function drawFieldProfile(parent, dives, profiles, overlay = false) {
       label.textContent = dive.site || dive.location || "Unnamed dive";
       parent.append(label);
     });
+    series.forEach(({ points }, i) => drawStops(graph, points, x, y, seriesStyles[i % seriesStyles.length].dash));
     inspectProfile(parent, graph, series, x, y, maxTime);
   } else {
     // Include each start/end so even short profiles are represented in the band.
@@ -255,8 +292,42 @@ export function drawFieldProfile(parent, dives, profiles, overlay = false) {
     finish();
     note("Band: range of active profiles · Line: median");
   }
+  if (series.some(s => s.points.some(p => p.stop))) {
+    const key = document.createElement("span");
+    key.className = "field-series field-stop-key";
+    key.textContent = "Recorded stop depth" + (individual ? "" : " · highlighted dive");
+    parent.append(key);
+    graph.setAttribute("aria-label", "Recorded depth and mandatory stop depth in metres against elapsed minutes");
+  }
   if (series.length < dives.length)
     note(
       `${dives.length - series.length} selected dive(s) have no recorded profile.`,
     );
+  if (dives.length === 1) return;
+  const byId = new Map(series.map(s => [s.dive.id, s]));
+  const preview = svg("g", { class: "field-profile-highlight", "pointer-events": "none" }, graph);
+  const label = document.createElement("output");
+  label.className = "field-preview";
+  const hint = "Tap to pin or unpin · Hover or focus to preview";
+  label.textContent = hint;
+  parent.append(label);
+  return (dive, pinned) => {
+    preview.replaceChildren();
+    label.classList.toggle("active", Boolean(dive));
+    if (!dive) {
+      label.textContent = hint;
+      return;
+    }
+    const entry = byId.get(dive.id);
+    label.textContent = `${pinned ? "Pinned · " : ""}#${dive.number ?? "—"} · ${dive.site || dive.location || "Unnamed dive"}` +
+      (!entry ? " · No recorded profile" : dive.decoDive == null ? " · Stop data unavailable"
+        : dive.decoDive ? " · Deco: Yes" : " · Deco: No");
+    if (!entry) return;
+    const { points } = entry;
+    svg("path", {
+      d: `M${points.map(p => xy(p.time, p.depth)).join("L")}h0`,
+      stroke: "var(--preview-ink)", "stroke-width": 2.5, "stroke-linecap": "round", fill: "none",
+    }, preview);
+    drawStops(preview, points, x, y, "none");
+  };
 }

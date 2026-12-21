@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CloudCache } from "../src/cloud-cache.js";
 import { CloudLibrary } from "../src/cloud-library.js";
 import { applyMappings } from "../src/db.js";
+import { profileFingerprint } from "../src/utils.js";
 import { APP_VERSION, BACKUP_FORMAT, BACKUP_VERSION } from "../src/config.js";
 
 const opened = [];
@@ -32,6 +33,52 @@ afterEach(async () => {
 });
 
 describe("cloud-authoritative libraries", () => {
+  it("recovers only matching archived samples after a 304 and retains stop evidence offline without a cloud save", async () => {
+    const backup = empty(), sourceHash = "a".repeat(64);
+    const samples = [{ time: 0, depth: 0 }, { time: 60, depth: 18, nodeco: 0 }];
+    for (const id of ["match", "different", "ambiguous"]) {
+      backup.data.dives.push({ id, number: id === "ambiguous" ? 5 : 4, location: "Island", site: "Reef", contentHash: id,
+        computer: {}, decompression: {}, decoDive: false });
+      backup.data.profiles.push({ diveId: id, samples: id === "different" ? samples.slice(0, 1) : samples });
+    }
+    backup.data.imports.push({ recordId: `source:${sourceHash}`, sourceHash, status: "complete", diveIds: ["match", "different", "ambiguous"] });
+    const fingerprint = await profileFingerprint(4, samples);
+    const ambiguous = await profileFingerprint(5, samples);
+    const { cloud, cache, fetcher } = client((path, options) => {
+      if (path === "/api/session") return response(account());
+      if (path === "/api/library") return response(null, 304);
+      expect(path).toBe("/api/sources/stops");
+      expect(options.headers).toMatchObject({ "If-Match": "r1", "X-DiveAtlas-Account": "a" });
+      return response({ sources: { [sourceHash]: [
+        { fingerprint, decoStops: { 1: 6 } },
+        { fingerprint: ambiguous, decoStops: {} },
+        { fingerprint: ambiguous, decoStops: { 1: 3 } },
+      ] } });
+    });
+    await cache.write({ user: account().user, revision: "r1", backup }, await cache.bind("a"));
+    await cloud.refresh({ fromDevice: true });
+    await vi.waitFor(() => expect(cloud.backup.data.dives[0].decoDive).toBe(true));
+    const cached = await cache.read();
+    expect(cached.backup.data.profiles[0]).toMatchObject({ samples, decoStops: { 1: 6 } });
+    expect(cached.backup.data.profiles[1].decoStops).toBeUndefined();
+    expect(cached.backup.data.profiles[2].decoStops).toBeUndefined();
+    expect(fetcher.mock.calls.some(([, o]) => o.method === "PUT")).toBe(false);
+    expect(cached.revision).toBe("r1");
+  });
+
+  it("does not let late stop recovery replace newer cached locations or an account binding", async () => {
+    const { cache } = client(vi.fn());
+    const entry = { user: account().user, revision: "r1", backup: empty() };
+    const token = await cache.bind("a");
+    await cache.write(entry, token);
+    await cache.writeMappings("a", token, "r1", "r2", [mapping]);
+    await expect(cache.write(entry, token, { sameRevision: true })).rejects.toThrow("Cached library changed");
+    expect((await cache.read()).backup.data.mappings).toEqual([mapping]);
+    await cache.bind("b");
+    await expect(cache.write(entry, token, { sameRevision: true })).rejects.toThrow("Account changed");
+    expect(await cache.read()).toBeUndefined();
+  });
+
   it("persists consecutive mapping changes without rewriting the cached base, then replaces them on refresh", async () => {
     let revision = "r0";
     const { cloud, cache, fetcher } = client((path, options) => {

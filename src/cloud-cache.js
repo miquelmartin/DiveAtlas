@@ -63,13 +63,20 @@ export class CloudCache {
     return binding.token;
   }
 
-  async write(entry, token) {
+  async write(entry, token, { sameRevision = false } = {}) {
     const db = await this.connection;
     const transaction = db.transaction("cache", "readwrite");
     const done = completed(transaction);
     const store = transaction.objectStore("cache");
     const binding = await result(store.get("binding"));
     const valid = binding?.userId === entry.user.id && binding.token === token;
+    if (valid && sameRevision) {
+      const base = await result(store.get("library"));
+      const overlay = await result(store.get("locations"));
+      const revision = overlay?.token === token && overlay.baseRevision === base?.revision
+        ? overlay.revision : base?.revision;
+      if (revision !== entry.revision) throw new Error("Cached library changed during stop recovery.");
+    }
     if (valid) {
       store.put(entry, "library");
       store.delete("locations");

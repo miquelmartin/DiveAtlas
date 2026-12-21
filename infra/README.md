@@ -152,6 +152,7 @@ Every cookie-authenticated mutation requires an exact matching `Origin` and
 | `POST /api/sources/begin` | Approved/owner only, `If-Match`; ensure a private original-file container and return the revision to use for this batch |
 | `PUT /api/sources` | Approved/owner only, `If-Match`, percent-encoded `X-Source-Name`, `application/octet-stream`; retain bytes and return their server-computed SHA-256 |
 | `POST /api/sources/result` | Approved/owner only, `If-Match`, `{sourceHash,filename,status,importVersion}`; update processing metadata on an existing original |
+| `POST /api/sources/stops` | Read-only recovery for approved/owner accounts. Requires CSRF, `X-DiveAtlas-Account`, `If-Match` and `{hashes}` (up to eight SHA-256 source hashes). Returns only profile fingerprints and sparse mandatory stop depths from that account's active archive. |
 
 There is **no** self-service signup, request-access endpoint or approval queue.
 Microsoft sign-in alone never writes an admission record. An owner-issued

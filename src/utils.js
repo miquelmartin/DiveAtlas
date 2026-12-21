@@ -47,11 +47,12 @@ export function normalizedDivePayload(dive, profile) {
     decoDive: _decoDive,
     ...stableDive
   } = dive;
-  const { diveId: _diveId, samples = [], ...stableProfile } = profile;
+  const { diveId: _diveId, samples = [], decoStops, ...stableProfile } = profile;
   return {
     dive: stableDive,
     profile: {
       ...stableProfile,
+      ...(decoStops && Object.keys(decoStops).length ? { decoStops } : {}),
       samples: samples.map(({ nodecoReported, ...sample }) =>
         nodecoReported === true ? { ...sample, nodecoReported: true } : sample,
       ),
@@ -59,11 +60,35 @@ export function normalizedDivePayload(dive, profile) {
   };
 }
 
-export function deriveDecoDive(samples = []) {
-  if (!samples.length) return false;
-  return samples.some(
-    (sample) => Number.isFinite(sample.depth) && sample.depth >= 3 && sample.nodeco === 0,
-  );
+export function deriveDecoDive(profile) {
+  // Older imports discarded stop tags and sometimes synthesized a zero NDL.
+  if (profile?.unplacedStopDepth > 0) return true;
+  if (!profile?.samples.length || !profile.decoStops) return null;
+  return Object.keys(profile.decoStops).length > 0;
+}
+
+export function recordWaypoint(profile, sample, stops) {
+  let deepest = 0;
+  for (const { kind, decodepth } of stops) {
+    const depth = Number(decodepth);
+    if (kind?.trim().toLowerCase() === "mandatory" && Number.isFinite(depth) && depth > deepest)
+      deepest = depth;
+  }
+  // An explicit stop still counts if its waypoint cannot be placed on the graph.
+  if (!Number.isFinite(sample.time) || !Number.isFinite(sample.depth)) {
+    if (deepest) profile.unplacedStopDepth = Math.max(profile.unplacedStopDepth ?? 0, deepest);
+    const previous = profile.samples.length - 1;
+    if (profile.decoStops[previous] && profile.stopBreaks?.at(-1) !== previous)
+      (profile.stopBreaks ??= []).push(previous);
+    return;
+  }
+  if (deepest) profile.decoStops[profile.samples.length] = deepest;
+  profile.samples.push(sample);
+}
+
+// Match a dive within an archived multi-dive source without transferring the original.
+export function profileFingerprint(number, samples) {
+  return sha256Text(JSON.stringify([number, samples.map(({ time, depth }) => [time, depth])]));
 }
 
 function payloadToken(payload) {
@@ -85,7 +110,7 @@ export function canonicalizeLibraryIdentities(data) {
     const candidate = {
       dive: {
         ...dive,
-        decoDive: typeof dive.decoDive === "boolean" ? dive.decoDive : deriveDecoDive(profile.samples),
+        decoDive: deriveDecoDive(profile),
       },
       profile,
       payload: "",

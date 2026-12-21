@@ -48,7 +48,11 @@ export function memoryBlobStore() {
     getContainerClient: (name) => ({
       create: async () => archives.set(name, new Map()),
       deleteIfExists: async () => archives.delete(name),
+      async *listBlobsFlat({ prefix }) {
+        for (const key of archives.get(name).keys()) if (key.startsWith(prefix)) yield { name: key };
+      },
       getBlockBlobClient: (key) => ({
+        downloadToBuffer: async () => archives.get(name).get(key).bytes,
         uploadData: async (data, options) => {
           const archive = archives.get(name);
           if (!archive) throw missing();

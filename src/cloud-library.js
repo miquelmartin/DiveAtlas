@@ -2,7 +2,7 @@ import { APP_VERSION, BACKUP_FORMAT, BACKUP_VERSION } from "./config.js";
 import { createBackup, validateBackup } from "./backup.js";
 import { openDatabase, replaceLibrary } from "./db.js";
 import { CloudCache } from "./cloud-cache.js";
-import { patchMappings } from "./utils.js";
+import { deriveDecoDive, normalizedDivePayload, patchMappings, profileFingerprint, sha256Text, stableStringify } from "./utils.js";
 
 function emptyBackup() {
   return {
@@ -95,6 +95,7 @@ export class CloudLibrary {
   }
 
   async request(path, { method = "GET", body, revision, ifUnchanged, expectedUser, file, onUploadProgress } = {}) {
+    const epoch = this.epoch;
     const headers = { Accept: "application/json" };
     if (method !== "GET") {
       headers["Content-Type"] = file ? "application/octet-stream" : "application/json";
@@ -114,7 +115,7 @@ export class CloudLibrary {
       if (error instanceof TypeError) throw new NetworkError(error.message, { cause: error });
       throw error;
     }
-    if (response.status === 401 || response.status === 403) {
+    if (epoch === this.epoch && (response.status === 401 || response.status === 403)) {
       await this.forget("Sign-in or access is no longer valid. Cached data has been removed.");
     }
     if (response.status === 304 && ifUnchanged != null) return NOT_MODIFIED;
@@ -257,6 +258,75 @@ export class CloudLibrary {
       this.verifiedPreview = false;
       this.busy = false;
       this.onChange();
+      if (this.writable) void this.recoverRecordedStops();
+    }
+  }
+
+  async recoverRecordedStops() {
+    const { backup, revision, epoch, cacheToken } = this;
+    const user = this.session.user;
+    const current = () => this.writable && this.backup === backup && this.epoch === epoch &&
+      this.revision === revision && this.session.user?.id === user.id;
+    const { profiles, dives, imports } = backup.data;
+    const pending = new Map(profiles.filter(p => !p.decoStops).map(p => [p.diveId, p]));
+    if (!pending.size) return;
+    const records = imports.filter(r => /^[a-f0-9]{64}$/.test(r.sourceHash) &&
+      r.diveIds.some(id => pending.has(id)));
+    const byId = new Map(dives.map(d => [d.id, d]));
+    const matches = new Map();
+    try {
+      for (let i = 0; i < records.length; i += 8) {
+        if (!current()) return;
+        const batch = records.slice(i, i + 8);
+        const { sources } = await this.request("/api/sources/stops", {
+          method: "POST", revision, expectedUser: user.id, body: { hashes: batch.map(r => r.sourceHash) },
+        });
+        if (!current()) return;
+        for (const record of batch) {
+          const source = sources[record.sourceHash];
+          if (!source) continue;
+          for (const id of record.diveIds) {
+            const profile = pending.get(id), dive = byId.get(id);
+            if (!profile || (record.status === "conflict" && record.sourceName !== dive.sourceName)) continue;
+            const key = await profileFingerprint(dive.number, profile.samples);
+            for (const { fingerprint, decoStops, unplacedStopDepth, stopBreaks } of source) {
+              if (fingerprint !== key) continue;
+              const evidence = { decoStops };
+              if (unplacedStopDepth) evidence.unplacedStopDepth = unplacedStopDepth;
+              if (stopBreaks) evidence.stopBreaks = stopBreaks;
+              // Older imports could deduplicate sources that differed only in discarded stop tags.
+              if (matches.has(id) && stableStringify(matches.get(id)) !== stableStringify(evidence)) {
+                matches.delete(id);
+                pending.delete(id);
+                break;
+              }
+              matches.set(id, evidence);
+            }
+          }
+        }
+      }
+      const recovered = new Map();
+      for (const [id, evidence] of matches) {
+        if (!current()) return;
+        const dive = byId.get(id), profile = { ...pending.get(id), ...evidence };
+        const contentHash = await sha256Text(stableStringify(normalizedDivePayload(dive, profile)));
+        recovered.set(id, { profile, dive: { ...dive, contentHash, decoDive: deriveDecoDive(profile) } });
+      }
+      if (!recovered.size || !current()) return;
+      const updated = { ...backup, data: { ...backup.data,
+        dives: dives.map(d => recovered.get(d.id)?.dive ?? d),
+        profiles: profiles.map(p => recovered.get(p.diveId)?.profile ?? p),
+      } };
+      validateBackup(updated);
+      await this.cache.write({ backup: updated, revision, user, cachedAt: new Date().toISOString() },
+        cacheToken, { sameRevision: true });
+      if (!current()) return;
+      this.backup = updated;
+      this.onChange();
+    } catch (error) {
+      if (!current()) return;
+      this.message = `Recorded stops unavailable. Refresh to retry. ${error.message}`;
+      this.onChange();
     }
   }
 
@@ -363,6 +433,7 @@ export class CloudLibrary {
       } finally {
         this.busy = false;
         this.onChange();
+        if (this.writable) void this.recoverRecordedStops();
       }
     }
   }

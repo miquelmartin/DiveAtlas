@@ -114,7 +114,8 @@ describe("Field Atlas profiles", () => {
   function draw(series, overlay = false) {
     const container = document.createElement("div");
     const records = series.map((_, i) => ({ ...dives[i % 2], id: String(i) }));
-    drawFieldProfile(container, records, new Map(records.map((d, i) => [d.id, series[i]])), overlay);
+    drawFieldProfile(container, records, new Map(records.map((d, i) => [d.id, { samples: series[i] }])));
+    if (overlay) container.querySelector("button").click();
     const graph = container.querySelector("svg");
     if (graph) graph.getBoundingClientRect = () => ({ left: 0, top: 0, width: 420, height: 192 });
     return container;

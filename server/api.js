@@ -124,6 +124,18 @@ export function createApi({ loadAccess, auth, origin, log = console.error }) {
       if (path === "/api/sources/begin" && method === "POST") {
         return respond(200, { revision: await store.beginArchive(session.user.id, requiredRevision(request)) });
       }
+      if (path === "/api/sources/stops" && method === "POST") {
+        if (request.headers.get("x-diveatlas-account") !== session.user.id) {
+          throw new HttpError(403, "account_changed", "Account changed; refresh the library");
+        }
+        const revision = requiredRevision(request);
+        const { hashes } = await readBody();
+        if (!Array.isArray(hashes) || !hashes.length || hashes.length > 8 ||
+            hashes.some(hash => typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash))) {
+          throw new HttpError(400, "invalid_sources", "Supply up to eight UDDF source hashes");
+        }
+        return respond(200, { sources: await store.readStops(session.user.id, revision, hashes) });
+      }
       if (path === "/api/sources" && method === "PUT") {
         const revision = requiredRevision(request);
         if (request.headers.get("content-type") !== "application/octet-stream") {

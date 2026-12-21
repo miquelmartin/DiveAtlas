@@ -50,6 +50,8 @@ MapLibre GL, its worker and the country-boundary coder are served with DiveAtlas
 
 A downloaded backup contains normalized dive data, profile samples, coordinate mappings, and import history. Treat it as personal data and store it securely. Original UDDF files remain the authoritative archive.
 
+For older profiles missing stop data, the signed-in app can send import hashes to DiveAtlas. The server checks the current account's retained originals and returns recorded stop depths with sample indexes and a profile fingerprint, not the original files. The browser matches the profile before adding these readings to the private device cache. Recovery does not change the archive or automatically save a new cloud library. The normalized readings can be included in subsequent backups and library saves.
+
 To migrate from GitHub Pages, download the existing JSON backup on that origin, then sign in and restore it on the new hostname. Merge retains conflicts; Replace explicitly replaces your cloud library after confirmation. No automatic cross-origin migration or upload occurs.
 
 ## Questions

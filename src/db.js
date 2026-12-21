@@ -71,34 +71,7 @@ function migrateV1(transaction) {
   load("imports");
 }
 
-function migrateV2(transaction) {
-  const dives = transaction.objectStore("dives");
-  const profiles = transaction.objectStore("profiles");
-  const diveRequest = dives.getAll();
-  const profileRequest = profiles.getAll();
-  const loaded = {};
-  const update = () => {
-    if (!loaded.dives || !loaded.profiles) return;
-    const profileById = new Map(loaded.profiles.map((profile) => [profile.diveId, profile]));
-    loaded.dives.forEach((dive) => {
-      if (typeof dive.decoDive === "boolean") return;
-      dives.put({
-        ...dive,
-        decoDive: deriveDecoDive(profileById.get(dive.id)?.samples),
-      });
-    });
-  };
-  diveRequest.onsuccess = () => {
-    loaded.dives = diveRequest.result;
-    update();
-  };
-  profileRequest.onsuccess = () => {
-    loaded.profiles = profileRequest.result;
-    update();
-  };
-}
-
-function migrateV3(transaction) {
+function migrateDecoStatus(transaction) {
   const dives = transaction.objectStore("dives");
   const profiles = transaction.objectStore("profiles");
   const diveRequest = dives.getAll();
@@ -110,32 +83,8 @@ function migrateV3(transaction) {
     loaded.dives.forEach((dive) => {
       dives.put({
         ...dive,
-        decoDive: deriveDecoDive(profileById.get(dive.id)?.samples),
+        decoDive: deriveDecoDive(profileById.get(dive.id)),
       });
-    });
-  };
-  diveRequest.onsuccess = () => {
-    loaded.dives = diveRequest.result;
-    update();
-  };
-  profileRequest.onsuccess = () => {
-    loaded.profiles = profileRequest.result;
-    update();
-  };
-}
-
-function migrateV4(transaction) {
-  const dives = transaction.objectStore("dives");
-  const profiles = transaction.objectStore("profiles");
-  const diveRequest = dives.getAll();
-  const profileRequest = profiles.getAll();
-  const loaded = {};
-  const update = () => {
-    if (!loaded.dives || !loaded.profiles) return;
-    const profileById = new Map(loaded.profiles.map((profile) => [profile.diveId, profile]));
-    loaded.dives.forEach((dive) => {
-      if (profileById.get(dive.id)?.samples?.length || dive.decoDive === false) return;
-      dives.put({ ...dive, decoDive: false });
     });
   };
   diveRequest.onsuccess = () => {
@@ -156,9 +105,7 @@ export function openDatabase(factory = globalThis.indexedDB, name = DB_NAME) {
     request.onupgradeneeded = (event) => {
       if (event.oldVersion === 0) createSchema(request.result);
       if (event.oldVersion === 1) migrateV1(request.transaction);
-      if (event.oldVersion === 2) migrateV2(request.transaction);
-      if (event.oldVersion === 3) migrateV3(request.transaction);
-      if (event.oldVersion === 4) migrateV4(request.transaction);
+      if (event.oldVersion >= 2 && event.oldVersion < 6) migrateDecoStatus(request.transaction);
     };
     request.onsuccess = () => {
       request.result.onversionchange = () => request.result.close();
@@ -240,14 +187,12 @@ export async function addDiveSource(
   await transactionDone(transaction);
 }
 
-function isDurationOnlyChange(existingDive, existingProfile, record) {
-  if (
-    !existingProfile ||
-    !Number.isFinite(record.dive.durationSeconds) ||
-    existingDive.durationSeconds === record.dive.durationSeconds
-  ) {
-    return false;
-  }
+function canUpgradeProfile(existingDive, existingProfile, record) {
+  if (!existingProfile) return false;
+  const addStops = !existingProfile.decoStops && record.profile.decoStops;
+  const updateDuration = Number.isFinite(record.dive.durationSeconds) &&
+    existingDive.durationSeconds !== record.dive.durationSeconds;
+  if (!addStops && !updateDuration) return false;
   const existingDuration = Number.isFinite(existingDive.durationSeconds)
     ? existingDive.durationSeconds
     : null;
@@ -259,8 +204,14 @@ function isDurationOnlyChange(existingDive, existingProfile, record) {
     ...existingDive,
     durationSeconds: existingDuration,
   };
+  const upgraded = { ...existingProfile };
+  if (addStops) {
+    upgraded.decoStops = addStops;
+    if (record.profile.unplacedStopDepth) upgraded.unplacedStopDepth = record.profile.unplacedStopDepth;
+    if (record.profile.stopBreaks) upgraded.stopBreaks = record.profile.stopBreaks;
+  }
   return (
-    stableStringify(normalizedDivePayload(normalizedExisting, existingProfile)) ===
+    stableStringify(normalizedDivePayload(normalizedExisting, upgraded)) ===
     stableStringify(normalizedDivePayload(incomingWithExistingDuration, record.profile))
   );
 }
@@ -295,9 +246,21 @@ export async function importDiveSource(
       continue;
     }
 
+    const existingProfile = await requestResult(profiles.get(record.dive.id));
+    if (isFormatUpgrade && previousImport.diveIds.includes(record.dive.id) &&
+        canUpgradeProfile(existing, existingProfile, record)) {
+      dives.put({
+        ...existing,
+        durationSeconds: record.dive.durationSeconds ?? existing.durationSeconds,
+        decoDive: record.dive.decoDive,
+        contentHash: record.dive.contentHash,
+      });
+      profiles.put(record.profile);
+      enriched += 1;
+      continue;
+    }
     let same = existing.contentHash === record.dive.contentHash;
     if (!same) {
-      const existingProfile = await requestResult(profiles.get(record.dive.id));
       same =
         Boolean(existingProfile) &&
         stableStringify(normalizedDivePayload(existing, existingProfile)) ===
@@ -308,20 +271,6 @@ export async function importDiveSource(
       if (existing.contentHash !== record.dive.contentHash) {
         dives.put({ ...existing, contentHash: record.dive.contentHash });
       }
-    } else if (
-      isFormatUpgrade &&
-      isDurationOnlyChange(
-        existing,
-        await requestResult(profiles.get(record.dive.id)),
-        record,
-      )
-    ) {
-      dives.put({
-        ...existing,
-        durationSeconds: record.dive.durationSeconds,
-        contentHash: record.dive.contentHash,
-      });
-      enriched += 1;
     } else {
       conflicts.push(
         `Dive ${record.dive.number ?? record.dive.id} has the same identity but changed content; stored version retained`,

@@ -88,7 +88,7 @@ describe("incremental import flow", () => {
         number: 42,
         sampleCount: 0,
         durationSeconds: 180,
-        decoDive: false,
+        decoDive: null,
       }),
     ]);
     expect(await getAll("profiles", database)).toEqual([
@@ -201,7 +201,7 @@ describe("incremental import flow", () => {
     expect((await getAll("dives", database))[0].maxDepth).toBe(24.2);
   });
 
-  it("reports explicit NDL provenance that conflicts with an inferred decompression record", async () => {
+  it("preserves NDL provenance without treating either record as a mandatory stop", async () => {
     const database = await testDatabase();
     const missing = uddf.replaceAll(/<nodecotime>[^<]+<\/nodecotime>/g, "");
     const explicit = missing.replace(
@@ -218,7 +218,7 @@ describe("incremental import flow", () => {
     });
     expect(outcome.results[0].message).toContain("1 conflict");
     expect(await getAll("dives", database)).toEqual([
-      expect.objectContaining({ decoDive: true }),
+      expect.objectContaining({ decoDive: false }),
     ]);
   });
 

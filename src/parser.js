@@ -1,4 +1,4 @@
-import { deriveDecoDive, mappingKey, stableDiveId } from "./utils.js";
+import { deriveDecoDive, mappingKey, recordWaypoint, stableDiveId } from "./utils.js";
 
 const UNKNOWN = "Unknown";
 
@@ -76,7 +76,6 @@ function profileSummary(samples) {
     maxGf99: maximum(finite("gf99")),
     maxCns: maximum(finite("cns")),
     maxPpo2: maximum(finite("ppo2")),
-    decoDive: deriveDecoDive(samples),
   };
 }
 
@@ -116,11 +115,14 @@ export function parseUddf(xmlText, sourceName = "UDDF file") {
 
   return profiles.map((profile) => {
     const information = first(profile, "informationbeforedive");
-    const samples = descendants(first(profile, "samples"), "waypoint")
-      .map(parseWaypoint)
-      .filter((sample) => Number.isFinite(sample.time) && Number.isFinite(sample.depth));
+    const recorded = { samples: [], decoStops: {} };
+    for (const waypoint of descendants(first(profile, "samples"), "waypoint")) {
+      recordWaypoint(recorded, parseWaypoint(waypoint), descendants(waypoint, "decostop").map(node => ({
+        kind: node.getAttribute("kind"), decodepth: node.getAttribute("decodepth"),
+      })));
+    }
 
-    const summary = profileSummary(samples);
+    const summary = profileSummary(recorded.samples);
     const recordedDuration = numeric(profile, "diveduration");
     if (Number.isFinite(recordedDuration) && recordedDuration >= 0) {
       summary.durationSeconds = recordedDuration;
@@ -147,12 +149,13 @@ export function parseUddf(xmlText, sourceName = "UDDF file") {
       },
       surfacePressure: numeric(information, "surfacepressure"),
       ...summary,
-      sampleCount: samples.length,
+      decoDive: deriveDecoDive(recorded),
+      sampleCount: recorded.samples.length,
       importedAt: new Date().toISOString(),
       sourceName,
     };
     dive.id = stableDiveId(dive);
-    return { dive, profile: { diveId: dive.id, samples } };
+    return { dive, profile: { diveId: dive.id, ...recorded } };
   });
 }
 
