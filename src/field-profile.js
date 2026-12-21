@@ -102,24 +102,28 @@ function inspectProfile(parent, graph, series, x, y, maxTime) {
   });
 }
 
-function drawStops(graph, points, x, y, dash) {
-  let path = "", caps = "";
+function stopPath(points, x, y) {
+  const surface = y(0);
+  let path = "";
   for (const [i, { time, stop, breakAfter }] of points.entries()) {
     if (!stop) continue;
     const previous = points[i - 1];
     const start = !previous?.stop || previous.breakAfter;
     const end = breakAfter || !points[i + 1]?.stop;
     const left = x(time).toFixed(2), top = y(stop).toFixed(2);
-    path += start ? `M${left},${top}` : `H${left}${previous.stop === stop ? "" : `V${top}`}`;
-    // Solid ticks stay visible on dashed series. An isolated stop gets one tick.
-    if (start || end) caps += `M${left},${(y(stop) - 5).toFixed(2)}v10`;
+    path += start ? `M${left},${surface}V${top}` : `H${left}${previous.stop === stop ? "" : `V${top}`}`;
+    // An isolated reading has no recorded width: draw only its vertical side.
+    if (end && !start) path += `V${surface}Z`;
   }
+  return path;
+}
+
+function drawStops(graph, path, dash, shade) {
   if (!path) return;
-  const ink = { fill: "none", stroke: "var(--stop-ink)", "stroke-width": 2.5 };
   svg("path", {
-    ...ink, class: "field-stop-depth", d: path, "stroke-dasharray": dash,
+    class: "field-stop-depth", d: path, fill: shade ? "var(--stop-fill)" : "none",
+    stroke: "var(--stop-ink)", "stroke-width": 2, "stroke-dasharray": dash,
   }, graph);
-  svg("path", { ...ink, class: "field-stop-caps", d: caps }, graph);
 }
 
 export function drawFieldProfile(parent, dives, profiles) {
@@ -210,6 +214,10 @@ function renderProfile(parent, dives, series, overlay, render) {
   }
   const individual = dives.length <= 3 || overlay;
   if (individual) {
+    const stops = series.map(s => stopPath(s.points, x, y));
+    // Paint the union once so overlapping profiles cannot obscure the depth traces.
+    const fill = stops.join("");
+    if (fill) svg("path", { class: "field-stop-fill", d: fill, fill: "var(--stop-fill)" }, graph);
     series.forEach(({ points, dive }, i) => {
       const { color, dash, legend } = seriesStyles[i % seriesStyles.length];
       const pointsText = points.map((p) => xy(p.time, p.depth)).join(" ");
@@ -244,7 +252,7 @@ function renderProfile(parent, dives, series, overlay, render) {
       label.textContent = dive.site || dive.location || "Unnamed dive";
       parent.append(label);
     });
-    series.forEach(({ points }, i) => drawStops(graph, points, x, y, seriesStyles[i % seriesStyles.length].dash));
+    stops.forEach((path, i) => drawStops(graph, path, seriesStyles[i % seriesStyles.length].dash, false));
     inspectProfile(parent, graph, series, x, y, maxTime);
   } else {
     // Include each start/end so even short profiles are represented in the band.
@@ -332,6 +340,6 @@ function renderProfile(parent, dives, series, overlay, render) {
       d: `M${points.map(p => xy(p.time, p.depth)).join("L")}h0`,
       stroke: "var(--preview-ink)", "stroke-width": 2.5, "stroke-linecap": "round", fill: "none",
     }, preview);
-    drawStops(preview, points, x, y, "none");
+    drawStops(preview, stopPath(points, x, y), "none", !individual);
   };
 }
