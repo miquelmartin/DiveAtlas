@@ -16,7 +16,7 @@ export function filterDives(dives, filters) {
       (!minDurationSeconds ||
         (Number.isFinite(dive.durationSeconds) && dive.durationSeconds >= minDurationSeconds)) &&
       (!query ||
-        [dive.number, dive.location, dive.site, dive.region, dive.dateTime]
+        [`#${dive.number ?? ""}`, dive.location, dive.site, dive.region, dive.country, dive.dateTime]
           .join(" ")
           .toLowerCase()
           .includes(query))
@@ -37,20 +37,6 @@ export function sortDives(dives, field = "number", direction = "desc") {
   return [...dives].sort((left, right) => {
     const comparison = compareValues(left[field], right[field]) * multiplier;
     return comparison || compareValues(right.number, left.number);
-  });
-}
-
-export function filterDivesToBounds(dives, mappings, bounds) {
-  return dives.filter((dive) => {
-    const mapping = mappings.get(dive.mappingKey);
-    if (!mapping) return false;
-    if (!bounds) return true;
-    if (mapping.latitude < bounds.south || mapping.latitude > bounds.north) {
-      return false;
-    }
-    return bounds.west <= bounds.east
-      ? mapping.longitude >= bounds.west && mapping.longitude <= bounds.east
-      : mapping.longitude >= bounds.west || mapping.longitude <= bounds.east;
   });
 }
 

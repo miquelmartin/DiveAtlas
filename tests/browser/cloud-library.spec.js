@@ -150,16 +150,16 @@ test("cloud changes survive reload, offline cache is read-only, and logout clear
   secondApi.revision = api.revision;
   await second.goto("/");
   await expect(second.locator("#dive-count")).toHaveText("1");
-  await second.route("https://server.arcgisonline.com/**", r => r.abort());
-  await second.locator("#field-settings").click();
-  await second.locator("#field-go-view").click();
-  await expect(second.locator("#map.leaflet-container")).toBeVisible();
+  await second.locator("#field-find").click();
+  await second.locator("#field-select-results").click();
+  await second.locator("#field-stats").click();
+  await expect(second.locator(".selection-stats")).toBeVisible();
   await page.locator("#sign-out").click();
   await expect(page.locator("#dive-count")).toHaveText("—");
   await expect(second.locator("#dive-count")).toHaveText("—");
   await expect(second.locator("#cloud-status")).toContainText("Account changed");
-  await expect(second.locator("#field-map canvas, #map .leaflet-tile-pane")).toHaveCount(0);
-  await expect(second.locator("#map")).toContainText("Map locked");
+  await expect(second.locator("#field-map canvas, .selection-stats, .field-row")).toHaveCount(0);
+  await expect(second.locator("#field-gate")).toBeVisible();
 });
 
 test("revision conflict retains cache and switching account never reveals prior data", async ({ page }) => {

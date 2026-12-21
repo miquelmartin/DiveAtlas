@@ -40,7 +40,7 @@ function renderLayeredHistogram({
 }) {
   const svg = svgElement("svg", {
     viewBox: "0 0 480 110",
-    role: "img",
+    role: "group",
     "aria-label": ariaLabel,
   });
   const tooltip = document.createElement("output");
@@ -80,16 +80,15 @@ function renderLayeredHistogram({
     });
     const label = tooltipLabel(bin, index);
     const tooltipText = histogramTooltipText(label, bin.count, selectedBin.count);
-    const binDives = divesForBin(bin, index);
+    const select = () => onSelectDives(divesForBin(bin, index));
     const hitArea = svgElement("rect", {
       x,
       y: plotTop,
       width: slotWidth,
       height: plotBottom - plotTop,
       class: "histogram-hit-area",
-      tabindex: "0",
-      role: "button",
-      "aria-label": `${tooltipText} · Select these dives`,
+      ...(bin.count ? { tabindex: "0", role: "button" } : { "aria-hidden": "true" }),
+      "aria-label": bin.count ? `${tooltipText} · Select these dives` : tooltipText,
     });
     const title = svgElement("title");
     title.textContent = tooltipText;
@@ -108,12 +107,14 @@ function renderLayeredHistogram({
     hitArea.addEventListener("pointerleave", hideTooltip);
     hitArea.addEventListener("focus", showTooltip);
     hitArea.addEventListener("blur", hideTooltip);
-    hitArea.addEventListener("click", () => onSelectDives(binDives));
-    hitArea.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      onSelectDives(binDives);
-    });
+    if (bin.count) {
+      hitArea.addEventListener("click", select);
+      hitArea.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        select();
+      });
+    }
     svg.append(allBar, selectedBar, hitArea);
   });
 
@@ -145,15 +146,20 @@ function renderMonthlyHistogram(dives, libraryDives, onSelectDives) {
   const heading = document.createElement("h3");
   heading.textContent = "Dives per month";
   const allMonths = monthlyDiveCounts(libraryDives, "", "");
+  if (!allMonths.length) {
+    section.append(heading, "No dated dives");
+    return section;
+  }
   const effectiveFrom = allMonths[0]?.month || "";
   const effectiveTo = allMonths.at(-1)?.month || "";
   const selectedMonths = monthlyDiveCounts(dives, effectiveFrom, effectiveTo);
-  const labelStep = Math.max(1, Math.ceil(allMonths.length / 6));
+  const labelStep = Math.max(1, Math.ceil(allMonths.length / 4));
   const axisLabels = allMonths
     .map((item, index) => ({ item, index }))
-    .filter(({ index }) => index % labelStep === 0 || index === allMonths.length - 1)
+    .filter(({ index }) => index === allMonths.length - 1 ||
+      (index % labelStep === 0 && index + labelStep < allMonths.length))
     .map(({ item, index }) => ({
-      position: (index + 0.5) / allMonths.length,
+      position: Math.max(0.08, Math.min(0.92, (index + 0.5) / allMonths.length)),
       text: item.month,
     }));
   const { svg, tooltip } = renderLayeredHistogram({
@@ -204,7 +210,7 @@ function renderDiveTypeDonut(dives, libraryDives, onSelectDives) {
 
   const svg = svgElement("svg", {
     viewBox: "0 0 100 100",
-    role: "img",
+    role: "group",
     "aria-label": `${counts[0].count} decompression, ${counts[1].count} no-decompression, and ${counts[2].count} unknown dives in the library; ${dives.length} selected`,
   });
   svg.append(
@@ -241,11 +247,12 @@ function renderDiveTypeDonut(dives, libraryDives, onSelectDives) {
       if (item.key === "no-decompression") return dive.decoDive === false;
       return dive.decoDive !== true && dive.decoDive !== false;
     });
-    segment.addEventListener("click", () => onSelectDives(matchingDives));
+    item.select = () => onSelectDives(matchingDives);
+    segment.addEventListener("click", item.select);
     segment.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
-      onSelectDives(matchingDives);
+      item.select();
     });
     svg.append(segment);
     if (item.selectedCount) {
@@ -287,14 +294,19 @@ function renderDiveTypeDonut(dives, libraryDives, onSelectDives) {
   counts.forEach((item) => {
     if (!item.count) return;
     const entry = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "field-link";
+    button.onclick = item.select;
     const swatch = document.createElement("span");
     swatch.className = `donut-key donut-${item.key}`;
-    entry.append(
+    button.append(
       swatch,
       document.createTextNode(
         `${item.label} ${item.count}${item.selectedCount ? ` (${item.selectedCount} selected)` : ""}`,
       ),
     );
+    entry.append(button);
     legend.append(entry);
   });
   section.append(heading, svg, legend);
@@ -475,13 +487,13 @@ function renderDepthDurationScatter(
 
   const svg = svgElement("svg", {
     viewBox: "0 0 480 150",
-    role: "img",
+    role: "group",
     "aria-label": `Depth versus duration scatter plot for ${allPoints.length} library dives and ${selectedPoints.length} selected dives`,
   });
   const tooltip = document.createElement("output");
   tooltip.className = "scatter-tooltip";
   tooltip.hidden = true;
-  const plot = { left: 34, right: 474, top: 6, bottom: 116 };
+  const plot = { left: 84, right: 470, top: 10, bottom: 116 };
   const durationDomain = Math.max(1, durationMaximum);
   const depthDomain = Math.max(1, depthMaximum);
   const coordinates = (dive) => ({

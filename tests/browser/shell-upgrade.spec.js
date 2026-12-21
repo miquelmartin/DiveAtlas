@@ -6,8 +6,9 @@ import { mockCloud } from "./cloud-api.js";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
 import { numeric, oceanTile, vectorLayer } from "../fixtures/ocean-grid.js";
 
-const retired = ["/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js", "/src/field-facilities.js"];
-const priorShell = ["/index.html", "/src/field-depth-layer.js", "/src/field-bathymetry.js", "/src/field-cartography.js", "/src/field-facilities.js"];
+const retiredDashboard = ["/src/map.js", "/src/profile-chart.js", "/vendor/leaflet.js", "/vendor/leaflet.markercluster.js", "/images/welcome-dashboard.jpg"];
+const retired = [...retiredDashboard, "/chart/fuerteventura.json", "/chart/fuerteventura.f32", "/src/field-region.js", "/src/field-facilities.js"];
+const priorShell = [...retiredDashboard, "/index.html", "/src/field-depth-layer.js", "/src/field-bathymetry.js", "/src/field-cartography.js", "/src/field-facilities.js"];
 const oldWorker = `
   self.addEventListener("install", e => e.waitUntil(caches.open("diveatlas-shell-v94")
     .then(cache => Promise.all(${JSON.stringify(priorShell)}.map(url => cache.put(url, new Response(
@@ -133,6 +134,7 @@ for (const upgrade of [false, true]) {
       expect(assets.filter(p => p.startsWith("/chart/"))).toEqual([]);
       if (!upgrade) expect(requests.some(p => p.startsWith("/chart/"))).toBe(false);
       expect(assets).toContain("/src/public-chart-cache.js");
+      expect(assets).toEqual(expect.arrayContaining(["/src/field-profile.js", "/src/statistics-chart.js", "/src/view-model.js"]));
       expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js",
         "/src/field-contour-worker.js", "/src/field-hillshade.js", "/src/field-imagery.js", "/src/field-chart-tiles.js", "/src/field-regional.js", "/src/field-extrema.js",
         "/src/field-geology.js", "/src/field-earthquakes.js"]));

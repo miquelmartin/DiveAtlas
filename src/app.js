@@ -6,15 +6,8 @@ import { createBackup, restoreBackup } from "./backup.js";
 import { CloudLibrary } from "./cloud-library.js";
 import { publicChartCache } from "./public-chart-cache.js";
 import { importSources, prepareCoordinates } from "./importer.js";
-import { renderProfileChart } from "./profile-chart.js";
-import { renderSelectionStatistics } from "./statistics-chart.js";
 import { createFieldAtlas } from "./field-atlas.js";
 import { downloadJson, formatBytes } from "./utils.js";
-import {
-  filterDives,
-  filterDivesToBounds,
-  sortDives,
-} from "./view-model.js";
 
 // Text inputs match :focus-visible even after a tap. Only keyboard navigation
 // should bring back the keyboard cue; typing in a clicked search box shouldn't.
@@ -33,23 +26,15 @@ window.addEventListener("keydown", (event) => {
 const state = {
   dives: [],
   mappings: [],
-  selectedViewDives: new Set(),
-  mapBounds: null,
-  showOutsideMap: false,
   cancelled: false,
   diveImporting: false,
   coordinateImporting: false,
-  profileRenderVersion: 0,
-  dateValues: [],
-  sortField: "number",
-  sortDirection: "desc",
   accountEpoch: 0,
 };
 
-let dashboardMap, dashboardAccount, libraryRefresh, renderedSnapshot, renderedEpoch, dashboardNeedsRefresh = false;
+let libraryRefresh, renderedSnapshot, renderedEpoch;
 const cloud = new CloudLibrary({ onChange: () => {
   renderAccount();
-  syncDashboardMap();
   libraryRefresh = refreshLibrary();
   void libraryRefresh.catch(showCloudError);
 } });
@@ -102,111 +87,16 @@ const elements = Object.fromEntries(
     "restore-backup",
     "backup-status",
     "clear-all-data",
-    "view-search",
-    "min-depth",
-    "min-duration",
-    "date-range-start",
-    "date-range-end",
-    "date-range-track",
-    "date-range-label",
-    "clear-filters",
-    "show-outside-map",
-    "select-map-dives",
-    "select-list-dives",
-    "clear-view-dives",
-    "view-result-count",
-    "view-dive-list",
-    "dive-detail",
-    "selection-stats",
-    "selection-empty",
-    "profile-chart",
-    "map",
-    "app-menu-button",
-    "app-menu-panel",
     "welcome-dialog",
     "close-welcome",
     "accept-welcome",
-    "open-welcome-screenshot",
-    "welcome-screenshot-dialog",
-    "close-welcome-screenshot",
   ].map((id) => [id, document.getElementById(id)]),
 );
 
-const fieldAtlas = createFieldAtlas(setWorkspace);
+const fieldAtlas = createFieldAtlas();
 
 function selectedRadio(name) {
   return document.querySelector(`input[name="${name}"]:checked`).value;
-}
-
-function setAppMenuOpen(open, { focusButton = false } = {}) {
-  elements["app-menu-panel"].hidden = !open;
-  elements["app-menu-button"].setAttribute("aria-expanded", String(open));
-  elements["app-menu-button"].setAttribute("aria-label", open ? "Close menu" : "Open menu");
-  if (!open && focusButton) elements["app-menu-button"].focus();
-}
-
-function setWorkspace(name) {
-  document.body.classList.toggle("field-home", name === "atlas");
-  document.querySelectorAll(".workspace").forEach((workspace) => {
-    workspace.hidden = workspace.id !== `${name}-workspace`;
-  });
-  document.querySelectorAll("[data-workspace]").forEach((button) => {
-    const selected = button.dataset.workspace === name;
-    button.classList.toggle("is-active", selected);
-    button.setAttribute("aria-pressed", selected);
-  });
-  document.getElementById("workspace").setAttribute("aria-busy", "false");
-  if (name === "atlas") fieldAtlas.show();
-  else fieldAtlas.hide();
-  if (name === "view") setTimeout(() => globalThis.dispatchEvent(new Event("resize")), 0);
-  if (name === "view") syncDashboardMap();
-  if (name === "view") refreshVisibleDashboard();
-}
-
-function refreshVisibleDashboard() {
-  // Apply the final library once the dashboard is visible, rather than refitting
-  // its marker clusters behind a modal while sites are being added or moved.
-  if (!dashboardNeedsRefresh || !dashboardMap || document.getElementById("view-workspace").hidden ||
-      document.getElementById("field-settings-dialog").open) return;
-  dashboardNeedsRefresh = false;
-  renderView({ fitMap: true });
-}
-
-function syncDashboardMap() {
-  // Leaflet's satellite/street layers have no offline tile store.
-  const account = navigator.onLine && cloud.mapAccountId;
-  if (dashboardMap && dashboardAccount !== account) {
-    dashboardMap.destroyMap();
-    dashboardMap = null;
-    state.mapBounds = null;
-  }
-  if (!account) {
-    elements.map.textContent = navigator.onLine ? "Map locked. Verify an invited account in Settings." : "Dashboard tiles require a connection.";
-  } else if (!dashboardMap && !document.getElementById("view-workspace").hidden) {
-    void openDashboardMap(account).catch(error => {
-      elements.map.textContent = `Dashboard map unavailable: ${error.message}`;
-      renderView({ updateMap: false });
-    });
-  }
-}
-
-async function openDashboardMap(account) {
-  const module = await import("./map.js");
-  if (dashboardMap || !navigator.onLine || cloud.mapAccountId !== account || document.getElementById("view-workspace").hidden) return;
-  elements.map.replaceChildren();
-  module.initializeMap(elements.map, {
-    onBoundsChange: (bounds) => void handleMapBoundsChange(bounds),
-    onMarkerSelect: (ids) => void toggleViewDives(ids),
-  });
-  dashboardMap = module;
-  dashboardAccount = account;
-  state.mapBounds = null;
-  dashboardNeedsRefresh = false;
-  renderView({ fitMap: true });
-}
-
-function mappingLookup() {
-  return new Map(state.mappings.map((mapping) => [mapping.key, mapping]));
 }
 
 function appendResult(list, type, filename, message) {
@@ -408,336 +298,6 @@ async function handleCoordinateImport(selection) {
   }
 }
 
-function dateRangeFilters() {
-  if (state.dateValues.length < 2) return { from: "", to: "" };
-  const start = Number(elements["date-range-start"].value);
-  const end = Number(elements["date-range-end"].value);
-  const max = state.dateValues.length - 1;
-  return {
-    from: start > 0 ? state.dateValues[start] : "",
-    to: end < max ? state.dateValues[end] : "",
-  };
-}
-
-function currentViewDives() {
-  const dates = dateRangeFilters();
-  return filterDives(state.dives, {
-    ...dates,
-    search: elements["view-search"].value,
-    minDepth: elements["min-depth"].value,
-    minDuration: elements["min-duration"].value,
-  });
-}
-
-function selectedDateExtent() {
-  if (!state.dateValues.length) return { from: "", to: "" };
-  return {
-    from: state.dateValues[Number(elements["date-range-start"].value)] ?? "",
-    to: state.dateValues[Number(elements["date-range-end"].value)] ?? "",
-  };
-}
-
-function renderSelectionStats() {
-  const dives = state.dives.filter((dive) => state.selectedViewDives.has(dive.id));
-  setSelectionPaneEmpty(dives.length === 0);
-  if (!state.dives.length) {
-    elements["selection-stats"].replaceChildren();
-    return;
-  }
-  renderSelectionStatistics(elements["selection-stats"], dives, {
-    ...selectedDateExtent(),
-    libraryDives: state.dives,
-    onSelectDives: (selectedDives, { fitMap = true } = {}) => {
-      void selectViewDives(selectedDives.map((dive) => dive.id), {
-        fitMap,
-        updateMap: true,
-      });
-    },
-  });
-}
-
-function setSelectionPaneEmpty(empty) {
-  elements["selection-empty"].hidden = !empty;
-  ["profile-chart", "dive-detail"].forEach((id) => {
-    elements[id].hidden = empty;
-  });
-  elements["selection-stats"].hidden = state.dives.length === 0;
-}
-
-async function renderSelectedDiveDetails() {
-  const renderVersion = ++state.profileRenderVersion;
-  const dives = state.dives.filter((dive) => state.selectedViewDives.has(dive.id));
-  if (!dives.length) {
-    setSelectionPaneEmpty(true);
-    elements["dive-detail"].replaceChildren();
-    elements["profile-chart"].replaceChildren();
-    return;
-  }
-  setSelectionPaneEmpty(false);
-  const locationSummary = dives.length === 1 ? document.createElement("p") : null;
-  if (locationSummary) {
-    locationSummary.className = "selected-dive-location";
-    locationSummary.textContent = `${dives[0].site}, ${dives[0].location}`;
-  }
-  const selectionSummary = document.createElement("p");
-  selectionSummary.className = "selection-count-summary";
-  const selectedCount = document.createElement("span");
-  selectedCount.className = "selection-count selection-count-series";
-  const selectedKey = document.createElement("span");
-  selectedKey.className = "selection-count-key";
-  selectedKey.setAttribute("aria-hidden", "true");
-  selectedCount.append(
-    document.createTextNode(
-      `${dives.length} dive${dives.length === 1 ? "" : "s"} selected`,
-    ),
-    selectedKey,
-  );
-  const libraryCount = document.createElement("span");
-  libraryCount.className = "library-count selection-count-series";
-  const libraryKey = document.createElement("span");
-  libraryKey.className = "selection-count-key";
-  libraryKey.setAttribute("aria-hidden", "true");
-  libraryCount.append(
-    document.createTextNode(
-      `out of ${state.dives.length}`,
-    ),
-    libraryKey,
-  );
-  selectionSummary.append(
-    selectedCount,
-    document.createTextNode(" "),
-    libraryCount,
-  );
-  const detailsElement = dives.length === 1 ? document.createElement("dl") : null;
-  if (dives.length === 1) {
-    const dive = dives[0];
-    const details = [
-      ["Dive", dive.number ?? "—"],
-      ["Date", dive.dateTime ? new Date(dive.dateTime).toLocaleString() : "Unknown"],
-      ["Maximum depth", Number.isFinite(dive.maxDepth) ? `${dive.maxDepth.toFixed(1)} m` : "—"],
-      ["Duration", Number.isFinite(dive.durationSeconds) ? `${Math.round(dive.durationSeconds / 60)} min` : "—"],
-      [
-        "Dive type",
-        dive.decoDive === true
-          ? "Decompression"
-          : dive.decoDive === false
-            ? "No-decompression"
-            : "Unknown",
-      ],
-      ["Computer", [dive.computer.manufacturer, dive.computer.model].filter(Boolean).join(" ") || "Unknown"],
-      ["Decompression", dive.decompression.model || "Unknown"],
-      ["Gradient factors", Number.isFinite(dive.decompression.gfLow) ? `${dive.decompression.gfLow}/${dive.decompression.gfHigh}` : "—"],
-    ];
-    details.forEach(([term, value]) => {
-      const wrapper = document.createElement("div");
-      const dt = document.createElement("dt");
-      const dd = document.createElement("dd");
-      dt.textContent = term;
-      dd.textContent = value;
-      wrapper.append(dt, dd);
-      detailsElement.append(wrapper);
-    });
-  }
-  elements["dive-detail"].replaceChildren(
-    ...[locationSummary, selectionSummary, detailsElement].filter(Boolean),
-  );
-  const profiles = await Promise.all(
-    dives.map(async (dive) => ({
-      label: `Dive ${dive.number ?? "—"} · ${dive.site}`,
-      number: dive.number,
-      location: dive.location,
-      site: dive.site,
-      samples: cloud.backup.data.profiles.find((profile) => profile.diveId === dive.id)?.samples ?? [],
-    })),
-  );
-  if (renderVersion !== state.profileRenderVersion) return;
-  renderProfileChart(elements["profile-chart"], profiles);
-}
-
-async function toggleViewDives(ids) {
-  const allSelected = ids.every((id) => state.selectedViewDives.has(id));
-  ids.forEach((id) =>
-    allSelected ? state.selectedViewDives.delete(id) : state.selectedViewDives.add(id),
-  );
-  await renderSelectedDiveDetails();
-  renderView({ updateMap: false });
-}
-
-async function selectViewDives(
-  ids,
-  { fitMap = false, updateMap = fitMap } = {},
-) {
-  state.selectedViewDives = new Set(ids);
-  if (fitMap) state.mapBounds = null;
-  renderView({
-    updateMap,
-    fitMap,
-    mapFitDiveIds: updateMap ? state.selectedViewDives : null,
-  });
-  await renderSelectedDiveDetails();
-}
-
-function currentMapDives() {
-  const lookup = mappingLookup();
-  const mappedDives = currentViewDives().filter((dive) => lookup.has(dive.mappingKey));
-  return filterDivesToBounds(mappedDives, lookup, state.mapBounds);
-}
-
-function currentListDives() {
-  const baseDives = currentViewDives();
-  return state.showOutsideMap
-    ? baseDives
-    : filterDivesToBounds(baseDives, mappingLookup(), state.mapBounds);
-}
-
-async function handleMapBoundsChange(bounds) {
-  state.mapBounds = bounds;
-  const mapDives = currentMapDives();
-  const autoSelect = state.selectedViewDives.size === 0 && mapDives.length > 0 && mapDives.length <= 5;
-  if (autoSelect) {
-    state.selectedViewDives = new Set(mapDives.map((dive) => dive.id));
-  }
-  renderView({ updateMap: false });
-  if (autoSelect) await renderSelectedDiveDetails();
-}
-
-function renderView({ updateMap = true, fitMap = false, mapFitDiveIds = null } = {}) {
-  const baseDives = currentViewDives();
-  const lookup = mappingLookup();
-  const divesInMap = filterDivesToBounds(baseDives, lookup, state.mapBounds);
-  const showOutside = state.showOutsideMap;
-  const dives = showOutside ? baseDives : divesInMap;
-  const divesInMapIds = new Set(divesInMap.map((dive) => dive.id));
-  const outsideCount = baseDives.length - divesInMap.length;
-  elements["view-result-count"].textContent = state.mapBounds
-    ? `${divesInMap.length} of ${baseDives.length} dives in map view${
-        showOutside ? " · showing all" : ""
-      }`
-    : outsideCount
-      ? `${divesInMap.length} of ${baseDives.length} mapped dives${
-          showOutside ? " · showing all" : ""
-        }`
-      : `${dives.length} dive${dives.length === 1 ? "" : "s"}`;
-  elements["show-outside-map"].disabled = outsideCount === 0;
-  elements["show-outside-map"].checked = showOutside;
-  const mapDiveCount = currentMapDives().length;
-  elements["select-map-dives"].disabled = mapDiveCount === 0;
-  elements["select-map-dives"].textContent = `Select ${mapDiveCount} dive${
-    mapDiveCount === 1 ? "" : "s"
-  } in map`;
-  elements["select-list-dives"].disabled = dives.length === 0;
-  elements["clear-view-dives"].disabled = state.selectedViewDives.size === 0;
-  renderSelectionStats();
-  elements["view-dive-list"].replaceChildren();
-  const diveRows = dives.map((dive) => ({
-    ...dive,
-    country: lookup.get(dive.mappingKey)?.country ?? "Unmapped",
-  }));
-  sortDives(diveRows, state.sortField, state.sortDirection).forEach((dive) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "dive-row";
-    const outsideMap = showOutside && !divesInMapIds.has(dive.id);
-    button.classList.toggle("is-outside-map", outsideMap);
-    const selected = state.selectedViewDives.has(dive.id);
-    button.classList.toggle("is-selected", selected);
-    button.setAttribute("aria-pressed", selected);
-    button.setAttribute(
-      "aria-label",
-      `Dive ${dive.number ?? "unknown"}, ${dive.location}, ${dive.site}${
-        outsideMap ? ", outside the current map view" : ""
-      }`,
-    );
-    const values = [
-      ["dive-cell dive-number", dive.number ?? "—"],
-      ["dive-cell", dive.site],
-      ["dive-cell", dive.location],
-      ["dive-cell dive-country", dive.country],
-    ];
-    values.forEach(([className, value]) => {
-      const item = document.createElement("span");
-      item.className = className;
-      item.textContent = value;
-      item.title = String(value);
-      button.append(item);
-    });
-    const stats = document.createElement("span");
-    stats.className = "dive-stats";
-    const depth = Number.isFinite(dive.maxDepth) ? `${dive.maxDepth.toFixed(1)} m` : "—";
-    const duration = Number.isFinite(dive.durationSeconds)
-      ? `${Math.round(dive.durationSeconds / 60)} min`
-      : "—";
-    stats.textContent = `${
-      dive.dateTime?.slice(0, 10) || "Unknown date"
-    } · ${depth} · ${duration}`;
-    if (outsideMap) {
-      const outsideLabel = document.createElement("span");
-      outsideLabel.className = "outside-map-label";
-      outsideLabel.textContent = "Outside map";
-      stats.append(outsideLabel);
-    }
-    button.append(stats);
-    button.addEventListener("click", () => void toggleViewDives([dive.id]));
-    elements["view-dive-list"].append(button);
-  });
-  if (!dives.length) {
-    const message = document.createElement("p");
-    message.textContent = "No dives match these filters.";
-    elements["view-dive-list"].append(message);
-  }
-  const groups = new Map();
-  baseDives.forEach((dive) => {
-    const mapping = lookup.get(dive.mappingKey);
-    if (!mapping) return;
-    if (!groups.has(mapping.key)) groups.set(mapping.key, { mapping, dives: [] });
-    groups.get(mapping.key).dives.push(dive);
-  });
-  if (updateMap) {
-    dashboardMap?.renderMap([...groups.values()], {
-      fit: fitMap,
-      fitDiveIds: mapFitDiveIds,
-      selectedDiveIds: state.selectedViewDives,
-    });
-  } else {
-    dashboardMap?.updateMapSelection(state.selectedViewDives);
-  }
-  document.querySelectorAll("[data-sort]").forEach((button) => {
-    const active = button.dataset.sort === state.sortField;
-    button.textContent = `${button.dataset.label}${active ? (state.sortDirection === "asc" ? " ↑" : " ↓") : ""}`;
-    if (active) button.dataset.direction = state.sortDirection;
-    else delete button.dataset.direction;
-  });
-}
-
-function configureDateRange() {
-  state.dateValues = [
-    ...new Set(state.dives.map((dive) => dive.dateTime?.slice(0, 10)).filter(Boolean)),
-  ].sort();
-  const max = Math.max(0, state.dateValues.length - 1);
-  ["date-range-start", "date-range-end"].forEach((id) => {
-    elements[id].max = max;
-    elements[id].disabled = state.dateValues.length < 2;
-  });
-  elements["date-range-start"].value = 0;
-  elements["date-range-end"].value = max;
-  updateDateRangeLabel();
-}
-
-function updateDateRangeLabel() {
-  if (!state.dateValues.length) {
-    elements["date-range-label"].value = "No dated dives";
-    return;
-  }
-  const start = state.dateValues[Number(elements["date-range-start"].value)];
-  const end = state.dateValues[Number(elements["date-range-end"].value)];
-  elements["date-range-label"].value = start === end ? start : `${start} – ${end}`;
-  const max = state.dateValues.length - 1;
-  const startPercent = max > 0 ? (Number(elements["date-range-start"].value) / max) * 100 : 0;
-  const endPercent = max > 0 ? (Number(elements["date-range-end"].value) / max) * 100 : 100;
-  elements["date-range-track"].style.setProperty("--range-start", `${startPercent}%`);
-  elements["date-range-track"].style.setProperty("--range-end", `${endPercent}%`);
-}
-
 function updateClearAllDataButton() {
   elements["clear-all-data"].disabled = Boolean(importUnavailableReason());
 }
@@ -812,8 +372,7 @@ async function refreshLibrary() {
     `${a.location}\u001f${a.site}`.localeCompare(`${b.location}\u001f${b.site}`),
   );
   fieldAtlas.update(state.dives, state.mappings, cloud.backup.data.profiles, cloud);
-  if (cloud.revision !== null && document.getElementById("workspace").getAttribute("aria-busy") === "true" &&
-      document.body.classList.contains("field-home")) setWorkspace("atlas");
+  if (cloud.revision !== null) document.getElementById("workspace").setAttribute("aria-busy", "false");
   elements["dive-count"].textContent = cloud.revision === null ? "—" : dives.length;
   elements["mapping-count"].textContent = cloud.revision === null ? "—" : mappings.length;
   renderLocations();
@@ -821,22 +380,8 @@ async function refreshLibrary() {
     const { enrichMappingCountry } = await import("./country.js");
     if (cloud.epoch !== epoch || cloud.backup !== snapshot) return;
     state.mappings = state.mappings.map(enrichMappingCountry);
+    fieldAtlas.updateCountries(state.mappings);
   }
-  const diveIds = new Set(state.dives.map((dive) => dive.id));
-  state.selectedViewDives = new Set(
-    [...state.selectedViewDives].filter((id) => diveIds.has(id)),
-  );
-  state.mapBounds = null;
-  configureDateRange();
-  if (dashboardMap && !dives.length) {
-    // Drop private rows and markers immediately on sign-out, even behind Settings.
-    dashboardNeedsRefresh = false;
-    renderView({ fitMap: false });
-  } else {
-    dashboardNeedsRefresh = true;
-    refreshVisibleDashboard();
-  }
-  await renderSelectedDiveDetails();
   await updateStorageStatus();
 }
 
@@ -848,7 +393,6 @@ function renderAccount() {
   if (state.accountEpoch !== cloud.epoch) {
     state.accountEpoch = cloud.epoch;
     state.cancelled = true;
-    state.selectedViewDives.clear();
     elements["backup-file"].value = "";
     elements["invitation-token"].value = "";
     elements["dive-import-results"].replaceChildren();
@@ -911,10 +455,8 @@ async function renderAccessUsers() {
 }
 
 function registerEvents() {
-  document.getElementById("field-settings-dialog").addEventListener("close", refreshVisibleDashboard);
   window.addEventListener("offline", () => {
     renderAccount();
-    syncDashboardMap();
     fieldAtlas.updateStatus(cloud);
   });
   window.addEventListener("online", () => {
@@ -927,10 +469,6 @@ function registerEvents() {
     panel.hidden = !panel.hidden;
     elements["add-locations"].setAttribute("aria-expanded", String(!panel.hidden));
     if (!panel.hidden) elements["coordinate-file"].focus();
-  };
-  document.getElementById("dashboard-settings").onclick = () => {
-    setAppMenuOpen(false, { focusButton: true });
-    fieldAtlas.openSettings();
   };
   elements["sign-out"].addEventListener("click", () => void cloud.signOut().catch(showCloudError));
   elements["refresh-cloud"].addEventListener("click", () => void (async () => {
@@ -959,47 +497,13 @@ function registerEvents() {
     button.addEventListener("click", () => {
       globalThis.diveAtlasTheme?.set(button.dataset.themeChoice);
       updateThemeButtons(button.dataset.themeChoice);
-      setAppMenuOpen(false, { focusButton: true });
     });
-  });
-  document.querySelectorAll("[data-workspace]").forEach((button) => {
-    button.addEventListener("click", () => {
-      setWorkspace(button.dataset.workspace);
-      setAppMenuOpen(false, { focusButton: true });
-    });
-  });
-  elements["app-menu-button"].addEventListener("click", () => {
-    setAppMenuOpen(elements["app-menu-panel"].hidden);
-  });
-  document.addEventListener("click", (event) => {
-    if (
-      elements["app-menu-panel"].hidden ||
-      event.target.closest(".app-menu")
-    ) {
-      return;
-    }
-    setAppMenuOpen(false);
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || elements["app-menu-panel"].hidden) return;
-    setAppMenuOpen(false, { focusButton: true });
   });
   ["close-welcome", "accept-welcome"].forEach((id) => {
     elements[id].addEventListener("click", () => elements["welcome-dialog"].close());
   });
   elements["welcome-dialog"].addEventListener("click", (event) => {
     if (event.target === elements["welcome-dialog"]) elements["welcome-dialog"].close();
-  });
-  elements["open-welcome-screenshot"].addEventListener("click", () => {
-    elements["welcome-screenshot-dialog"].showModal();
-  });
-  elements["close-welcome-screenshot"].addEventListener("click", () => {
-    elements["welcome-screenshot-dialog"].close();
-  });
-  elements["welcome-screenshot-dialog"].addEventListener("click", (event) => {
-    if (event.target === elements["welcome-screenshot-dialog"]) {
-      elements["welcome-screenshot-dialog"].close();
-    }
   });
   for (const [input, zone, importFiles] of [
     ["dive-files", "dive-drop-zone", handleDiveImport],
@@ -1026,7 +530,6 @@ function registerEvents() {
     }
     try {
       await cloud.mutate((database) => clearLibrary(database), { clearSources: true });
-      state.selectedViewDives.clear();
       elements["backup-status"].textContent = "Cloud library cleared.";
     } catch (error) { elements["backup-status"].textContent = error.message; }
   });
@@ -1072,68 +575,6 @@ function registerEvents() {
       elements["backup-status"].textContent = error instanceof Error ? error.message : String(error);
     }
   });
-  ["view-search", "min-depth", "min-duration"].forEach((id) =>
-    elements[id].addEventListener("input", () => renderView()),
-  );
-  const updateDateFilter = (changed) => {
-    let start = Number(elements["date-range-start"].value);
-    let end = Number(elements["date-range-end"].value);
-    if (start > end) {
-      if (changed === "date-range-start") end = start;
-      else start = end;
-      elements["date-range-start"].value = start;
-      elements["date-range-end"].value = end;
-    }
-    updateDateRangeLabel();
-    renderView();
-  };
-  ["date-range-start", "date-range-end"].forEach((id) =>
-    elements[id].addEventListener("input", () => updateDateFilter(id)),
-  );
-  document.querySelectorAll("[data-sort]").forEach((button) =>
-    button.addEventListener("click", () => {
-      const field = button.dataset.sort;
-      if (state.sortField === field) {
-        state.sortDirection = state.sortDirection === "asc" ? "desc" : "asc";
-      } else {
-        state.sortField = field;
-        state.sortDirection = field === "number" ? "desc" : "asc";
-      }
-      renderView({ updateMap: false });
-    }),
-  );
-  elements["clear-filters"].addEventListener("click", () => {
-    elements["view-search"].value = "";
-    elements["min-depth"].value = "0";
-    elements["min-duration"].value = "0";
-    elements["date-range-start"].value = 0;
-    elements["date-range-end"].value = Math.max(0, state.dateValues.length - 1);
-    updateDateRangeLabel();
-    state.mapBounds = null;
-    state.showOutsideMap = false;
-    renderView({ fitMap: true });
-  });
-  elements["show-outside-map"].addEventListener("change", (event) => {
-    state.showOutsideMap = event.currentTarget.checked;
-    renderView({ updateMap: false });
-  });
-  elements["select-map-dives"].addEventListener("click", async () => {
-    const ids = currentMapDives().map((dive) => dive.id);
-    state.selectedViewDives = new Set(ids);
-    renderView({ updateMap: false });
-    await renderSelectedDiveDetails();
-  });
-  elements["select-list-dives"].addEventListener("click", async () => {
-    const ids = currentListDives().map((dive) => dive.id);
-    state.selectedViewDives = new Set(ids);
-    renderView({ updateMap: false });
-    await renderSelectedDiveDetails();
-  });
-  elements["clear-view-dives"].addEventListener("click", async () => {
-    state.selectedViewDives.clear();
-    renderView({ updateMap: false });
-    await renderSelectedDiveDetails();
-  });
 }
 
 async function start() {
@@ -1141,7 +582,7 @@ async function start() {
   const refreshing = cloud.refresh({ fromDevice: true });
   await refreshing;
   await libraryRefresh;
-  if (document.body.classList.contains("field-home") && document.getElementById("workspace").getAttribute("aria-busy") === "true") setWorkspace("atlas");
+  document.getElementById("workspace").setAttribute("aria-busy", "false");
   if (cloud.session.status === "owner" && cloud.online) {
     void renderAccessUsers().catch(showCloudError);
   }

@@ -9,6 +9,8 @@ import {
 } from "./field-cartography.js";
 import { drawFieldProfile } from "./field-profile.js";
 import { flagInView, groupFlags, sailEnd } from "./field-flags.js";
+import { filterDives, sortDives } from "./view-model.js";
+import { renderSelectionStatistics } from "./statistics-chart.js";
 
 const by = (id) => document.getElementById(`field-${id}`);
 const mobile = matchMedia("(max-width:760px)");
@@ -24,6 +26,7 @@ const temp = (d) =>
     ? `${Number(d.minTemperature.toFixed(1))} °C`
     : "—";
 const when = (d) => d.dateTime?.slice(0, 10) || "Undated";
+const reading = (value, unit = "") => Number.isFinite(value) ? `${value}${unit}` : "—";
 function text(tag, value, parent, cls) {
   const el = document.createElement(tag);
   el.textContent = value;
@@ -48,7 +51,7 @@ function rangeEnd(value, unit) {
   return `${Number(value.toPrecision(4))} ${unit}`;
 }
 
-function drawComparison(body, ds, sort) {
+function drawComparison(body, ds, sort, select) {
   const table = text("table", "", body);
   table.setAttribute("aria-label", "Side by side: selected dives");
   table.setAttribute("aria-describedby", "field-comparison-scales");
@@ -87,8 +90,12 @@ function drawComparison(body, ds, sort) {
     rowFor.set(d, row);
     const dive = text("th", "", row);
     dive.scope = "row";
-    text("strong", name(d), dive);
-    text("small", `#${d.number ?? "—"}`, dive);
+    const inspect = text("button", "", dive);
+    inspect.type = "button";
+    inspect.onclick = () => select([d], { fitMap: false });
+    text("strong", d.site || "Unknown site", inspect);
+    text("span", d.location || "Unknown location", inspect);
+    text("small", `#${d.number ?? "—"}`, inspect);
     for (const { key, format } of comparisonMetrics) {
       const cell = row.insertCell(), v = d[key];
       if (!Number.isFinite(v)) {
@@ -162,7 +169,29 @@ function hitFlag(event) {
   return closest;
 }
 
-export function createFieldAtlas(navigate) {
+function drawFacts(body, d) {
+  const grid = text("div", "", body, "field-facts");
+  const computer = [d.computer?.manufacturer, d.computer?.model].filter(Boolean).join(" ");
+  const { model, gfLow, gfHigh } = d.decompression ?? {};
+  for (const [key, value] of [
+    ["Location", d.location || "Unknown"],
+    ["Site", d.site || "Unknown"],
+    ["Country", d.country],
+    ["Dive number", d.number ?? "—"],
+    ["Max depth", depth(d)],
+    ["Duration", duration(d)],
+    ["Min. temperature", temp(d)],
+    ["Dive type", d.decoDive === true ? "Decompression" : d.decoDive === false ? "No-decompression" : "Unknown"],
+    ["Computer", computer || "Unknown"],
+    ["Decompression model", model || "Unknown"],
+    ["Gradient factors", `${reading(gfLow)} / ${reading(gfHigh)}`],
+    ["Maximum GF99", reading(d.maxGf99, "%")],
+    ["Maximum CNS", reading(d.maxCns, "%")],
+    ["Region", d.region || "—"],
+  ]) text("strong", value, text("div", key, grid));
+}
+
+export function createFieldAtlas() {
   const stage = by("stage"),
     picker = by("picker"),
     detail = by("detail");
@@ -174,17 +203,21 @@ export function createFieldAtlas(navigate) {
   let map, chart,
     unavailable = false,
     dives = [],
+    matches = [],
     profiles = new Map(),
     locations = new Map(),
-    groups = new Map(), polarSites = false;
+    groups = new Map(), allGroups = new Map(), polarSites = false;
   let mapAccount = null, startupTimer;
-  let trigger,
+  let trigger, statistics = false,
     fromPicker = false,
     fitPending = true,
     sessionKey = null;
-  function fit(opening = false) {
+  function fit(opening = false, selected = false) {
     if (!map || !map.getContainer().clientWidth) return;
-    const coords = [...groups.values()].map((g) => g.coords);
+    const coords = [...(selected ? allGroups : groups).values()]
+      .filter(g => !selected || g.dives.some(d => picks.has(d.id)))
+      .map(g => g.coords);
+    if (selected && !coords.length) return;
     if (coords.length) {
       const bounds = siteBounds(coords),
         { clientWidth: w, clientHeight: h } = map.getContainer();
@@ -214,8 +247,8 @@ export function createFieldAtlas(navigate) {
       } else
         map.fitBounds(bounds, {
           padding: {
-            left: Math.min(220, w * 0.15),
-            right: Math.min(220, w * 0.15),
+            left: selected && !mobile.matches && !picker.hidden ? picker.offsetWidth + 50 : Math.min(220, w * 0.15),
+            right: selected && !mobile.matches ? detail.offsetWidth + 50 : Math.min(220, w * 0.15),
             top: Math.min(120, h * 0.15),
             bottom: Math.min(120, h * 0.15),
           },
@@ -263,29 +296,35 @@ export function createFieldAtlas(navigate) {
     trigger = origin;
     picker.hidden = false;
     if (mobile.matches) detail.hidden = true;
-    by("query").value = "";
+    resetFilters();
+    applyFilters();
     sync();
     by("query").focus();
   }
   function closePicker() {
     picker.hidden = true;
+    fromPicker = false;
+    resetFilters();
+    applyFilters();
     sync();
     (trigger?.isConnected ? trigger : by("find")).focus();
   }
-  function openDetail() {
-    if (!picks.size) return;
-    fromPicker = !picker.hidden;
+  function openDetail(showStats = false) {
+    if (!showStats && !picks.size) return;
+    statistics = showStats;
+    if (detail.hidden) fromPicker = !picker.hidden;
     if (mobile.matches) picker.hidden = true;
     detail.hidden = false;
     sync();
-    detail.querySelector("h1").focus();
+    detail.scrollTop = 0;
+    detail.querySelector("h1").focus({ preventScroll: true });
   }
   function closeDetail() {
     detail.hidden = true;
     if (mobile.matches && fromPicker) picker.hidden = false;
     sync();
     (!picker.hidden
-      ? by("open-detail")
+      ? by(statistics ? "stats" : "open-detail")
       : picks.size
         ? by("explore")
         : by("find")
@@ -359,17 +398,41 @@ export function createFieldAtlas(navigate) {
     markers.clear();
     layoutMarkers();
   }
-  function filtered() {
-    const query = by("query").value.trim().toLowerCase();
-    return dives.filter(
-      (d) =>
-        [name(d), d.location, d.region, d.dateTime, `#${d.number ?? ""}`]
-          .join(" ")
-          .toLowerCase()
-          .includes(query),
-    );
+  function resetFilters() {
+    by("filters").reset();
+    by("filter-toggle").setAttribute("aria-expanded", "false");
+    by("options").hidden = true;
   }
-  function rows(container, items) {
+  function applyFilters() {
+    matches = filterDives(dives, {
+      search: by("query").value,
+      from: by("from").value,
+      to: by("to").value,
+      minDepth: by("min-depth").value,
+      minDuration: by("min-duration").value,
+    });
+    if (matches.length === dives.length) {
+      if (groups === allGroups) return;
+      groups = allGroups;
+    } else {
+      groups = new Map();
+      for (const d of matches) {
+        const site = allGroups.get(d.mappingKey);
+        if (!site) continue;
+        if (!groups.has(site.key)) groups.set(site.key, { ...site, dives: [] });
+        groups.get(site.key).dives.push(d);
+      }
+    }
+    rebuildMarkers();
+    summary();
+  }
+  function filtered() {
+    const visible = new Set(visibleGroups().map(g => g.key));
+    const result = by("in-view").checked
+      ? matches.filter(d => visible.has(d.mappingKey)) : matches;
+    return { result, visible };
+  }
+  function rows(container, items, visible) {
     const scroll = container.scrollTop;
     const active = container.contains(document.activeElement)
       ? document.activeElement.dataset.dive
@@ -389,10 +452,12 @@ export function createFieldAtlas(navigate) {
       row.append(check);
       const info = document.createElement("span");
       row.append(info);
-      text("strong", name(d), info);
+      text("strong", d.site || "Unknown site", info);
+      text("small", `${d.location || "Unknown location"} · ${d.country}`, info);
+      const outside = map && locations.has(d.mappingKey) && !visible.has(d.mappingKey);
       text(
         "small",
-        `#${d.number ?? "—"} · ${when(d)}${locations.has(d.mappingKey) ? "" : " · Not mapped"}`,
+        `#${d.number ?? "—"} · ${when(d)}${outside ? " · Outside map" : ""}`,
         info,
       );
       const metric = text("span", depth(d), row, "field-metric");
@@ -403,7 +468,7 @@ export function createFieldAtlas(navigate) {
       text(
         "p",
         dives.length
-          ? "No dives match this search."
+          ? "No dives match these filters."
           : "No dives in this library.",
         frag,
       );
@@ -414,12 +479,38 @@ export function createFieldAtlas(navigate) {
         .querySelector(`input[data-dive="${CSS.escape(active)}"]`)
         ?.focus({ preventScroll: true });
   }
+  function selectDives(selected, { fitMap = true } = {}) {
+    if (!selected.length) return;
+    const { result } = filtered();
+    const ids = new Set(result.map(d => d.id));
+    if (selected.some(d => !ids.has(d.id))) {
+      resetFilters();
+      applyFilters();
+    }
+    picks.clear();
+    selected.forEach(d => picks.add(d.id));
+    if (fitMap) fit(false, true);
+    openDetail();
+  }
   function renderDetails() {
     const ds = dives.filter((d) => picks.has(d.id)),
       one = ds.length === 1,
       body = by("detail-body");
     body.replaceChildren();
-    if (!ds.length) return;
+    by("detail-back").textContent = fromPicker ? "‹ Dive list" : "‹ Atlas";
+    if (statistics) {
+      text("h1", "Library statistics", body).tabIndex = -1;
+      const summary = text("p", "", body, "field-stat-key");
+      text("span", `${ds.length} selected`, summary);
+      text("span", `${dives.length} in library`, summary);
+      if (ds.length) {
+        const back = text("button", "View selection →", body, "field-link");
+        back.onclick = () => openDetail();
+      }
+      const charts = text("div", "", body, "selection-stats");
+      renderSelectionStatistics(charts, ds, { libraryDives: dives, onSelectDives: selectDives });
+      return;
+    }
     text(
       "h1",
       one
@@ -429,35 +520,41 @@ export function createFieldAtlas(navigate) {
           : "Dive comparison",
       body,
     ).tabIndex = -1;
-    text(
-      "p",
-      one
-        ? `#${ds[0].number ?? "—"} · ${when(ds[0])}`
-        : `${ds.length} selected dives`,
-      body,
-    );
+    const date = new Date(ds[0].dateTime);
+    text("p", one
+      ? `#${ds[0].number ?? "—"} · ${ds[0].dateTime && Number.isFinite(date.getTime()) ? date.toLocaleString() : "Undated"}`
+      : `${ds.length} selected dives out of ${dives.length}`, body);
+    text("button", "Library statistics →", body, "field-link").onclick = () => openDetail(true);
     text(
       "h2",
       one ? "Depth profile" : ds.length > 3 ? "Depth range" : "Depth profiles",
       body,
     );
-    drawFieldProfile(body, ds, profiles);
+    drawFieldProfile(text("div", "", body, "field-profile"), ds, profiles);
     text("h2", one ? "Dive facts" : "Side by side", body);
-    if (one) {
-      const d = ds[0],
-        grid = text("div", "", body, "field-facts");
-      for (const [key, value] of [
-        ["Max depth", depth(d)],
-        ["Duration", duration(d)],
-        ["Min. temperature", temp(d)],
-        ["Dive number", d.number ?? "—"],
-      ])
-        text("strong", value, text("div", key, grid));
-    } else drawComparison(body, ds, comparisonSort);
-    by("detail-back").textContent = fromPicker ? "‹ Dive list" : "‹ Atlas";
+    if (one) drawFacts(body, ds[0]);
+    else drawComparison(body, ds, comparisonSort, selectDives);
+  }
+  function renderPicker() {
+    if (picker.hidden) return;
+    const { result, visible } = filtered();
+    const sort = by("sort"), direction = by("direction").value;
+    const order = sort.value === "dateTime" ? (direction === "desc" ? "Newest first" : "Oldest first")
+      : `${sort.selectedOptions[0].text} ${direction === "desc" ? "↓" : "↑"}`;
+    by("results-count").textContent = `${result.length} ${result.length === 1 ? "dive" : "dives"} · ${order}`;
+    by("select-results").disabled = !result.some((d) => !picks.has(d.id));
+    by("clear").hidden = !picks.size;
+    by("picked").textContent = `${picks.size} selected`;
+    by("open-detail").disabled = !picks.size;
+    by("stats").disabled = !dives.length;
+    by("in-view").disabled = !map;
+    by("filter-toggle").textContent = by("in-view").checked ||
+      ["from", "to", "min-depth", "min-duration"].some(id => by(id).value)
+      ? "Filter & sort •" : "Filter & sort";
+    rows(by("rows"), sortDives(result, sort.value, direction), visible);
   }
   function sync() {
-    if (!picks.size) {
+    if (!dives.length || (!picks.size && !statistics)) {
       detail.hidden = true;
       by("detail-body").replaceChildren();
     }
@@ -471,16 +568,7 @@ export function createFieldAtlas(navigate) {
     picker.setAttribute("aria-modal", String(mobile.matches));
     detail.setAttribute("role", mobile.matches ? "dialog" : "complementary");
     detail.setAttribute("aria-modal", String(mobile.matches));
-    if (!picker.hidden) {
-      const ds = filtered();
-      by("results-count").textContent =
-        `${ds.length} ${ds.length === 1 ? "dive" : "dives"} · Newest first`;
-      by("select-results").disabled = !ds.some((d) => !picks.has(d.id));
-      by("clear").hidden = !picks.size;
-      by("picked").textContent = `${picks.size} selected`;
-      by("open-detail").disabled = !picks.size;
-      rows(by("rows"), ds);
-    }
+    renderPicker();
     if (!detail.hidden) renderDetails();
     paintMarkers();
     summary();
@@ -550,16 +638,27 @@ export function createFieldAtlas(navigate) {
     };
     dialog.querySelector("[data-dialog-back]").onclick = () => dialog.close();
   }
-  by("go-view").onclick = () => {
-    settings.close();
-    navigate("view");
-    document.getElementById("view-search").focus();
-  };
   by("help").onclick = () => {
     document.getElementById("welcome-dialog").showModal();
   };
   by("find").onclick = () => openPicker();
-  by("query").oninput = sync;
+  by("filters").onsubmit = event => event.preventDefault();
+  by("filters").oninput = event => {
+    if (event.target === by("sort"))
+      by("direction").value = ["dateTime", "number"].includes(event.target.value) ? "desc" : "asc";
+    if (!event.target.matches("select, [type=checkbox]")) applyFilters();
+    renderPicker();
+  };
+  by("filter-toggle").onclick = () => {
+    by("options").hidden = !by("options").hidden;
+    by("filter-toggle").setAttribute("aria-expanded", String(!by("options").hidden));
+  };
+  by("reset").onclick = () => {
+    by("filters").reset();
+    applyFilters();
+    renderPicker();
+  };
+  by("stats").onclick = () => openDetail(true);
   picker.querySelector(".field-dismiss").onclick = by("picker-back").onclick =
     closePicker;
   by("area").onclick = () => {
@@ -567,17 +666,18 @@ export function createFieldAtlas(navigate) {
     const remove = mobile.matches && ds.every((d) => picks.has(d.id));
     ds.forEach((d) => (remove ? picks.delete(d.id) : picks.add(d.id)));
     if (mobile.matches) sync();
-    else openPicker(by("area"));
+    else if (picker.hidden) openPicker(by("area"));
+    else sync();
   };
   by("clear").onclick = () => {
     picks.clear();
     sync();
   };
   by("select-results").onclick = () => {
-    filtered().forEach((d) => picks.add(d.id));
+    filtered().result.forEach((d) => picks.add(d.id));
     sync();
   };
-  by("explore").onclick = by("open-detail").onclick = openDetail;
+  by("explore").onclick = by("open-detail").onclick = () => openDetail();
   by("detail-back").onclick = detail.querySelector(
     "header button:last-child",
   ).onclick = closeDetail;
@@ -703,11 +803,7 @@ export function createFieldAtlas(navigate) {
     if (!options.hidden && !layers.parentNode.contains(event.target)) showLayers(false);
   });
   document.addEventListener("keydown", (event) => {
-    if (
-      !document.body.classList.contains("field-home") ||
-      document.querySelector("dialog[open]")
-    )
-      return;
+    if (document.querySelector("dialog[open]")) return;
     if (event.key === "Escape") {
       if (!options.hidden) {
         showLayers(false);
@@ -722,8 +818,8 @@ export function createFieldAtlas(navigate) {
     ) {
       const root = detail.hidden ? picker : detail;
       const nodes = [
-        ...root.querySelectorAll("button:not(:disabled), input:not(:disabled)"),
-      ].filter((n) => n.offsetWidth);
+        ...root.querySelectorAll("button:enabled, input:enabled, select:enabled, [tabindex='0']"),
+      ].filter((n) => n.getClientRects().length);
       const first = nodes[0],
         last = nodes.at(-1);
       if (event.shiftKey && document.activeElement === first) {
@@ -782,7 +878,7 @@ export function createFieldAtlas(navigate) {
       else if (["uninvited", "denied"].includes(status)) cover("An invitation is required", "Redeem a token from the owner to open the depth chart.", "account");
       else if (!navigator.onLine) cover("Map unavailable offline", "Connect and verify an approved account on this device first.", "retry");
       else cover("Map access unavailable", "We couldn't verify access to this chart. Check your connection and try again.", "retry");
-    } else if (!map && !unavailable && !document.getElementById("atlas-workspace").hidden) show();
+    } else if (!map && !unavailable) show();
     const notice = by("notice");
     notice.hidden = false;
     notice.onclick = openAccount;
@@ -796,7 +892,7 @@ export function createFieldAtlas(navigate) {
     } else if (polarSites) {
       notice.textContent = "Sites beyond 85.05° N/S · Use Find";
       notice.onclick = () => openPicker();
-    } else if (!groups.size) {
+    } else if (!allGroups.size) {
       notice.textContent = "No mapped sites · Find dives or add coordinates";
       notice.onclick = () => openPicker();
     } else notice.hidden = true;
@@ -842,7 +938,7 @@ export function createFieldAtlas(navigate) {
       };
       startupTimer = setTimeout(() => initialView("slow"), 45000);
       chart = attachChart(map, by("chart-status"), { deferDetail: true, onInitialView: initialView });
-      map.on("moveend", () => { layoutMarkers(); summary(); });
+      map.on("moveend", () => { layoutMarkers(); summary(); renderPicker(); });
       map.on("touchstart", event => {
         // Repeated flag taps select dives; they aren't a map double-tap.
         const touch = event.originalEvent;
@@ -856,7 +952,6 @@ export function createFieldAtlas(navigate) {
     sync();
   }
   return {
-    openSettings,
     updateStatus,
     startupFailed(message) {
       if (!by("gate").hasAttribute("data-working")) return false;
@@ -864,29 +959,34 @@ export function createFieldAtlas(navigate) {
       cover("DiveAtlas could not start", message, "retry");
       return true;
     },
-    show,
-    hide() {
-      clearLocation();
-      chart?.imagery.disable();
+    updateCountries(mappings) {
+      locations = new Map(mappings.map(m => [m.key, m]));
+      for (const d of dives) d.country = locations.get(d.mappingKey)?.country || "Not mapped";
+      if (by("query").value) applyFilters();
+      renderPicker();
+      if (!detail.hidden) renderDetails();
     },
     update(records, mappings, profileRecords, cloud) {
-      const hadSites = groups.size > 0;
+      const hadSites = allGroups.size > 0;
       if (sessionKey !== cloud.epoch) {
         sessionKey = cloud.epoch;
         clearLocation();
         picks.clear();
         picker.hidden = true;
         detail.hidden = true;
-        by("query").value = "";
+        resetFilters();
+        statistics = fromPicker = false;
+        by("picked").textContent = "";
         by("results-count").textContent = "";
         by("rows").replaceChildren();
         by("detail-body").replaceChildren();
         fitPending = true;
       }
-      dives = records;
       locations = new Map(mappings.map((m) => [m.key, m]));
+      dives = records.map(d => ({ ...d, country: locations.has(d.mappingKey)
+        ? locations.get(d.mappingKey).country || "Checking country…" : "Not mapped" }));
       profiles = new Map(profileRecords.map((p) => [p.diveId, p.samples]));
-      groups = new Map();
+      allGroups = new Map();
       polarSites = false;
       for (const d of dives) {
         const loc = locations.get(d.mappingKey);
@@ -895,19 +995,19 @@ export function createFieldAtlas(navigate) {
           polarSites = true;
           continue;
         }
-        if (!groups.has(loc.key))
-          groups.set(loc.key, {
+        if (!allGroups.has(loc.key))
+          allGroups.set(loc.key, {
             key: loc.key,
             label: loc.site || name(d),
             coords: [loc.longitude, loc.latitude],
             dives: [],
           });
-        groups.get(loc.key).dives.push(d);
+        allGroups.get(loc.key).dives.push(d);
       }
       const ids = new Set(dives.map((d) => d.id));
       for (const id of picks) if (!ids.has(id)) picks.delete(id);
-      if (hadSites !== (groups.size > 0)) fitPending = true;
-      rebuildMarkers();
+      if (hadSites !== (allGroups.size > 0)) fitPending = true;
+      applyFilters();
       updateStatus(cloud);
       sync();
     },

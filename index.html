@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://miquelmartin.goatcounter.com/count https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; connect-src 'self' https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://earthquake.usgs.gov https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tiles.openseamap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://miquelmartin.goatcounter.com/count; connect-src 'self' https://tiles.versatiles.org https://gis.ngdc.noaa.gov https://earthquake.usgs.gov https://server.arcgisonline.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
     >
     <link rel="modulepreload" href="vendor/maplibre-gl.mjs" fetchpriority="high">
     <link rel="modulepreload" href="src/app.js">
@@ -27,36 +27,23 @@
         --cp-accent-hover: #066887;
         --cp-accent-soft: rgba(8, 126, 164, 0.12);
         --cp-accent-fg: #ffffff;
-        --cp-selection: #c9378f;
-        --cp-selection-fg: #ffffff;
-        --cp-decompression: #355fbd;
-        --cp-no-decompression: #6697d0;
         --cp-success: #16856b;
         --cp-danger: #c93756;
         --cp-warning: #a85d00;
         --cp-link: #006ea6;
         --cp-shadow: 0 18px 48px rgba(18, 48, 68, 0.14);
-        --cp-map-shadow: rgba(0, 35, 50, 0.45);
-        --cp-map-shadow-strong: rgba(0, 35, 50, 0.7);
-        --cp-cluster-halo: rgba(8, 126, 164, 0.4);
-        --cp-selection-soft: rgba(201, 55, 143, 0.11);
         --cp-overlay: rgba(238, 247, 251, 0.84);
         --cp-panel: rgba(255, 255, 255, 0.9);
-        --cp-panel-strong: rgba(255, 255, 255, 0.97);
         --cp-sheen: rgba(255, 255, 255, 0.64);
         --cp-highlight: rgba(8, 126, 164, 0.14);
         --cp-text-xs: 0.6875rem;
         --cp-text-sm: 0.75rem;
-        --cp-control-compact: 1.75rem;
         --cp-radius-sm: 0.25rem;
         --cp-radius-md: 0.5rem;
         --cp-space-1: 0.25rem;
         --cp-space-2: 0.5rem;
         --cp-space-3: 0.75rem;
         --cp-space-4: 1rem;
-        --cp-scrollbar-track: var(--cp-surface-soft);
-        --cp-scrollbar-thumb: var(--cp-border-strong);
-        --cp-scrollbar-thumb-hover: var(--cp-accent);
       }
       html[data-theme="dark"] {
         color-scheme: dark;
@@ -73,22 +60,13 @@
         --cp-accent-hover: #78d4ef;
         --cp-accent-soft: rgba(81, 196, 232, 0.16);
         --cp-accent-fg: #04202d;
-        --cp-selection: #ff85cb;
-        --cp-selection-fg: #26101d;
-        --cp-decompression: #91b2ff;
-        --cp-no-decompression: #527fcf;
         --cp-success: #5dd6b1;
         --cp-danger: #ff8298;
         --cp-warning: #f4b95f;
         --cp-link: #7bd6f3;
         --cp-shadow: 0 18px 48px rgba(0, 8, 14, 0.38);
-        --cp-map-shadow: rgba(0, 8, 14, 0.58);
-        --cp-map-shadow-strong: rgba(0, 8, 14, 0.82);
-        --cp-cluster-halo: rgba(81, 196, 232, 0.32);
-        --cp-selection-soft: rgba(255, 133, 203, 0.13);
         --cp-overlay: rgba(7, 28, 42, 0.9);
         --cp-panel: rgba(16, 44, 61, 0.78);
-        --cp-panel-strong: rgba(16, 44, 61, 0.97);
         --cp-sheen: rgba(255, 255, 255, 0.04);
         --cp-highlight: rgba(81, 196, 232, 0.16);
       }
@@ -102,9 +80,6 @@
     <link rel="icon" href="icons/favicon-16.png" sizes="16x16" type="image/png">
     <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="icons/logo-192.png?v=e23">
-    <link rel="stylesheet" href="vendor/leaflet.css">
-    <link rel="stylesheet" href="vendor/MarkerCluster.css">
-    <link rel="stylesheet" href="vendor/MarkerCluster.Default.css">
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="vendor/maplibre-gl.css">
     <link rel="stylesheet" href="field-atlas.css">
@@ -113,43 +88,6 @@
   </head>
   <body class="field-home">
     <a class="skip-link" href="#workspace">Skip to workspace</a>
-    <header class="app-header">
-      <h1 class="app-brand">
-        <img src="icons/logo-192.png?v=e23" alt="" width="36" height="36">
-        <span>DiveAtlas</span>
-      </h1>
-      <button type="button" class="return-atlas" data-workspace="atlas">← Field Atlas</button>
-      <div class="app-menu">
-        <button
-          id="app-menu-button"
-          class="app-menu-button"
-          type="button"
-          aria-expanded="false"
-          aria-controls="app-menu-panel"
-          aria-label="Open menu"
-        >
-          <span aria-hidden="true">☰</span>
-        </button>
-        <div id="app-menu-panel" class="app-menu-panel" hidden>
-          <nav aria-label="Workspace">
-            <p class="app-menu-label">Workspace</p>
-            <div class="workspace-tabs">
-              <button class="tab" type="button" data-workspace="atlas" aria-controls="atlas-workspace" aria-pressed="false">Field Atlas</button>
-              <button class="tab" type="button" data-workspace="view" aria-controls="view-workspace" aria-pressed="false">View</button>
-              <button class="tab" type="button" id="dashboard-settings" aria-haspopup="dialog">Settings</button>
-            </div>
-          </nav>
-          <fieldset class="theme-menu">
-            <legend>Theme</legend>
-            <div class="theme-control" role="group" aria-label="Theme">
-              <button type="button" data-theme-choice="system" aria-pressed="true">Auto</button>
-              <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
-              <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
-            </div>
-          </fieldset>
-        </div>
-      </div>
-    </header>
 
     <main id="workspace" aria-busy="true">
       <section id="atlas-workspace" class="workspace field-screen" aria-label="Field Atlas">
@@ -340,71 +278,28 @@
         </div>
         <section id="field-picker" class="field-paper" role="dialog" aria-labelledby="field-picker-title" hidden>
           <header><div><button type="button" id="field-picker-back">‹ Atlas</button><small>Dive selection</small><h2 id="field-picker-title">Find dives</h2></div><button type="button" class="field-dismiss" aria-label="Back to atlas">×</button></header>
-          <input type="search" id="field-query" aria-label="Search dives" placeholder="Site, date, or dive number">
+          <form id="field-filters" autocomplete="off">
+            <input type="search" id="field-query" aria-label="Search dives" placeholder="Site, location, date or number">
+            <div class="field-between">
+              <button type="button" class="field-link" id="field-filter-toggle" aria-expanded="false" aria-controls="field-options">Filter &amp; sort</button>
+              <button type="button" class="field-link" id="field-stats">Library statistics</button>
+            </div>
+            <div id="field-options" hidden>
+              <label>From<input id="field-from" type="date"></label>
+              <label>Through<input id="field-to" type="date"></label>
+              <label>Min. depth (m)<input id="field-min-depth" type="number" min="0" step="any" inputmode="decimal"></label>
+              <label>Min. time (min)<input id="field-min-duration" type="number" min="0" step="any" inputmode="decimal"></label>
+              <label>Sort by<select id="field-sort"><option value="dateTime">Date</option><option value="number">Dive number</option><option value="site">Site</option><option value="location">Location</option><option value="country">Country</option></select></label>
+              <label>Order<select id="field-direction"><option value="desc">Descending</option><option value="asc">Ascending</option></select></label>
+              <label><input id="field-in-view" type="checkbox"> In map view</label>
+              <button type="button" id="field-reset" class="field-link">Clear filters</button>
+            </div>
+          </form>
           <div class="field-between"><span id="field-results-count"></span><button type="button" class="field-link" id="field-select-results">Select results</button></div>
           <div id="field-rows"></div>
           <footer><span id="field-picked"></span><button type="button" class="field-link" id="field-clear">Clear</button><button type="button" id="field-open-detail">Explore →</button></footer>
         </section>
         <aside id="field-detail" class="field-paper" aria-label="Dive details" hidden><header><button type="button" id="field-detail-back">‹ Atlas</button><span>Explore · My dives</span><button type="button" aria-label="Close details">×</button></header><div id="field-detail-body"></div></aside>
-      </section>
-      <section id="view-workspace" class="workspace view-workspace" aria-label="View workspace" hidden>
-        <div class="view-dashboard">
-          <section class="dashboard-pane dive-list-pane" aria-label="Filtered dives">
-            <div class="dive-list-controls">
-              <fieldset class="dive-control-section dive-filter-controls">
-                <legend class="visually-hidden">Filters</legend>
-                <div class="dive-control-heading">
-                  <span aria-hidden="true">Filters</span>
-                  <button id="clear-filters" class="clear-filters-button" type="button" aria-label="Clear filters"><span aria-hidden="true">×</span> Clear</button>
-                </div>
-                <label class="view-keyword">Keyword <input id="view-search" type="search" placeholder="Site, location, date, number"></label>
-                <div class="view-thresholds">
-                  <label>Deeper than <span><input id="min-depth" type="number" min="0" step="1" inputmode="decimal" value="0"> m</span></label>
-                  <label>Longer than <span><input id="min-duration" type="number" min="0" step="1" inputmode="decimal" value="0"> min</span></label>
-                </div>
-                <label><input id="show-outside-map" type="checkbox" disabled> Show dives outside the map</label>
-              </fieldset>
-              <div class="dive-list-toolbar">
-                <p id="view-result-count">0 dives</p>
-                <div class="list-selection-actions" role="group" aria-label="List selection">
-                  <button id="select-list-dives" type="button" disabled>Select all</button>
-                  <span aria-hidden="true">/</span>
-                  <button id="clear-view-dives" type="button" disabled>Select none</button>
-                </div>
-              </div>
-            </div>
-            <div class="dive-list-header" aria-label="Sort dives">
-              <button type="button" data-sort="number" data-label="#">#</button>
-              <button type="button" data-sort="site" data-label="Site">Site</button>
-              <button type="button" data-sort="location" data-label="Location">Location</button>
-              <button type="button" data-sort="country" data-label="Country">Country</button>
-            </div>
-            <div id="view-dive-list" class="dive-list"></div>
-          </section>
-          <section class="dashboard-pane map-pane" aria-label="Dive map">
-            <div class="map-stage">
-              <div id="map" aria-label="Interactive map of matched dive sites"></div>
-              <button id="select-map-dives" class="map-selection-button" type="button" disabled>
-                Select dives in map
-              </button>
-            </div>
-            <div class="date-scrubber">
-              <div class="date-scrubber-label"><span>Date range</span><output id="date-range-label">No dated dives</output></div>
-              <div id="date-range-track" class="range-stack">
-                <input id="date-range-start" type="range" min="0" max="0" value="0" aria-label="Earliest dive date">
-                <input id="date-range-end" type="range" min="0" max="0" value="0" aria-label="Latest dive date">
-              </div>
-            </div>
-          </section>
-          <section class="dashboard-pane profile-pane" aria-label="Selected dive profiles and details">
-            <div id="dive-detail" class="dive-detail" hidden></div>
-            <div class="plots-grid">
-              <p id="selection-empty" class="selection-empty">Select a dive from the list or map.</p>
-              <div id="profile-chart" class="profile-chart" hidden></div>
-              <div id="selection-stats" class="selection-stats" hidden></div>
-            </div>
-          </section>
-        </div>
       </section>
     </main>
     <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
@@ -480,7 +375,14 @@
         <p id="field-import-availability" role="status">Imports require a connected private library.</p>
         <section><h3>Dive logbook</h3><p>Archive original logs and add dives to your private library.</p><button type="button" id="field-go-upload" aria-haspopup="dialog">Import UDDF files</button></section>
         <section><h3>Dive-site coordinates</h3><p>Review saved sites, add coordinates from CSV, or remove a mapping.</p><button type="button" id="field-go-mappings" aria-haspopup="dialog">Manage locations</button></section>
-        <section class="field-settings-links"><button type="button" id="field-go-maintenance">Library data &amp; backups →</button><button type="button" id="field-go-account">Account &amp; access →</button><button type="button" id="field-go-view">Advanced dashboard →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About <span aria-hidden="true">→</span></button></section>
+        <section class="field-settings-links"><button type="button" id="field-go-maintenance">Library data &amp; backups →</button><button type="button" id="field-go-account">Account &amp; access →</button><button type="button" id="field-help">DiveAtlas help →</button><button type="button" id="field-about">About <span aria-hidden="true">→</span></button></section>
+        <section><h3>Theme</h3>
+          <div class="theme-control" role="group" aria-label="Theme">
+            <button type="button" data-theme-choice="system" aria-pressed="true">Auto</button>
+            <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+            <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+          </div>
+        </section>
       </div>
       <div id="field-about-page" hidden>
         <section><h3>At map centre</h3><p id="field-chart-status">No centre reading yet.</p></section>
@@ -554,16 +456,12 @@
       <div class="welcome-content">
         <h2 id="welcome-title">This is your Dive Atlas</h2>
         <p>DiveAtlas plots your dives on a map and lets you explore the data. Visualize dive profiles and see how a dive stacks up against the rest in terms of depth, duration, tissue gradient, and more.</p>
-        <figure class="welcome-preview">
-          <button id="open-welcome-screenshot" type="button" aria-label="View a DiveAtlas dashboard screenshot full screen">
-            <img loading="lazy" src="images/welcome-dashboard.jpg" alt="DiveAtlas showing a dive list, satellite map, depth profiles, and dive statistics" width="2000" height="1090">
-          </button>
-          <figcaption>The optional Advanced dashboard. Click the preview to enlarge it.</figcaption>
-        </figure>
-        <p>DiveAtlas needs two inputs:</p>
+        <p>Use <strong>Find dives</strong> to search your whole logbook, including dives without coordinates. Choose <strong>Filter &amp; sort</strong> to narrow the list and map. Select dives and choose <strong>Explore</strong> to see their details or compare profiles. Point at a profile or tap it to inspect a sample.</p>
+        <p>Open <strong>Library statistics</strong> with or without a selection. Choose a bar, segment or point to explore its dives.</p>
+        <p>In Settings, import:</p>
         <ol>
-          <li>Your dives in <a href="https://www.streit.cc/extern/uddf_v321/en/index.html">UDDF format</a> and,</li>
-          <li>A file that maps dive locations and sites to latitude and longitude.</li>
+          <li>Your dives in <a href="https://www.streit.cc/extern/uddf_v321/en/index.html">UDDF format</a>.</li>
+          <li>Optionally, a CSV that maps dive locations and sites to latitude and longitude.</li>
         </ol>
         <p>Examples of these files can be found <a href="https://github.com/miquelmartin/DiveAtlas/tree/main/samples">here</a>.</p>
         <p>My dive computer is managed with the Shearwater Cloud app, which supports exporting dives as UDDF.</p>
@@ -573,10 +471,6 @@
       <div class="welcome-actions">
         <button id="accept-welcome" class="primary" type="button">Let's go!</button>
       </div>
-    </dialog>
-    <dialog id="welcome-screenshot-dialog" class="screenshot-dialog" aria-label="DiveAtlas dashboard screenshot">
-      <button id="close-welcome-screenshot" class="screenshot-close" type="button" aria-label="Close full-screen screenshot">×</button>
-      <img loading="lazy" src="images/welcome-dashboard.jpg" alt="DiveAtlas showing a dive list, satellite map, depth profiles, and dive statistics" width="2000" height="1090">
     </dialog>
   </body>
 </html>

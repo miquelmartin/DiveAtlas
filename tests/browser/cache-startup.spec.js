@@ -66,7 +66,7 @@ test.describe("map admission", () => {
       await capture(page, info, "Mobile sign in");
     } finally { script.resolve(); session.resolve(); }
   });
-  test("guest, pending identity, invitation and dashboard do not start maps; redemption opens the chart", async ({page}, info) => {
+  test("guest, pending identity and invitation do not start maps; redemption opens the chart", async ({page}, info) => {
     const api = await mockCloud(page);
     api.session = guest;
     await page.addInitScript(() => {
@@ -85,10 +85,8 @@ test.describe("map admission", () => {
       await expect(page.locator("#field-gate-login")).toBeVisible();
       await capture(page, info, "Sign in");
       await page.locator("#field-settings").click();
-      await page.locator("#field-go-view").click();
-      await expect(page.locator("#map")).toContainText("Map locked");
-      await expect(page.locator(".leaflet-tile")).toHaveCount(0);
-      await page.locator(".return-atlas").click();
+      await expect(page.locator("#field-go-view, #view-workspace")).toHaveCount(0);
+      await page.keyboard.press("Escape");
       await expect(page.locator("#field-gate-login")).toHaveAttribute("href", "api/auth/login");
       await page.locator("#field-account").click();
       api.session = { status: "uninvited", user: { id: "new", name: "New diver" }, csrfToken: "test-csrf" };
