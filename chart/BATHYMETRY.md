@@ -27,7 +27,7 @@ Fixed reference heights are 2022 observed water-level medians, rounded to the ne
 | Caspian Sea | −28 | NASA 000270 | −653 → 625 |
 | Baker Lake (Nunavut) | 0 | 8322578083 | −24 → 24 |
 
-Depth is the reference height minus a valid ETOPO bed height, only when positive and inside the identified lake. Contours cannot join across different lake references. Lake depth participates in the water fit and signed shared colours with land shading off or on; the negative value on the shared scale is **relative to the lake**, not the bed's global elevation. The centre details also quote the bed height in EGM2008. Shoreline islands, omitted features, invalid cells, and points where a native cell centre falls outside the lake do not supply lake readings. Shortbread omits the named polygons at world overview zooms; the Caspian’s duplicate `ocean` geometry is not a substitute. Survey epochs, coarse cells, changing water levels and shoreline disagreement all limit accuracy.
+Depth is the reference height minus a valid ETOPO bed height, only when positive and inside the identified lake. Contours cannot join across different lake references. Lake depth participates in the water fit and signed shared colours; the negative value on the shared scale is **relative to the lake**, not the bed's global elevation. The centre details also quote the bed height in EGM2008. Shoreline islands, omitted features, invalid cells, and points where a native cell centre falls outside the lake do not supply lake readings. Shortbread omits the named polygons at world overview zooms; the Caspian’s duplicate `ocean` geometry is not a substitute. Survey epochs, coarse cells, changing water levels and shoreline disagreement all limit accuracy.
 
 The other four Table 3 entries were checked against actual XYZ 9 tiles. **Lake Melville, Bras d’Or and Selawik** already have `ocean` coverage at the listed centres (ETOPO elevations −177, −11 and −3 m); the ordinary marine datum and clipping are retained, not relabelled as verified lake levels. **Laguna Merín/Mirim** is withheld: its near-sea-level surface and shallow-lagoon setting do not reconcile with the grid (−34 m at the table centre; the fifth percentile of eligible sampled elevations in that tile was −43 m). A listed waterbody is not by itself proof that its depths are reliable.
 
@@ -43,7 +43,7 @@ the same grid. True no-data, offshore holes and larger gaps stay unshaded.
 This cosmetic estimate never supplies a centre depth, a contour or a fitted
 range endpoint. Previously saved public source tiles need no re-download.
 
-**Layers → Depth colours** spreads the chart palette between the two displayed
+**Layers → Colours → Depth colours** spreads the chart palette between the two displayed
 depths in metres. **Fit to view** starts off: when switched on, the disabled handles
 stay at the physical ends of a grayscale slider. The map colours and displayed limits follow
 the shallowest and deepest valid water cells currently displayed, even as the map
@@ -54,15 +54,14 @@ then stay fixed across pans, zooms and tile loads. Shallower water keeps the
 lightest colour; deeper water keeps the darkest. Neither mode changes the
 centre depth, grid spacing, land mask, or source data.
 
-**Layers → Land elevation** is off by default. It colours valid non-negative
+**Layers → Colours → Land colours** always colours valid non-negative
 heights outside both Shortbread `ocean` and `water_polygons`, initially
 from 0 to 5,000+ metres above each source's datum. Below-datum land, gaps and
 cells where the grid and shoreline disagree get no terrain tint. Water
 features omitted or simplified by the basemap at a given zoom cannot be
-masked precisely. The same numeric tiles, native zoom caps and cache apply;
-away from supported lakes, only this option or **Highest & lowest** loads wholly inland tiles across the
-viewport. The centre reading can use the tile beneath the crosshair with
-both options off. No terrain value enters the depth slider.
+masked precisely. The same numeric tiles, native zoom caps and cache apply,
+including wholly inland tiles across the viewport. No terrain value enters
+the independent depth slider.
 
 ### Highest & lowest
 
@@ -120,7 +119,8 @@ on reload, not the limits or fit.
 An ocean-only range can be entirely negative, a land-only range entirely
 positive. A uniform view has one value and colour. Missing or masked cells
 do not contribute. Turning fit off keeps the limits for adjustment. Turning
-off shared colours or land restores the independent settings. No additional
+off shared colours restores the independent settings. Fitting stays active
+when changing trays or folding the Layers bar. No additional
 grid requests are needed. A fine ocean edge (0.625 CSS px, `#215461` at 32%
 opacity) overlays the shared ramp even with **Contour lines** off.
 
@@ -132,8 +132,8 @@ live map. This GPU cache stays in memory only (up to 32 MiB). Zooms, closer
 views, views exceeding the cache budget, and the final stationary frame draw
 directly from the original tiles.
 
-**Contour lines** is independent and off by default. With land elevation on,
-it also draws brown terrain contours with `+` metre labels. Lines interpolate
+**Contour lines** is independent and off by default. It draws depth contours
+and brown terrain contours with `+` metre labels. Lines interpolate
 only between valid cells of the same surface, named source and datum. The
 interval is 1,000 m at regional XYZ levels below 6, then 500 m at 6–7, 250 m at
 8–9, 100 m at 10–11, 50 m at 12–13, and 20 m from 14. A coarser native grid

@@ -373,17 +373,10 @@ function installBase(map, scheme) {
     ["get", "kind"],
     ["literal", ["motorway", "trunk", "primary", "secondary"]],
   ];
-  const terrain = document.getElementById("field-terrain");
-  const roadColours = () => terrain.checked
-    ? ["case", major, "#775858", "#9d7867"]
-    : ["case", major, "#bead8a", "#d6c6a9"];
   osm("roads", "streets", "line", {
-    "line-color": roadColours(),
+    "line-color": ["case", major, "#775858", "#9d7867"],
     "line-width": ["case", major, 1.65, 0.65],
   });
-  const updateRoads = () => map.setPaintProperty("osm-roads", "line-color", roadColours());
-  terrain.addEventListener("change", updateRoads);
-  map.once("remove", () => terrain.removeEventListener("change", updateRoads));
   // Place labels take collision priority over both regional and local summits.
   map.addLayer({
     ...summitLabels(labelFont, placeLabel()),
@@ -598,12 +591,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
         && tileVisible(map, tile))
     )
       warnings.push("Detailed basemap tiles unavailable");
-    if (
-      oceanVisible &&
-      relativeFailed
-    )
-      warnings.push(band.terrain || document.getElementById("field-extrema").checked
-        ? "Some depth or elevation tiles unavailable" : "Some bathymetry tiles unavailable");
+    if (oceanVisible && relativeFailed) warnings.push("Some depth or elevation tiles unavailable");
     if (!lost && oceanVisible && readoutAt === "unavailable") warnings.push(readout);
     if (Math.abs(lat) > 84) warnings.push("Mercator chart ends at 85.05° N/S");
     const message = warnings.join(" · ");
@@ -624,7 +612,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     for (const [id, control] of overlays)
       map.setLayoutProperty(id, "visibility", detailVisible && control.checked ? "visible" : "none");
   }
-  const baseControls = new Set([...overlays.values(), document.getElementById("field-terrain")]);
+  const baseControls = new Set(overlays.values());
   for (const control of baseControls) control.addEventListener("change", updateBasemap);
   function clearGrid() {
     grid.textContent = "";
