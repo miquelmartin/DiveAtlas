@@ -1,4 +1,4 @@
-const CACHE_NAME = "diveatlas-shell-v95";
+const CACHE_NAME = "diveatlas-shell-v96";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -19,6 +19,7 @@ const APP_SHELL = [
   "./src/field-extrema.js",
   "./src/field-depth-band.js",
   "./src/field-contours.js",
+  "./src/field-hillshade.js",
   "./src/field-contour-worker.js",
   "./src/public-chart-cache.js",
   "./src/field-atlas.js",
