@@ -994,6 +994,12 @@ export function createFieldAtlas() {
       };
       startupTimer = setTimeout(() => initialView("slow"), 45000);
       chart = attachChart(map, by("chart-status"), { deferDetail: true, onInitialView: initialView });
+      function zoomButtons() {
+        by("plus").disabled = map.getZoom() >= map.getMaxZoom();
+        by("minus").disabled = map.getZoom() <= map.getMinZoom();
+      }
+      map.on("zoom", zoomButtons);
+      zoomButtons();
       map.on("moveend", () => { layoutMarkers(); summary(); renderPicker(); });
       map.on("touchstart", event => {
         // Repeated flag taps select dives; they aren't a map double-tap.
