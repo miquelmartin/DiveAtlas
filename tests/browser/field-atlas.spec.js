@@ -1278,6 +1278,45 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   await expect.poll(()=>gpuPixel(page)).not.toEqual(photo);
 });
 
+test("Satellite blends building footprints above terrain and restores them without imagery", async ({page}) => {
+  const imagery = await mockImagery(page);
+  const buildings = vectorLayer("buildings", [
+    {rings:[[[1792,1984],[2016,1984],[2016,2208],[1792,2208]]]},
+  ]);
+  await mockChartSources(page, () => buildings);
+  const land = Buffer.from(numeric(250));
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({contentType:"application/octet-stream", body:land}));
+  await open(page, 980, 700, [], []);
+  // In the Florida grid, the centre falls inside the footprint on the z14 vector tile.
+  await page.evaluate(() => { chartUnderTest.jumpTo({center:[-80.19,25.77], zoom:14}); });
+  await waitForChartTiles(page);
+  const building = [214,205,183,255], photo = [60,100,140,255];
+  expect(await gpuPixel(page)).toEqual(building);
+  await page.locator("#field-layers").click();
+  const toggle = page.getByRole("switch",{name:"Satellite"});
+  const slider = page.getByRole("slider",{name:"Satellite opacity"});
+  await toggle.check();
+  await expect(page.locator("#field-imagery-credits")).toHaveText(imagery.metadata.copyrightText);
+  await waitForChartTiles(page);
+  const half = await gpuPixel(page);
+  for (let i=0;i<3;i++) expect(Math.abs(half[i]-(building[i]+photo[i])/2)).toBeLessThanOrEqual(1);
+  await slider.press("End");
+  await expect.poll(()=>gpuPixel(page)).toEqual(photo);
+  await page.evaluate(() => { chartUnderTest.jumpTo({zoom:15}); });
+  await waitForChartTiles(page);
+  expect(await gpuPixel(page)).toEqual(photo);
+  await slider.press("Home");
+  await expect.poll(()=>gpuPixel(page)).toEqual(building);
+  await page.locator("#field-level-metres").fill("30");
+  await expect.poll(()=>gpuPixel(page)).not.toEqual(building);
+  await page.locator("#field-level-reset").click();
+  await expect.poll(()=>gpuPixel(page)).toEqual(building);
+  imagery.status = 429;
+  await slider.press("End");
+  await expect(toggle).not.toBeChecked();
+  await expect.poll(()=>gpuPixel(page)).toEqual(building);
+});
+
 test("Satellite cancels pending activation and removes imagery on sign-out", async ({page}) => {
   const imagery = await mockImagery(page);
   await open(page,960,700,[],[]);
