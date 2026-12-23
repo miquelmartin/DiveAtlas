@@ -362,6 +362,8 @@ function installBase(map, scheme) {
   osm("ocean", "ocean", "fill", water);
   const river = ["==", ["get", "kind"], "river"];
   osm("water_polygons", "water_polygons", "fill", water, { filter: ["!", river] });
+  // Footprints sit above terrain but below satellite imagery and its overlay ink.
+  osm("buildings", "buildings", "fill", { "fill-color": "#d6cdb7" }, { minzoom: 12 });
   // Wide rivers can be present several zooms before water_lines. Only
   // filter the visible ink; the elevation mask still uses all water.
   osm("rivers", "water_polygons", "fill", {
@@ -371,7 +373,6 @@ function installBase(map, scheme) {
     "line-color": ["case", river, "#237784", "#5499a2"],
     "line-width": ["case", river, 1.65, 1],
   }, { minzoom: 9 });
-  osm("buildings", "buildings", "fill", { "fill-color": "#d6cdb7" }, { minzoom: 12 });
   const major = [
     "in",
     ["get", "kind"],
@@ -460,7 +461,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
   });
   function updateDepthLayers() {
     if (!ready || lost) return;
-    if (oceanVisible && !map.getLayer(relative.id)) map.addLayer(relative, "osm-rivers");
+    if (oceanVisible && !map.getLayer(relative.id)) map.addLayer(relative, "osm-buildings");
     else if (!oceanVisible && map.getLayer(relative.id)) map.removeLayer(relative.id);
     updateStatus();
   }
