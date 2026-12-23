@@ -129,6 +129,8 @@ Field Atlas uses the public [World Imagery service](https://www.arcgis.com/home/
 
 After opt-in, the browser reads MapServer `copyrightText` for [interactive attribution](https://developers.arcgis.com/documentation/esri-and-data-attribution/interactive-maps/) before requesting visible tiles. **Settings → About → Map data** shows this notice while imagery is active. Opening About does not request imagery or metadata. No proxy, bulk download, offline storage or alternate endpoint. If attribution or imagery is unavailable, the chart remains usable.
 
+Camera zoom 22 corresponds to Esri level 23 (256 px tiles). Above level 12 the browser checks MapServer `tilemap` coverage in shared blocks, then requests the finest available tile for each visible area. Neighbouring tiles reuse the same parent image when magnified. Coverage and images are held in memory only while Satellite is active. The scale reports the served tile spacing at the centre, not the resolution of the original acquisition.
+
 ## Frontend API contract
 
 All API responses are `Cache-Control: no-store`; no CORS origins are enabled.

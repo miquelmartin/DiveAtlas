@@ -40,7 +40,7 @@ Wrecks, Ferry routes and regional Mountain names, if switched on, download publi
 
 The public map cache can reveal **broad areas previously viewed**, including areas fitted to mapped dives, to anyone with access to the browser profile. It is separate from the private library and stays on this device after sign-out and normal app updates. DiveAtlas does not sync it or include it in backups. Tiles are reused for up to 365 days from download, not 365 days from each visit. Least-recently-used entries may be removed sooner to stay within the 128 MiB budget, or the browser may evict or disable storage. **Settings → Library data & backups → Clear saved map tiles** clears this cache only. Already displayed maps can stay in memory until closed; browsing again can save new tiles.
 
-Field Atlas **Satellite** is optional and starts off. When enabled above 0% opacity, the browser requests metadata and visible tiles directly from Esri without credentials, referrers or dive records. These images are not saved for offline use. The switch and opacity are not saved across reloads.
+Field Atlas **Satellite** is optional and starts off. When enabled above 0% opacity, the browser requests metadata, tile availability for the viewed area and visible images directly from Esri without credentials, referrers or dive records. These images are not saved for offline use. The switch and opacity are not saved across reloads.
 
 Esri receives normal network information such as the visitor's IP address, and tile coordinates can reveal the geographic area being viewed. Esri's services are governed by the [Esri Products & Services Privacy Statement](https://www.esri.com/en-us/privacy/privacy-statements/privacy-statement).
 

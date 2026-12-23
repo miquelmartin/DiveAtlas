@@ -188,12 +188,18 @@ function addChartScale(map, viewportPending) {
   const grid = document.createElement("span");
   grid.className = "field-grid-spacing";
   grid.setAttribute("role", "note");
+  const pixels = document.createElement("span");
+  pixels.className = "field-imagery-spacing";
+  pixels.setAttribute("role", "note");
   const status = document.createElement("div");
   status.className = "field-tile-status";
   status.setAttribute("role", "status");
   // The label can receive a native tooltip without swallowing wheel, drag or
   // touch: map gestures bubble to the canvas container, unlike the controls pane.
-  row.append(scale.onAdd(map), grid, status);
+  const readings = document.createElement("div");
+  readings.className = "field-scale-readings";
+  readings.append(grid, pixels);
+  row.append(scale.onAdd(map), readings, status);
   map.getCanvasContainer().append(row);
   const message = document.getElementById("field-tile-loading-template").content.firstElementChild.cloneNode(true);
   let visible = false, lost = false, frame = 0, timer = 0;
@@ -241,7 +247,7 @@ function addChartScale(map, viewportPending) {
     scale.onRemove();
     row.remove();
   });
-  return { grid, updateLoading: update };
+  return { grid, pixels, updateLoading: update };
 }
 
 export function chartMap(container) {
@@ -250,7 +256,7 @@ export function chartMap(container) {
     center: [0, 18],
     zoom: 1,
     minZoom: 0,
-    maxZoom: 17,
+    maxZoom: 22,
     maxPitch: 0,
     attributionControl: false,
     dragRotate: false,
@@ -406,7 +412,7 @@ function installBase(map, scheme) {
 
 export function attachChart(map, status, { deferDetail = false, onInitialView } = {}) {
   let relativePending = false, relativeFailed = false;
-  const { grid, updateLoading } = addChartScale(map, () => relativePending);
+  const { grid, pixels, updateLoading } = addChartScale(map, () => relativePending);
   let failedWorld = false,
     lost = false,
     ready = false;
@@ -466,7 +472,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     updateStatus();
   }
   const osmScheme = `field-osm${++nextChart}`;
-  const imagery = fieldImagery(map, `field-imagery${nextChart}`, relative.inkLayer, updateStatus);
+  const imagery = fieldImagery(map, `field-imagery${nextChart}`, relative.inkLayer, pixels, updateStatus);
   addProtocol(osmScheme, async ({ url }, { signal }) => {
     const { hostname, pathname } = new URL(url), path = pathname.slice(1);
     if (hostname === "world") {
@@ -704,7 +710,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
           description += " Beyond mapped detail; the native centre cell is still available.";
         }
         if (!panning) {
-          grid.textContent = `Grid ≈${gridMetres.format(result.nativeSpacingM)}`;
+          grid.textContent = `Topo grid ≈${gridMetres.format(result.nativeSpacingM)}`;
           grid.title = description;
           grid.setAttribute("aria-description", `${metres} ${direction} ${result.datum} at centre. ${description}`);
         }

@@ -581,7 +581,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   const transect = Array.from({length: 640}, (_,x) => [x,120]);
   const withoutLines = await pixels(transect);
   await expect(sounding).toHaveText("≈−100 m");
-  await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Topo grid ≈460 m");
   await page.evaluate(() => {
     globalThis.contourText = [];
     const p = CanvasRenderingContext2D.prototype, stroke = p.strokeText;
@@ -644,7 +644,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
     await expect.poll(readings).not.toEqual([]);
     const labels = await readings();
     expect(labels.every(n => n % interval === 0)).toBe(true);
-    await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈10 m");
+    await expect(page.locator(".field-grid-spacing")).toHaveText("Topo grid ≈10 m");
     await expect(window).toHaveText("20 – 180 m");
   }
   await go([0, 0], 9);
@@ -1201,6 +1201,14 @@ async function mockImagery(page) {
       await state.hold;
       return route.fulfill({ json:state.metadata });
     }
+    if (request.url().includes("/tilemap/")) {
+      await state.holdCoverage;
+      const [z, top, left, width, height] = new URL(request.url()).pathname.split("/").slice(-5).map(Number);
+      const data = Array.from({length: width * height}, (_, i) =>
+        Number(state.available?.(z, left + i % width, top + Math.floor(i / width)) ?? true));
+      return route.fulfill({ json: { valid:true, location:{top, left, width, height}, data } });
+    }
+    if (state.tile) return state.tile(route, Buffer.from(tile, "base64"));
     return route.fulfill({ status:state.status, contentType:"image/png", body:Buffer.from(tile,"base64") });
   });
   return state;
@@ -1218,8 +1226,10 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   const toggle = page.getByRole("switch",{name:"Satellite"});
   const slider = page.getByRole("slider",{name:"Satellite opacity"});
   const credits = page.locator("#field-imagery-credits"), reading = page.locator("#field-sounding");
+  const pixels = page.locator(".field-imagery-spacing");
   await page.locator("#field-layers").click();
   await expect(toggle).not.toBeChecked();
+  await expect(pixels).toBeHidden();
   await expect(slider).toBeDisabled();
   await expect(reading).toHaveText("≈−2,960 m");
   const base = await gpuPixel(page), photo = [60,100,140,255];
@@ -1228,6 +1238,7 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   await expect(credits).toHaveText(imagery.metadata.copyrightText);
   await expect(credits).toBeHidden();
   await waitForChartTiles(page);
+  await expect(pixels).toHaveText("Satellite ≈150 m/px");
   const half = await gpuPixel(page);
   for (let i=0;i<3;i++) expect(Math.abs(half[i]-(base[i]+photo[i])/2)).toBeLessThanOrEqual(1);
   const count = imagery.requests.length;
@@ -1262,6 +1273,7 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   await page.locator("#field-contours").uncheck();
   expect(imagery.requests).toHaveLength(count);
   await slider.press("Home");
+  await expect(pixels).toBeHidden();
   await expect.poll(()=>gpuPixel(page)).toEqual(base);
   await expect(credits).toBeEmpty();
   await page.evaluate(()=>{chartUnderTest.jumpTo({zoom:10});});
@@ -1274,8 +1286,115 @@ test("Satellite blends chart pixels under overlays and measurements, and release
   await expect.poll(()=>gpuPixel(page)).toEqual(photo);
   await context.setOffline(true);
   await expect(credits).toBeEmpty();
+  await expect(pixels).toBeHidden();
   await expect.poll(()=>page.evaluate(()=>!!chartUnderTest.getSource("field-imagery"))).toBe(false);
   await expect.poll(()=>gpuPixel(page)).not.toEqual(photo);
+});
+
+test("Satellite at zoom 22 combines adjacent coverage, shares a correctly cropped parent and follows the centre", async ({page}) => {
+  const imagery = await mockImagery(page);
+  const split = 2 ** 22 + 16;
+  // One z18 tile straddles the coverage boundary. A stale Tilemap entry
+  // advertises the last missing column as available.
+  imagery.available = (z, x) => z === 18 || (z === 23 && x >= split - 1);
+  const parent = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = "lime";
+    ctx.fillRect(0, 128, 128, 128);
+    return canvas.toDataURL().split(",")[1];
+  }), "base64");
+  imagery.tile = (route, tile) => {
+    const [z,,x] = new URL(route.request().url()).pathname.split("/").slice(-3).map(Number);
+    if (z === 23 && x === split - 1) return route.fulfill({status:404});
+    return route.fulfill({contentType:"image/png", body:z === 18 ? parent : tile});
+  };
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({body:Buffer.from(numeric(-500))}));
+  await open(page, 1080, 740, [], []);
+  const step = 360 / 2 ** 23;
+  await page.evaluate(center => {
+    chartUnderTest.jumpTo({center, zoom:21});
+  }, [15.5 * step, -15.5 * step]);
+  await page.locator("#field-plus").click();
+  await expect(page.locator("#field-plus")).toBeDisabled();
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Topo grid ≈460 m");
+  expect(imagery.requests).toHaveLength(0);
+  await page.locator("#field-layers").click();
+  const toggle = page.locator("#field-imagery"), pixels = page.locator(".field-imagery-spacing");
+  await toggle.check();
+  await page.locator("#field-opacity").press("End");
+  await expect(pixels).toHaveText("Satellite ≈0.6 m/px x32");
+  await expect(pixels).toHaveAccessibleDescription(/level 18.*Magnified x32.*≈0.0187 m per CSS pixel.*not sensor resolution or positional accuracy/);
+  await expect(pixels).toHaveCSS("color", "rgb(161, 42, 27)");
+  await expect(page.locator(".field-grid-spacing")).toHaveCSS("color", "rgb(25, 63, 59)");
+  await page.waitForFunction(() => chartUnderTest.loaded());
+  expect(await gpuPixel(page)).toEqual([255,0,0,255]);
+  const urls = imagery.requests.map(r => r.url);
+  expect(urls.filter(url => url.includes("/tilemap/"))).toHaveLength(6);
+  expect(urls.filter(url => url.includes("/tile/18/"))).toHaveLength(1);
+  expect(urls.filter(url => /\/tile\/(19|20|21|22)\//.test(url))).toHaveLength(0);
+  await page.evaluate(() => { chartUnderTest.panBy([0,256],{duration:0}); });
+  await expect.poll(() => gpuPixel(page)).toEqual([0,255,0,255]);
+  await page.evaluate(() => { chartUnderTest.panBy([256,0],{duration:0}); });
+  await expect(pixels).toHaveText("Satellite ≈0.019 m/px");
+  await expect(pixels).toHaveCSS("color", "rgb(25, 63, 59)");
+  await expect.poll(() => gpuPixel(page)).toEqual([60,100,140,255]);
+  await page.evaluate(() => { chartUnderTest.jumpTo({zoom:21.75}); });
+  await expect(pixels).toHaveText("Satellite ≈0.019 m/px");
+  await expect(pixels).toHaveAccessibleDescription(/level 23.*≈0.0222 m per CSS pixel/);
+  await expect(page.locator("#field-plus")).toBeEnabled();
+  await toggle.uncheck();
+  await expect(pixels).toBeHidden();
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Topo grid ≈460 m");
+});
+
+test("Satellite at Dibba Rock keeps imagery and CSS pixel scales clear of mobile Layers", async ({page}) => {
+  const imagery = await mockImagery(page);
+  imagery.available = z => z <= 18;
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({body:Buffer.from(numeric(-9))}));
+  await open(page, 320, 690, [], []);
+  await page.evaluate(() => {
+    chartUnderTest.setPixelRatio(2);
+    chartUnderTest.jumpTo({center:[56.35024,25.60343],zoom:23});
+  });
+  expect(await page.evaluate(() => chartUnderTest.getZoom())).toBe(22);
+  await page.locator("#field-layers").click();
+  const hold = Promise.withResolvers();
+  imagery.holdCoverage = hold.promise;
+  const pixels = page.locator(".field-imagery-spacing");
+  try {
+    await page.locator("#field-imagery").check();
+    await expect(pixels).toHaveText("Satellite …");
+    await expect(pixels).toHaveCSS("color", "rgb(25, 63, 59)");
+  } finally { hold.resolve(); }
+  await expect(pixels).toHaveText("Satellite ≈0.54 m/px x32");
+  await expect(pixels).toHaveAccessibleDescription(/≈0.0168 m per CSS pixel/);
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Topo grid ≈460 m");
+  await expect(pixels).toBeInViewport({ratio:1});
+  for (const open of [true, false]) {
+    if (!open) await page.locator("#field-layers").click();
+    await expect.poll(() => page.evaluate(() =>
+      document.querySelector(".field-layers").getBoundingClientRect().top -
+      document.querySelector(".field-scale-row").getBoundingClientRect().bottom)).toBeGreaterThan(0);
+  }
+  expect(imagery.requests.some(r => /\/tile\/(19|2\d)\//.test(r.url))).toBe(false);
+  await page.evaluate(() => { chartUnderTest.jumpTo({zoom:19}); });
+  await expect(pixels).toHaveText("Satellite ≈0.54 m/px x4");
+  await page.evaluate(() => { chartUnderTest.jumpTo({zoom:17.25}); });
+  await expect(pixels).toHaveText("Satellite ≈0.54 m/px");
+  await expect(pixels).toHaveCSS("color", "rgb(25, 63, 59)");
+  await page.evaluate(() => { chartUnderTest.jumpTo({center:[56.35024,60],zoom:22}); });
+  await expect(pixels).toHaveText("Satellite ≈0.3 m/px x32");
+  await expect(pixels).toHaveAccessibleDescription(/≈0.00933 m per CSS pixel/);
+  imagery.status = 429;
+  await page.evaluate(() => { chartUnderTest.jumpTo({center:[56.35024,45]}); });
+  await expect(page.locator("#field-chart-warning")).toContainText("Satellite unavailable");
+  await expect(pixels).toBeHidden();
 });
 
 test("Satellite blends building footprints above terrain and restores them without imagery", async ({page}) => {
@@ -2598,13 +2717,13 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     chartUnderTest.jumpTo({ center, zoom });
   }, [center, zoom]);
   try {
-    await expect(grid).toHaveText("Grid ≈460 m");
+    await expect(grid).toHaveText("Topo grid ≈460 m");
     await expect(grid).toHaveAccessibleDescription(/ETOPO.*15″.*north–south.*more coarsely/);
     await jump(page, 13);
     await expect(grid).toHaveAccessibleDescription(/ETOPO.*Beyond mapped detail/);
     await expect(sounding).toHaveText("≈−29 m · coarse");
     await go(11.6);
-    await expect(grid).toHaveText("Grid ≈10 m");
+    await expect(grid).toHaveText("Topo grid ≈10 m");
     await expect(grid).toHaveAccessibleDescription(/Monterey DEM.*⅓″/);
     await expect(sounding).toHaveText("−<1 m");
     await expect(page.locator("#field-chart-status")).toContainText("<1 m below MHW");
@@ -2620,7 +2739,7 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
     await page.waitForFunction(() => !chartUnderTest.isMoving() && chartUnderTest.getZoom() > 11.6);
   } finally { release(); }
   await go(13);
-  await expect(grid).toHaveText("Grid ≈31 m");
+  await expect(grid).toHaveText("Topo grid ≈31 m");
   await expect(grid).toHaveAccessibleDescription(/Southern California v2.*1″/);
   await expect(sounding).toHaveText("≈−29 m");
   for (const width of [320, 960]) {
@@ -2659,7 +2778,7 @@ test("centre grid and sounding share the valid sample, including a fine-grid hol
   await expect(sounding).toBeHidden();
   await expect(sounding).toBeEmpty();
   await go(13);
-  await expect(grid).toHaveText("Grid ≈31 m");
+  await expect(grid).toHaveText("Topo grid ≈31 m");
   await go(7);
   await expect(page.locator("#field-chart-status")).toHaveText("No matching grid value at centre");
   await expect(grid).toBeHidden();
@@ -2716,7 +2835,7 @@ test("a held pan updates the signed crosshair across depths and onto land before
   } finally { await page.mouse.up(); }
   await expect(sounding).toHaveText("≈−23 m");
   await expect(status).toContainText("23 m below EGM2008 at centre");
-  await expect(page.locator(".field-grid-spacing")).toHaveText("Grid ≈460 m");
+  await expect(page.locator(".field-grid-spacing")).toHaveText("Topo grid ≈460 m");
   expect(exports.filter(u => u === url)).toHaveLength(1);
 });
 
@@ -3639,7 +3758,7 @@ test.describe("touch summary", () => {
   });
 
   test("tapping coincident sites selects all represented dives without a chooser or toggle", async ({ page }) => {
-    await open(page, 375, 740, [["Wall", -122, 36.6], ["Reef", -122, 36.6], ["Arch", -121.9996, 36.6]], [0, 0, 1, 2]);
+    await open(page, 375, 740, [["Wall", -122, 36.6], ["Reef", -122, 36.6], ["Arch", -121.9999875, 36.6]], [0, 0, 1, 2]);
     await expect(page.getByRole("button", { name: "3 sites, 4 dives", exact: true })).toBeVisible();
     await page.evaluate(() => chartUnderTest.jumpTo({ zoom: chartUnderTest.getMaxZoom() }));
     await expect(page.getByRole("button", { name: "Arch, 1 dive", exact: true })).toBeInViewport();

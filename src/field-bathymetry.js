@@ -107,7 +107,7 @@ export function tileAt(lng, lat, z) {
     y = Math.min(n - 1, Math.floor(fy));
   return { z, x, y, u: fx - x, v: Math.min(1 - Number.EPSILON, fy - y) };
 }
-function parentTile(t, cap) {
+export function parentTile(t, cap) {
   const z = Math.min(t.z, cap),
     scale = 2 ** (t.z - z);
   return {
