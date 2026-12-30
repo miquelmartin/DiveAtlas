@@ -12,6 +12,7 @@ const mimeTypes = {
   ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".png": "image/png",
+  ".gz": "application/gzip",
   ".svg": "image/svg+xml",
   ".uddf": "application/xml; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",

@@ -442,6 +442,45 @@
   pointer-events: none;
 }
 .field-screen .field-lower-tools #field-chart-warning { position: static; }
+#field-sst-key {
+  width: 180px;
+  margin-left: auto;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 7px 10px;
+  box-shadow: 0 3px 12px #0f352c26;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#field-sst-key > div { display: flex; justify-content: space-between; }
+#field-sst-value { color: var(--field-accent); font-weight: 700; }
+#field-sst-ramp { height: 8px; border-radius: 2px; margin: 5px 0 1px; }
+#field-sst-key > div:nth-last-child(-n+2) {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+#field-sst-hint { display: block; font-size: 11px; color: var(--muted); }
+#field-sst-panel { width: 100%; }
+#field-sst-modes { display: flex; margin: 3px 0; border: 1px solid var(--rule); border-radius: 4px; }
+#field-sst-modes button { flex: 1; min-height: 32px; padding: 0 6px; border: 0; font-size: 12px; }
+#field-sst-modes [aria-pressed=true] { color: white; background: var(--field-accent); }
+.field-sst-row { display: grid; grid-template-columns: 42px 1fr; align-items: center; font-size: 12px; }
+#field-sst-history .field-band { margin: 0 12px; height: 32px; }
+#field-sst-history .field-band::before { background: var(--field-accent); height: 4px; top: calc(50% - 2px); }
+#field-sst-history .field-band input { pointer-events: auto; cursor: ew-resize; }
+@media (min-width: 871px) {
+  #field-sea-options { display: grid; grid-template-columns: auto 250px; column-gap: 20px; align-items: start; }
+  #field-sst-panel { grid-area: 1 / 2 / 3; padding-left: 16px; border-left: 1px solid var(--rule); }
+}
+@media (max-width: 360px) {
+  #field-sst-key { width: 158px; padding: 5px 6px; font-size: 11px; }
+}
+@media (max-width: 540px) {
+  #field-sst-key { position: fixed; left: 12px; top: 113px; }
+  #field-stage:has(#field-notice:not([hidden])) #field-sst-key { top: 176px; }
+}
 .field-layers {
   --bar: 44px;
   --shadow: 0 6px 24px #0f352c33;

@@ -10,6 +10,7 @@ import { Pbf } from "../vendor/field-vector.js";
 import { createBathymetryProvider } from "./field-bathymetry.js";
 import { viewportDepthLayer } from "./field-depth-layer.js";
 import { fieldImagery } from "./field-imagery.js";
+import { fieldSST } from "./field-sst.js";
 import { depthBand } from "./field-depth-band.js";
 import { wreckDiveLayer } from "./field-wreck-dives.js";
 import { geologyLayers } from "./field-geology.js";
@@ -429,7 +430,10 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     readoutAt = "";
   const ocean = createBathymetryProvider({ addProtocol, removeProtocol });
   const band = depthBand(() => map.triggerRepaint(), changedMode => {
-    if (changedMode) updateBasemap();
+    if (changedMode) {
+      updateBasemap();
+      sst.update();
+    }
     updateStatus();
     map.triggerRepaint();
   });
@@ -472,7 +476,21 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     updateStatus();
   }
   const osmScheme = `field-osm${++nextChart}`;
-  const imagery = fieldImagery(map, `field-imagery${nextChart}`, relative.inkLayer, pixels, updateStatus);
+  // Both rasters sit below the same contour and relief pass, in either activation order.
+  const rasters = {
+    add(layer) {
+      const ink = relative.inkLayer;
+      if (!map.getLayer(ink.id)) map.addLayer(ink, "osm-rivers");
+      map.addLayer(layer, map.getLayer("field-sst") ? "field-sst" : ink.id);
+    },
+    remove(id) {
+      map.removeLayer(id);
+      map.removeSource(id);
+      if (!map.getLayer("field-imagery") && !map.getLayer("field-sst")) map.removeLayer(relative.inkLayer.id);
+    },
+  };
+  const imagery = fieldImagery(map, `field-imagery${nextChart}`, rasters, pixels, updateStatus);
+  const sst = fieldSST(map, `field-sst${nextChart}`, rasters, ocean, band, updateStatus);
   addProtocol(osmScheme, async ({ url }, { signal }) => {
     const { hostname, pathname } = new URL(url), path = pathname.slice(1);
     if (hostname === "world") {
@@ -599,6 +617,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (band.level) warnings.push(`Simulated sea level ${band.level > 0 ? "+" : "−"}${Math.abs(band.level).toLocaleString()} m`);
     if (band.level && imagery.active) warnings.push("Photos show present-day geography");
     if (imagery.message) warnings.push(imagery.message);
+    if (sst.message) warnings.push(sst.message);
     if (lost)
       warnings.push(
         "WebGL chart interrupted · Find and Settings still available",
@@ -630,7 +649,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if (status.textContent !== details) status.textContent = details;
     const label = centreLabel ? `${band.level ? "Actual: " : ""}${lastSample ? "Last: " : ""}${centreLabel}` : panning ? "—" : "";
     if (sounding.textContent !== label) sounding.textContent = label;
-    reticle.hidden = lost || !oceanVisible || (!panning && !centreLabel);
+    reticle.hidden = lost || !oceanVisible || (!panning && !centreLabel && !sst.active);
   }
   const roads = document.getElementById("field-roads"), rivers = document.getElementById("field-rivers");
   const overlays = new Map([["osm-roads", roads], ["osm-rivers", rivers], ["osm-streams", rivers],
@@ -754,7 +773,7 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     if ((event.sourceId === "osm" || event.sourceId === "regional-coast") && tile) {
       detailFailures.set(`${event.sourceId}/${tile.z}/${tile.x}/${tile.y}`, { source: event.sourceId, tile });
       if (detailFailures.size > 96) detailFailures.delete(detailFailures.keys().next().value);
-    } else if (event.sourceId === "field-imagery") return;
+    } else if (event.sourceId === "field-imagery" || event.sourceId === "field-sst") return;
     else if (event.sourceId === "world") failedWorld = true;
     else if (event.sourceId === "landmarks") landmarksFailed = true;
     else console.warn("Field chart:", event.error?.message);
