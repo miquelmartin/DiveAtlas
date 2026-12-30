@@ -3,6 +3,7 @@ export const WRECK_EDITION = "v13-20261215";
 export const FERRY_EDITION = "v1-20261219";
 export const MOUNTAIN_EDITION = "v1-20261219";
 export const GEOLOGY_EDITION = "v1-20261221";
+export const SST_EDITION = "v1-20261230";
 export const DB_NAME = "diveatlas";
 export const DB_VERSION = 6;
 export const DIVE_IMPORT_VERSION = 4;

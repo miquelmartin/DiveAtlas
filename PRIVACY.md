@@ -32,6 +32,8 @@ Field Atlas includes a world land overview and reads visited tiles from this dev
 
 Land elevation and the centre reading can request inland NOAA tiles across the view. Highest & lowest selects points on the device without sending their coordinates.
 
+**Sea surface temperature** is optional and starts off. **Latest** requests a world overview and dated image tiles for the view and map centre from [NASA GIBS](https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api). NASA receives normal network information such as your IP address and the tile areas, not the exact crosshair position, credentials, referrer, dive data or measurements. **Monthly** and **Daily** request public global NOAA grids for the selected month from DiveAtlas, not the location or day. The browser reads the temperature locally. NASA imagery is not saved for offline use.
+
 Tectonic plates and Volcanoes each load a worldwide public file from DiveAtlas only when enabled. **Earthquakes** contacts the [USGS Earthquake Catalog](https://earthquake.usgs.gov/fdsnws/event/1/) only when enabled. USGS receives your IP address and an outward-rounded map area (tenths of a degree or whole degrees), not a precise point, your chosen colour years or your manual magnitude. Requests omit credentials and referrers and include no dive, account or library data. All three layers use the public map cache. Opening a source link visits the publisher’s website.
 
 Undersea landmarks, if switched on, loads the same worldwide public Gazetteer label file from DiveAtlas for every map view. The browser does not contact the Gazetteer or send it any location, account or logbook information.

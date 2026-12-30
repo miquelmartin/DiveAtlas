@@ -78,7 +78,7 @@ function imageryTiles(request, served) {
   };
 }
 
-export function fieldImagery(map, scheme, inkLayer, pixels, changed) {
+export function fieldImagery(map, scheme, rasters, pixels, changed) {
   const toggle = by("imagery"), slider = by("opacity");
   const credits = by("imagery-credits"), value = by("opacity-value");
   const listeners = new AbortController();
@@ -120,9 +120,7 @@ export function fieldImagery(map, scheme, inkLayer, pixels, changed) {
     activation?.abort();
     activation = null;
     if (installed) {
-      map.removeLayer(inkLayer.id);
-      map.removeLayer(id);
-      map.removeSource(id);
+      rasters.remove(id);
       removeProtocol(scheme);
       installed = false;
     }
@@ -172,14 +170,13 @@ export function fieldImagery(map, scheme, inkLayer, pixels, changed) {
         type: "raster", tileSize, maxzoom: maxLevel,
         tiles: [`${scheme}://world/tile/{z}/{y}/{x}`],
       });
-      map.addLayer({
+      rasters.add({
         id, source: id, type: "raster",
         paint: {
           "raster-opacity": slider.valueAsNumber / 100,
           "raster-opacity-transition": { duration: 0 }, "raster-fade-duration": 0,
         },
-      }, "osm-rivers");
-      map.addLayer(inkLayer, "osm-rivers");
+      });
       installed = true;
       updateScale();
       message = "";

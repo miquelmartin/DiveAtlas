@@ -10,6 +10,7 @@ const types = {
   ".webmanifest": "application/manifest+json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".gz": "application/gzip",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".ico": "image/x-icon",
@@ -19,7 +20,7 @@ const types = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-export const isVersionedChart = path => /^\/chart\/(?:wreck-dives|ferry-routes|mountain-names|geology)\/v\d+-\d{8}\//.test(path);
+export const isVersionedChart = path => /^\/chart\/(?:wreck-dives|ferry-routes|mountain-names|geology|sst)\/v\d+-\d{8}\//.test(path);
 
 export async function serveStatic(request, root) {
   const headers = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin" };

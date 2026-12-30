@@ -798,6 +798,7 @@ export function createBathymetryProvider(maplibregl, disk = publicChartCache) {
   return {
     vectorTile,
     footprintFor: async (t, signal) => oceanFootprint(await maskFor(t, signal), t),
+    marineFootprintFor: async (t, signal) => oceanFootprint(marineMask(await maskFor(t, signal), t), t),
     depthTile: (tile, signal, includeInland) => renderTile(tile, signal, true, includeInland),
     sources: {
       [id]: {
