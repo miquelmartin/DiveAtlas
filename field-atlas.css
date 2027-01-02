@@ -572,13 +572,6 @@
   border-radius: 5px;
   color: var(--field-accent);
 }
-.field-palette {
-  width: 34px;
-  height: 14px;
-  background:
-    linear-gradient(90deg,#a4b77f,#e0c685,#a27b69,#ece0cf) top / 100% 5px no-repeat,
-    linear-gradient(90deg,#c6ded0,#65a3a6,#10283e) bottom / 100% 5px no-repeat;
-}
 .field-screen #field-layers[aria-expanded="true"] {
   color: white;
   background: var(--field-accent);
@@ -1574,7 +1567,6 @@
 }
 @media (max-width: 1100px) {
   .field-direct label, .field-groups button { padding: 0 9px; gap: 6px; }
-  .field-palette { width: 24px; }
 }
 @media (max-width: 980px) {
   .field-layers #field-layer-tray {
@@ -1632,7 +1624,7 @@
 }
 @media (max-width: 490px) {
   .field-groups button { padding: 0 3px; gap: 4px; }
-  .field-groups .field-palette, .field-groups svg { display: none; }
+  .field-groups svg { display: none; }
   .field-direct label { white-space: normal; gap: 5px; font-size: 12px; line-height: 1.2; }
   #field-layer-tray label { font-size: 12px; gap: 5px; }
   #field-layer-tray .field-scale { grid-template-columns: minmax(0, 1fr) 104px; }
