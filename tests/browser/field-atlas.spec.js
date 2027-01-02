@@ -1345,7 +1345,8 @@ test("Sea surface temperature history compares and zooms all years from one cach
     await slow.promise;
     const grid = Int16Array.from({length:weeksThrough(Date.parse("2026-12-31"))}, (_,i) => {
       const d = new Date(firstMonday+i*week);
-      if (d.getUTCMonth() === 11 && d.getUTCDate() >= 26 || d.getUTCMonth() === 0) return -9999;
+      if (d.getUTCMonth() === 11 && d.getUTCDate() >= 26 || d.getUTCMonth() === 0 ||
+          d.toISOString().startsWith("2000-07-03")) return -9999;
       return d.getUTCMonth() === 6 ? 1000 + d.getUTCFullYear()%10 : 2400;
     });
     await route.fulfill({body:Buffer.from(grid.buffer),headers:{"X-SST-Expires":"2000000000000",
@@ -1371,7 +1372,20 @@ test("Sea surface temperature history compares and zooms all years from one cach
   slow.resolve();
   await expect(q("temperature")).toHaveText("10.06 °C");
   await expect(q("date")).toHaveText("13–19 Jul · 2026");
-  await expect(q("chart")).toContainText("13–19 Jul");
+  await expect(q("tip")).toHaveText("13–19 Jul");
+  await expect(q("map")).toHaveAccessibleName(/NOAA grid cell at 39.125° latitude, 2.625° longitude/);
+  await expect(q("map")).not.toHaveAccessibleName(/unavailable/);
+  await expect(q("fade")).toHaveValue("80");
+  const oldest = q("chart").locator('[data-year="1981"]');
+  const faded = await oldest.getAttribute("stroke");
+  await q("current").click();
+  await expect(oldest).toHaveAttribute("opacity","0.2");
+  expect(await oldest.getAttribute("stroke")).not.toEqual(faded);
+  await q("fade").press("ArrowRight");
+  await expect(q("amount")).toHaveText("1%");
+  await q("strong").click();
+  await expect(oldest).toHaveAttribute("stroke",faded);
+  await expect(q("across")).toHaveAccessibleName("Compare 13–19 Jul across years");
   await expect(q("chart")).toContainText("Mar");
   await expect(q("chart")).not.toContainText("W29");
   await expect(q("status")).toHaveText("46/46 years loaded · 1 missing this week");
@@ -1382,6 +1396,24 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(q("chart")).not.toContainText("24");
   await expect(q("chart")).toContainText("10.1");
   await expect(q("window")).toHaveText("6 Jul – 2 Aug");
+  await q("across").click();
+  await expect(q("fading")).toBeHidden();
+  await expect(q("window")).toHaveText("1981–2026");
+  await expect(q("chart").locator("[data-year]")).toHaveCount(0);
+  await expect(q("chart").locator("[data-week='29']")).toHaveCount(1);
+  await q("chart").press("ArrowLeft");
+  await expect(q("date")).toHaveText("14–20 Jul · 2025");
+  await expect(q("temperature")).toHaveText("10.05 °C");
+  await q("in").click();
+  await expect(q("window")).toHaveText("2003–2026");
+  await q("reset").click();
+  await q("chart").click({position:{x:33,y:105}});
+  await expect(q("tip")).toHaveText("1981");
+  await expect(q("temperature")).toHaveText("No data");
+  await q("chart").press("End");
+  await q("across").click();
+  await expect(q("window")).toHaveText("6 Jul – 2 Aug");
+  await expect(q("range")).toHaveText("13–19 Jul");
   await q("chart").click({position:{x:33,y:100}});
   await expect(q("range")).toHaveText("6–12 Jul");
   await q("chart").press("ArrowRight");
@@ -1416,6 +1448,18 @@ test("Sea surface temperature history compares and zooms all years from one cach
   expect(await q("chart").innerHTML()).not.toMatch(/NaN|Infinity/);
   await q("week").press("End");
   await expect(q("range")).toHaveText("30 Dec–5 Jan");
+  await q("across").click();
+  await q("year").selectOption("2026");
+  await q("week").fill("52");
+  await expect(q("date")).toContainText("Preliminary");
+  await q("week").fill("28");
+  await q("year").selectOption("2000");
+  await expect(q("temperature")).toHaveText("No data");
+  const line = await q("chart").locator("[data-week='28']").getAttribute("d");
+  expect(line.match(/M/g)).toHaveLength(2);
+  await q("across").click();
+  await expect(q("year")).toHaveValue("2000");
+  await expect(q("range")).toHaveText("3–9 Jul");
   expect(await page.locator("#field-history").evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   expect(paths).toEqual(Array(2).fill("/api/sst/v3/history/10/516"));
   await page.keyboard.press("Escape");
@@ -1425,6 +1469,32 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await page.locator("#field-sst-history").click();
   await expect(q("status")).toContainText("46/46 years loaded");
   expect(paths).toHaveLength(2);
+});
+
+test("History locator wraps at the date line and never paints a failed coast as land", async ({page}) => {
+  await mockChartSources(page);
+  await open(page,390,844,[],[]);
+  const result = await page.evaluate(async () => {
+    const {drawLocator} = await import("/src/field-sst-locator.js");
+    const canvas = document.getElementById("field-history-map");
+    const ctx = canvas.getContext("2d"), tiles = [];
+    const signal = new AbortController().signal;
+    const ocean = {marineFootprintFor: async tile => {
+      tiles.push(tile);
+      return tile.x === 0;
+    }};
+    const pixel = x => [...ctx.getImageData(x,60,1,1).data];
+    await drawLocator(canvas,ocean,179.875,-.125,signal);
+    const west = pixel(30), east = pixel(290);
+    await drawLocator(canvas,{marineFootprintFor:async () => { throw Error("Unavailable"); }},179.875,-.125,signal);
+    return {tiles,west,east,unavailable:pixel(30),description:canvas.getAttribute("aria-label")};
+  });
+  expect(result.tiles).toHaveLength(4);
+  expect(new Set(result.tiles.map(t => t.x))).toEqual(new Set([127,0]));
+  expect(result.west).not.toEqual(result.east);
+  expect(result.unavailable).not.toEqual(result.west);
+  expect(result.unavailable).not.toEqual(result.east);
+  expect(result.description).toContain("Coast unavailable");
 });
 
 test("leaving a history cell cancels the single archive request", async ({page}) => {

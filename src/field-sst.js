@@ -12,7 +12,7 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
   const year = by("-year"), typical = by("-typical");
   const listeners = new AbortController(), options = { signal: listeners.signal };
   const surface = surfaceTiles();
-  const history = temperatureHistory(listeners.signal);
+  const history = temperatureHistory(listeners.signal, ocean);
   let historyCell;
   by("-history").addEventListener("click", () => {
     const { lng, lat } = map.getCenter();

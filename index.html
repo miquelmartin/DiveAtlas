@@ -314,9 +314,10 @@
       </section>
     </main>
     <dialog id="field-history" class="field-dialog" aria-labelledby="field-history-heading">
-      <header><div><h2 id="field-history-heading">Surface temperature history</h2>
+      <header><h2 id="field-history-heading">Surface temperature history</h2>
         <small id="field-history-location"></small>
-        <small id="field-history-area"></small></div>
+        <small id="field-history-area"></small>
+        <canvas id="field-history-map" width="328" height="196" role="img" aria-label="NOAA cell locator"></canvas>
         <button type="button" id="field-history-close" aria-label="Close history">×</button>
       </header>
       <div class="field-between field-history-summary">
@@ -327,8 +328,20 @@
           <button type="button" id="field-history-next" aria-label="Next year">+</button>
         </div>
       </div>
-      <div class="field-between field-history-key"><span>Older</span><i></i><span>Newer</span><b id="field-history-selected"></b></div>
-      <svg id="field-history-chart" role="slider" tabindex="0" aria-label="Week of year, up and down change year" aria-valuemin="1"></svg>
+      <div class="field-between field-history-key">
+        <span id="field-history-tint">Older <i></i> Newer</span><strong id="field-history-fixed" hidden></strong>
+        <b id="field-history-selected"></b>
+      </div>
+      <div class="field-history-plot">
+        <svg id="field-history-chart" role="slider" tabindex="0" aria-describedby="field-history-help"></svg>
+        <div id="field-history-marker">
+          <span id="field-history-tip"></span>
+          <button type="button" id="field-history-across" aria-label="Compare this week across years">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3v17h18M6 15l5-6 4 3 6-8"/></svg>
+            <span hidden>All weeks</span>
+          </button>
+        </div>
+      </div>
       <div class="field-between field-history-zoom">
         <span id="field-history-window"></span>
         <div class="field-history-step">
@@ -339,12 +352,22 @@
       </div>
       <label class="field-between" for="field-history-week">Dates<input id="field-history-week" type="range" min="1" step="1"><output id="field-history-range"></output></label>
       <div id="field-history-comparison"></div>
+      <div id="field-history-fading">
+        <label for="field-history-fade">Fade older years</label>
+        <div class="field-history-step" role="group" aria-label="Fade presets">
+          <button type="button" id="field-history-current">Current</button>
+          <button type="button" id="field-history-strong">Stronger</button>
+        </div>
+        <input id="field-history-fade" type="range" min="0" max="100" value="80">
+        <output id="field-history-amount" for="field-history-fade"></output>
+      </div>
       <progress id="field-history-progress" aria-label="History years loaded"></progress>
       <div class="field-between"><small id="field-history-status" role="status"></small>
         <button type="button" id="field-history-retry" hidden>Retry</button>
       </div>
-      <p>Drag to compare a week across years. Use ← → for dates and ↑ ↓ to highlight a year. Zoom adjusts the °C scale to the dates in view.</p>
-      <small>NOAA OISST v2.1 · Monday–Sunday means since September 1981. Dates shown are for the highlighted year. <span id="field-history-source"></span></small>
+      <p id="field-history-help"></p>
+      <small>NOAA OISST v2.1 · Monday–Sunday means since September 1981. <span id="field-history-source"></span>
+        Coastline © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> via VersaTiles.</small>
     </dialog>
     <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
       <section class="account-panel" aria-label="Microsoft account and cloud library">
