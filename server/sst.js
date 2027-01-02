@@ -5,7 +5,7 @@ import { day, firstAnalysis, isoDate, weekCalendar } from "../src/field-sst-cale
 import { HttpError } from "./library.js";
 
 const hour = 3600000;
-const unavailable = () => new HttpError(503, "sst_unavailable", "Temperature unavailable. Try again later.");
+const unavailable = (code = "sst_unavailable") => new HttpError(503, code, "Temperature unavailable. Try again later.");
 const invalid = () => new HttpError(400, "invalid_sst", "Choose an available week or chart cell.");
 
 function buildWeek(start, normals) {
@@ -21,31 +21,67 @@ function buildWeek(start, normals) {
   });
 }
 
-// A point query never requests map tiles or runs a global week build. The
-// final-only ERDDAP record can have gaps, so join by date, not row number.
-export async function pointYear(year, x, y, request = fetch) {
-  const calendar = weekCalendar(year);
-  const first = +calendar.range(1).start, last = +calendar.range(calendar.count).end;
-  // In early January the first day may be newer than the last final analysis.
-  // Include a short lead-in so ERDDAP can still return a valid (gapped) year.
-  const from = Math.max(Math.min(first, Math.floor(Date.now() / day) * day - 60 * day), firstAnalysis);
-  const stop = last > Date.now() - 60 * day ? "last" : `(${isoDate(last)}T12:00:00Z)`;
-  const query = `sst[(${isoDate(from)}T12:00:00Z):1:${stop}][0][${y}][${x}]`;
+// ERDDAP accepts UTC epoch seconds in parentheses. Use coordinates, not row
+// indices: gaps in the final NOAA record must not shift subsequent weeks.
+async function pointRange(request, signal, x, y, from, last) {
+  const noon = time => `(${(time + day / 2) / 1000})`;
+  const range = last === null ? `(${isoDate(from)}T12:00:00Z):1:last` : `${noon(from)}:1:${noon(last)}`;
+  const query = `sst[${range}][0][${y}][${x}]`;
   const url = "https://upwell.pfeg.noaa.gov/erddap/griddap/oisst_rclone.csv?" + encodeURIComponent(query);
-  // Annual cell subsets can take over 90 s. Stay below Azure's 230 s HTTP limit.
-  const response = await request(url, { signal: AbortSignal.timeout(165000), redirect: "error" });
-  if (!response.ok) throw unavailable();
-  const csv = await response.text();
+  let csv;
+  try {
+    const response = await request(url, { signal, redirect: "manual" });
+    if (!response.ok) {
+      const code = response.headers.has("Retry-After") ? "sst_noaa_backoff" : `sst_noaa_http_${response.status}`;
+      await response.body?.cancel();
+      throw unavailable(code);
+    }
+    csv = await response.text();
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    if (signal.aborted) throw unavailable("sst_noaa_timeout");
+    if (error instanceof TypeError) throw unavailable("sst_noaa_network");
+    throw error;
+  }
   const rows = csv.trim().split(/\r?\n/);
-  if (rows[0] !== "time,depth,latitude,longitude,sst" || rows.length < 3 || rows.length > 450) throw unavailable();
+  if (rows[0] !== "time,depth,latitude,longitude,sst" || rows.length < 3 || rows.length > 450)
+    throw unavailable("sst_noaa_format");
   const values = new Map();
   for (const row of rows.slice(2)) {
     const [date, depth, lat, lon, t] = row.split(",");
     const time = Date.parse(date) - day / 2;
-    if (!Number.isInteger(time / day) || +depth !== 0 || +lat !== y / 4 - 89.875 || +lon !== x / 4 + 0.125)
-      throw unavailable();
-    if (t && +t >= -3 && +t <= 45) values.set(time, Math.round(+t * 100));
+    if (!Number.isInteger(time / day) || time < from || (last !== null && time > last) ||
+        +depth !== 0 || +lat !== y / 4 - 89.875 || +lon !== x / 4 + 0.125)
+      throw unavailable("sst_noaa_grid");
+    if (t === "NaN") continue;
+    if (!t || !(+t >= -3 && +t <= 45)) throw unavailable("sst_noaa_format");
+    values.set(time, Math.round(+t * 100));
   }
+  return { values, transferred: Buffer.byteLength(csv) };
+}
+
+export async function pointYear(year, x, y, request = fetch) {
+  const calendar = weekCalendar(year);
+  const first = +calendar.range(1).start, last = +calendar.range(calendar.count).end;
+  // In early January the first day may be newer than the last final analysis.
+  const from = Math.max(Math.min(first, Math.floor(Date.now() / day) * day - 60 * day), firstAnalysis);
+  const recent = last > Date.now() - 60 * day;
+  // One deadline covers the entire query, including any smaller range retries.
+  const signal = AbortSignal.timeout(165000);
+  const read = (a,b) => pointRange(request, signal, x, y, a, b);
+  let result;
+  try {
+    result = await read(from, recent ? null : last);
+  } catch (error) {
+    // Never amplify throttling, access denials, or an expired deadline.
+    if (recent || signal.aborted || !/^sst_noaa_(?:http_(?:400|413|5\d\d)|format|network)$/.test(error.code))
+      throw error;
+    const middle = from + Math.ceil((last - from) / (2 * day)) * day;
+    const a = await read(from, middle - day);
+    const b = await read(middle, last);
+    result = { values: new Map([...a.values, ...b.values]), transferred: a.transferred + b.transferred };
+  }
+  const { values, transferred } = result;
   const temperatures = Array.from({ length: calendar.count }, (_, i) => {
     const start = first + i * 7 * day;
     let sum = 0;
@@ -56,7 +92,7 @@ export async function pointYear(year, x, y, request = fetch) {
     }
     return Math.round(sum / 7) / 100;
   });
-  return { firstMonday: isoDate(first), temperatures, transferred: Buffer.byteLength(csv) };
+  return { firstMonday: isoDate(first), temperatures, transferred };
 }
 
 export function temperatureService({ build = buildWeek, history = pointYear } = {}) {
@@ -70,7 +106,7 @@ export function temperatureService({ build = buildWeek, history = pointYear } = 
     while (Date.now() < deadline) {
       const saved = await store.read(name);
       if (saved?.value.until > Date.now()) {
-        if (saved.value.failed) throw unavailable();
+        if (saved.value.failed) throw unavailable(point ? "sst_history_cooldown" : "sst_unavailable");
         return saved.value;
       }
       if (saved?.value.busy > Date.now()) {
