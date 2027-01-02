@@ -315,7 +315,8 @@
     </main>
     <dialog id="field-history" class="field-dialog" aria-labelledby="field-history-heading">
       <header><div><h2 id="field-history-heading">Surface temperature history</h2>
-        <small id="field-history-location"></small></div>
+        <small id="field-history-location"></small>
+        <small id="field-history-area"></small></div>
         <button type="button" id="field-history-close" aria-label="Close history">×</button>
       </header>
       <div class="field-between field-history-summary">
@@ -328,14 +329,22 @@
       </div>
       <div class="field-between field-history-key"><span>Older</span><i></i><span>Newer</span><b id="field-history-selected"></b></div>
       <svg id="field-history-chart" role="slider" tabindex="0" aria-label="Week of year, up and down change year" aria-valuemin="1"></svg>
+      <div class="field-between field-history-zoom">
+        <span id="field-history-window"></span>
+        <div class="field-history-step">
+          <button type="button" id="field-history-out" aria-label="Zoom out dates">−</button>
+          <button type="button" id="field-history-in" aria-label="Zoom in dates">+</button>
+          <button type="button" id="field-history-reset">Full year</button>
+        </div>
+      </div>
       <label class="field-between" for="field-history-week">Dates<input id="field-history-week" type="range" min="1" step="1"><output id="field-history-range"></output></label>
       <div id="field-history-comparison"></div>
       <progress id="field-history-progress" aria-label="History years loaded"></progress>
       <div class="field-between"><small id="field-history-status" role="status"></small>
         <button type="button" id="field-history-retry" hidden>Retry</button>
       </div>
-      <p>Drag to compare a week across years. Use ← → for dates and ↑ ↓ to highlight a year. New locations can take several minutes to load.</p>
-      <small>NOAA OISST v2.1 · 0.25° cell · Monday–Sunday means since September 1981. Dates shown are for the highlighted year. Final data can lag the map by several weeks.</small>
+      <p>Drag to compare a week across years. Use ← → for dates and ↑ ↓ to highlight a year. Zoom adjusts the °C scale to the dates in view.</p>
+      <small>NOAA OISST v2.1 · Monday–Sunday means since September 1981. Dates shown are for the highlighted year. <span id="field-history-source"></span></small>
     </dialog>
     <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
       <section class="account-panel" aria-label="Microsoft account and cloud library">
