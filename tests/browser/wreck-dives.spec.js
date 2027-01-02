@@ -21,10 +21,6 @@ const pins = page => page.evaluate(() => chartUnderTest.getLayer("wreck-dive-pin
   ? chartUnderTest.queryRenderedFeatures({ layers: ["wreck-dive-pin","wreck-group-count"] }).map(f => f.properties.name) : []);
 const contains = async (page, ...names) => expect.poll(() => pins(page)).toEqual(expect.arrayContaining(names));
 const toggle = page => page.getByRole("switch", { name: "Wrecks", exact: true });
-async function layers(page) {
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
-  await page.locator("#field-sea").click();
-}
 const hilma = [-68.290118, 12.103752], gozo = [14.286296, 36.016902];
 const {sites} = JSON.parse(await readFile(`.${release}wrecks.json`, "utf8"));
 const {sites: heritage} = JSON.parse(await readFile(`.${release}mass/wrecks.json`, "utf8"));
@@ -99,7 +95,9 @@ for (const upgrade of [false, true]) {
       await expect(page.locator("#field-gate")).toBeHidden();
       await page.waitForFunction(() => !!navigator.serviceWorker.controller && window.chartUnderTest?.loaded());
       await go(page, [0, 0], 0);
-      await layers(page);
+      const layers = page.getByRole("button", { name: "Layers", exact: true });
+      await layers.click();
+      await page.locator("#field-sea").click();
       if (!upgrade) {
         await expect(toggle(page)).not.toBeChecked();
         expect(transfers).toEqual([]);
@@ -144,7 +142,7 @@ for (const upgrade of [false, true]) {
         await expect(page.locator("#field-chart-warning")).toContainText("Some wrecks unavailable");
         deny = false;
       } else await contains(page, "MV Karwela");
-      await layers(page);
+      await layers.click();
       await toggle(page).uncheck();
       expect(await page.evaluate(() => !!chartUnderTest.getSource("wreck-dives"))).toBe(false);
       const off = transfers.length;
