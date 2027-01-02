@@ -2674,6 +2674,34 @@ test("the centred Layers button folds independently of the keyboard-accessible q
 
 test.describe("Touch Layers", () => {
   test.use({ hasTouch: true });
+  test("quick and tray switches sit just left of their clickable labels", async ({page}) => {
+    await open(page,320,568,[],[]);
+    const panel = page.locator("#field-layer-options");
+    await page.locator("#field-layers").tap();
+    await panel.getByText("Hillshading", {exact:true}).tap({position:{x:50,y:20}});
+    const hillshading = panel.getByRole("switch", {name:"Hillshading"});
+    await expect(hillshading).toBeChecked();
+    await hillshading.press("Space");
+    await expect(hillshading).not.toBeChecked();
+    for (const width of [280,320,390,1280]) {
+      await page.setViewportSize({width,height:740});
+      for (const group of ["colours","land","sea","geology"]) {
+        const button = panel.locator(`#field-${group}`);
+        if (await button.getAttribute("aria-expanded") !== "true") await button.tap();
+        const misplaced = await panel.getByRole("switch").evaluateAll(switches => switches.filter(control => {
+          const label = control.labels[0], box = label.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents([...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE));
+          const text = range.getBoundingClientRect(), toggle = control.getBoundingClientRect();
+          const gap = text.left - toggle.right;
+          return gap < 3 || gap > 12 || toggle.left < 0 || text.right > innerWidth ||
+            text.right > box.right + 1 || text.top < box.top - 1 || text.bottom > box.bottom + 1;
+        }).map(control => control.id));
+        expect(misplaced, `${group} at ${width}px`).toEqual([]);
+      }
+    }
+  });
+
   test("tapping the map or collapsing the active group keeps the last tray", async ({page}) => {
     await open(page,390,680,[],[]);
     const layers = page.locator("#field-layers"), geology = page.locator("#field-geology");
