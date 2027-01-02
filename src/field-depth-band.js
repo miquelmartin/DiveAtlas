@@ -141,6 +141,7 @@ function colourScale(id, title, names, subject, repaint, signal) {
 export function depthBand(repaint, levelChanged) {
   const events = new AbortController(), { signal } = events;
   const hillshading = by("hillshading");
+  const toggle = by("level-toggle"), controls = by("level-controls");
   const slider = by("sea-level"), entry = by("level-metres"), contours = by("contours");
   const state = by("level-state"), reset = by("level-reset");
   const depth = colourScale("depth", "Depth colours", ["Shallow","Deep"], "depths", repaint, signal);
@@ -164,7 +165,13 @@ export function depthBand(repaint, levelChanged) {
     land.setExtent(level ? max - level : undefined, level < 0 ? terrainRamp(level / min) : lowlands);
     levelChanged(changedMode);
   }
-  setLevel(0);
+  function toggleLevel() {
+    controls.hidden = state.hidden = !toggle.checked;
+    if (!toggle.checked) setLevel(0);
+  }
+  toggle.checked = false;
+  toggleLevel();
+  toggle.addEventListener("change", toggleLevel, {signal});
   slider.addEventListener("input", () => setLevel(slider.valueAsNumber), {signal});
   entry.addEventListener("input", () => {
     if (entry.validity.valid) setLevel(entry.valueAsNumber);
