@@ -71,7 +71,7 @@ test("history requests just one cell and returns compact weekly values without f
   let calls = 0;
   const request = async (url, options) => {
     calls++;
-    assert.match(decodeURIComponent(url), /sst\[\(2024-12-30T12:00:00Z\):1:.*\]\[0\]\[516\]\[10\]$/);
+    assert.match(decodeURIComponent(url), /sst\[\(1735560000\):1:\(1767528000\)\]\[0\]\[516\]\[10\]$/);
     assert.ok(!options.signal.aborted);
     const rows = ["time,depth,latitude,longitude,sst","UTC,m,degrees_north,degrees_east,degree_C"];
     for (let i=0; i<21; i++) {
@@ -83,10 +83,60 @@ test("history requests just one cell and returns compact weekly values without f
   const history = (year,x,y) => pointYear(year,x,y,request);
   for (let i=0; i<2; i++) {
     const result = await temperatureService({history,build:assert.fail})(point,store);
+    assert.equal(+result.headers["X-SST-Expires"], [...store.records.values()][0].value.until);
     assert.equal(result.jsonBody.firstMonday, "2024-12-30");
     assert.deepEqual(result.jsonBody.temperatures.slice(0,3), [13,null,null]);
     assert.ok(JSON.stringify(result.jsonBody).length < 512);
   }
+  assert.equal(calls,1);
+});
+
+test("a rejected historical year splits once under one deadline, preserving leap day, gaps and cross-year weeks", async () => {
+  const ranges = [], signals = new Set();
+  const result = await pointYear(2024,10,516,async (url, {signal}) => {
+    signals.add(signal);
+    const [,a,b] = /sst\[\((\d+)\):1:\((\d+)\)\]/.exec(decodeURIComponent(url));
+    const start = +a * 1000, end = +b * 1000;
+    ranges.push([isoDate(start), isoDate(end)]);
+    if (ranges.length === 1) return new Response(null, {status:502});
+    const rows = ["time,depth,latitude,longitude,sst","UTC,m,degrees_north,degrees_east,degree_C"];
+    for (let time = start; time <= end; time += day) {
+      const date = isoDate(time);
+      if (date !== "2024-07-08")
+        rows.push(`${date}T12:00:00Z,0.0,39.125,2.625,${date === "2024-02-29" ? 17 : ranges.length === 2 ? 10 : 24}`);
+    }
+    return new Response(rows.join("\n"));
+  });
+  assert.equal(signals.size, 1);
+  assert.deepEqual(ranges, [
+    ["2024-01-01","2025-01-05"], ["2024-01-01","2024-07-03"], ["2024-07-04","2025-01-05"],
+  ]);
+  assert.equal(result.temperatures[8], 11);
+  assert.deepEqual(result.temperatures.slice(26,29), [18,null,24]);
+  assert.equal(result.temperatures[52], 24);
+});
+
+test("upstream limits, denials and failed range retries are bounded and distinguished from cached errors", async () => {
+  for (const [status,headers,code,count] of [
+    [401,{},"sst_noaa_http_401",1], [403,{},"sst_noaa_http_403",1], [429,{},"sst_noaa_http_429",1],
+    [503,{"Retry-After":"60"},"sst_noaa_backoff",1], [502,{},"sst_noaa_http_502",2],
+  ]) {
+    let calls = 0;
+    const request = async () => { calls++; return new Response("private upstream error", {status,headers}); };
+    const store = storage(), serve = temperatureService({history:(y,x,r) => pointYear(y,x,r,request)});
+    await assert.rejects(serve(point,store), {status:503,code,message:"Temperature unavailable. Try again later."});
+    await assert.rejects(serve(point,store), {code:"sst_history_cooldown"});
+    assert.equal(calls,count);
+  }
+});
+
+test("recent years keep the last-available endpoint, never splitting a partial record", async () => {
+  let calls = 0;
+  await assert.rejects(pointYear(new Date().getUTCFullYear(),10,516,async url => {
+    calls++;
+    assert.match(decodeURIComponent(url), /T12:00:00Z\):1:last\]\[0\]\[516\]\[10\]$/);
+    return new Response("invalid CSV");
+  }), {code:"sst_noaa_format"});
   assert.equal(calls,1);
 });
 
