@@ -35,6 +35,18 @@ function archive() {
   return {store,snapshot};
 }
 
+test("latest returns only the last published Sunday, even across a partially published New Year", async () => {
+  const {store,snapshot} = archive();
+  for (const [latest,weekEnding] of [["2021-01-02","2020-12-27"],["2021-01-03","2021-01-03"]]) {
+    Object.assign(snapshot,{latest,base:weeksThrough(Date.parse(latest))-2,pending:[latest]});
+    const serve = temperatureService({history:assert.fail,build:assert.fail});
+    const result = await serve("/api/sst/v3/latest",{sst:store});
+    assert.deepEqual(result.jsonBody,{weekEnding});
+    assert.equal(result.headers["Cache-Control"],"no-store");
+  }
+  await assert.rejects(temperatureService()("/api/sst/v3/latest",{}),{code:"sst_snapshot_missing"});
+});
+
 test("a full cell uses two exact ranges; isolated provisional weeks do not mark later data preliminary", async () => {
   const {store,snapshot} = archive();
   const serve = temperatureService({history:assert.fail,build:assert.fail});

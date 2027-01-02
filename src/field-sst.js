@@ -1,6 +1,6 @@
 import { addProtocol, removeProtocol } from "../vendor/maplibre-gl.mjs";
 import { tileAt } from "./field-bathymetry.js";
-import { day, firstAnalysis, weekCalendar } from "./field-sst-calendar.js";
+import { firstAnalysis, isoDate, weekCalendar } from "./field-sst-calendar.js";
 import { surfaceTiles, surfaceCell } from "./field-sst-normals.js";
 import { temperatureHistory } from "./field-sst-history.js";
 
@@ -9,15 +9,15 @@ const by = name => document.getElementById(`field-sst${name}`);
 
 export function fieldSST(map, scheme, rasters, ocean, band, changed) {
   const toggle = by(""), hint = by("-hint"), value = by("-value"), slider = by("-week");
-  const year = by("-year"), typical = by("-typical");
+  const year = by("-year"), reset = by("-latest");
   const listeners = new AbortController(), options = { signal: listeners.signal };
   const surface = surfaceTiles();
-  const history = temperatureHistory(listeners.signal);
+  const history = temperatureHistory(listeners.signal, ocean);
   let historyCell;
   by("-history").addEventListener("click", () => {
     const { lng, lat } = map.getCenter();
     historyCell = surfaceCell(tileAt(lng, lat, 7));
-    history.open(historyCell, year.valueAsNumber, slider.valueAsNumber);
+    history.open(historyCell, year.valueAsNumber, slider.valueAsNumber, published);
   }, options);
   document.getElementById("field-history").addEventListener("close", () => { historyCell = null; }, options);
   map.on("move", () => {
@@ -26,17 +26,37 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
     const { col, r } = surfaceCell(tileAt(lng, lat, 7));
     if (col !== historyCell.col || r !== historyCell.r) history.close();
   });
-  let useNormals = true, activation, sampling, timer, installed = false, message = "";
+  let published, activation, sampling, timer, installed = false, message = "";
   toggle.checked = false;
 
-  function today() {
-    const now = new Date();
-    year.max = now.getFullYear();
-    year.value = year.max;
-    const calendar = weekCalendar(now.getFullYear());
-    slider.max = calendar.count;
-    slider.value = calendar.current(now);
-    useNormals = true;
+  async function latest() {
+    activation = new AbortController();
+    const { signal } = activation;
+    hint.textContent = "Checking latest published week…";
+    try {
+      const response = await fetch(new URL("../api/sst/v3/latest", import.meta.url), {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        referrerPolicy: "no-referrer", redirect: "error", cache: "no-store",
+      });
+      if (!response.ok) throw Error(`Temperature coverage unavailable (${response.status})`);
+      const { weekEnding } = await response.json();
+      const end = new Date(weekEnding);
+      if (end.getUTCDay() !== 0 || end < firstAnalysis || isoDate(end) !== weekEnding)
+        throw Error("Invalid published week");
+      signal.throwIfAborted();
+      published = end;
+      // A week spanning New Year is week one of the year containing its Sunday.
+      year.max = end.getUTCFullYear();
+      year.value = year.max;
+      slider.max = weekCalendar(year.valueAsNumber).index(end);
+      slider.value = slider.max;
+    } catch {
+      if (signal.aborted) return;
+      toggle.checked = false;
+      hint.textContent = "Latest week unavailable. Turn on sea surface temperature to retry.";
+      changed();
+      return;
+    }
     update();
   }
 
@@ -69,7 +89,7 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
     message = "Loading sea surface temperature…";
     changed();
     try {
-      const data = surface(range.start, useNormals);
+      const data = surface(range.start);
       const centre = map.getCenter();
       const { preliminary, until } = await data.centre(tileAt(centre.lng, centre.lat, 7), signal);
       signal.throwIfAborted();
@@ -124,7 +144,7 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
         "raster-opacity": 0.42, "raster-fade-duration": 0, "raster-resampling": "nearest",
       } });
       installed = true;
-      if (!useNormals) hint.textContent = preliminary ? "NOAA OISST · Preliminary weekly mean" :
+      hint.textContent = preliminary ? "NOAA OISST · Preliminary weekly mean" :
         "NOAA OISST · Weekly mean · ≈28 km";
       message = "";
       map.on("movestart", clearReading);
@@ -143,36 +163,36 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
   function update(event) {
     stop();
     toggle.disabled = !navigator.onLine || !!band.level;
-    const calendar = weekCalendar(year.valueAsNumber);
-    slider.max = calendar.count;
-    const range = calendar.range(slider.valueAsNumber);
-    by("-selected-year").textContent = year.value;
-    typical.setAttribute("aria-pressed", String(useNormals));
-    slider.setAttribute("aria-valuetext", range.title);
-    by("-selection").textContent = range.title;
     message = "";
     if (!navigator.onLine || map.getContainer().inert) toggle.checked = false;
-    by("-controls").hidden = !toggle.checked || toggle.disabled;
+    if (!toggle.checked || event?.target === reset) published = null;
+    by("-controls").hidden = !published || toggle.disabled;
     by("-history").hidden = by("-controls").hidden;
     if (by("-controls").hidden) history.close();
-    const tooEarly = !useNormals && range.start < firstAnalysis;
-    const tooLate = !useNormals && +range.end + day > Date.now();
-    hint.textContent = band.level ? "Reset sea level to see today’s ocean." :
-      useNormals ? "NOAA OISST · Typical, not live · ≈28 km" :
-      tooEarly ? "The first complete week starts 7 Sep 1981." :
-      tooLate ? "Week not complete. Select a past week or Typical." :
-      "NOAA OISST · Weekly analysis";
-    if (toggle.checked && !toggle.disabled && !document.hidden) {
-      if (tooEarly || tooLate) message = hint.textContent;
-      else if (event?.type === "input") timer = setTimeout(() => start(range), useNormals ? 120 : 350);
-      else start(range);
+    hint.textContent = band.level ? "Reset sea level to see today’s ocean." : "NOAA OISST · Weekly analysis";
+    if (!toggle.checked || toggle.disabled || document.hidden) {
+      changed();
+      return;
     }
+    if (!published) {
+      latest();
+      changed();
+      return;
+    }
+    const calendar = weekCalendar(year.valueAsNumber);
+    slider.max = year.value === year.max ? calendar.index(published) : calendar.count;
+    const range = calendar.range(slider.valueAsNumber);
+    by("-selected-year").textContent = year.value;
+    slider.setAttribute("aria-valuetext", range.title);
+    by("-selection").textContent = range.title;
+    if (range.start < firstAnalysis) message = hint.textContent = "The first complete week starts 7 Sep 1981.";
+    else if (event?.type === "input") timer = setTimeout(() => start(range), 350);
+    else start(range);
     changed();
   }
-  toggle.addEventListener("change", () => toggle.checked ? today() : update(), options);
-  by("-today").addEventListener("click", today, options);
-  typical.addEventListener("click", () => { useNormals = !useNormals; update(); }, options);
-  year.addEventListener("input", event => { useNormals = false; update(event); }, options);
+  toggle.addEventListener("change", update, options);
+  reset.addEventListener("click", update, options);
+  year.addEventListener("input", update, options);
   slider.addEventListener("input", update, options);
   document.addEventListener("visibilitychange", update, options);
   window.addEventListener("online", update, options);
@@ -191,7 +211,7 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
     stop();
     toggle.checked = false;
   });
-  today();
+  update();
   return {
     get active() { return installed; },
     get reading() { return value.textContent; },

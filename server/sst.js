@@ -3,7 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { SST_EDITION } from "../src/config.js";
 import { day, firstAnalysis, isoDate, weekCalendar } from "../src/field-sst-calendar.js";
 import { HttpError } from "./library.js";
-import { firstMonday, prefix, preliminaryWeeks, readPoint, validateSnapshot, week, weekKey } from "./sst-snapshot.js";
+import { firstMonday, prefix, preliminaryWeeks, readPoint, validateSnapshot, week, weekKey, weeksThrough } from "./sst-snapshot.js";
 
 const hour = 3600000;
 const unavailable = (code = "sst_unavailable") => new HttpError(503, code, "Temperature unavailable. Try again later.");
@@ -189,6 +189,12 @@ export function temperatureService({ build = buildWeek, history = pointYear } = 
 
   return async (path, store) => {
     const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    if (path === "/api/sst/v3/latest") {
+      const archive = await snapshot(store);
+      if (!archive) throw unavailable("sst_snapshot_missing");
+      const end = firstMonday + weeksThrough(Date.parse(archive.latest))*week - day;
+      return { status: 200, headers, jsonBody: { weekEnding: isoDate(end) } };
+    }
     const full = /^\/api\/sst\/v3\/history\/(\d{1,4})\/(\d{1,3})$/.exec(path);
     if (full) {
       const [,x,y] = full.map(Number);

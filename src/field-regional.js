@@ -6,7 +6,8 @@ export function ferryLayer(map, ready, reportFailure) {
   const line = { type: "line", layout: { "line-join": "round" } };
   return regionalLayer(map, ready, reportFailure, {
     toggle: document.getElementById("field-ferries"),
-    id: "ferry-routes", load: regionalTiles(map, "ferry-routes", FERRY_EDITION),
+    id: "ferry-routes", minzoom: 3, overviewBelow: 6,
+    load: regionalTiles(map, "ferry-routes", FERRY_EDITION),
     features: rows => Array.from(new Map(rows), ([id, coordinates]) => ({
       type: "Feature", id, properties: {}, geometry: { type: "LineString", coordinates },
     })),
@@ -72,8 +73,9 @@ function regionalTiles(map, id, edition) {
   return (key, signal) => loadChartJson(memory, new URL(`${key}.json`, root).href, signal);
 }
 
-function regionalLayer(map, ready, reportFailure, {toggle, id, load, features, layers, maxzoom = 24}) {
-  const minzoom = 6;
+function regionalLayer(map, ready, reportFailure, {
+  toggle, id, load, features, layers, minzoom = 6, maxzoom = 24, overviewBelow = 0,
+}) {
   let index, request, signature;
 
   function draw(rows) {
@@ -95,15 +97,17 @@ function regionalLayer(map, ready, reportFailure, {toggle, id, load, features, l
       reportFailure(false);
       return;
     }
-    const visible = () => visibleTiles(map.getBounds(), index.span, "", index.keys);
-    if (index && signature === visible().join(",")) return;
+    const group = map.getZoom() < overviewBelow ? "overview" : "";
+    const visible = () => visibleTiles(map.getBounds(), index.span, group, index.keys);
+    if (index?.group === group && signature === visible().join(",")) return;
     request?.abort();
     const { signal } = request = new AbortController();
     try {
-      if (!index) {
-        const { span, cells } = await load("index", signal);
+      if (index?.group !== group) {
+        signature = undefined;
+        const { span, cells } = await load(group ? `${group}/index` : "index", signal);
         if (signal.aborted) return;
-        index = { span, keys: new Set(cells) };
+        index = { group, span, keys: new Set(cells) };
       }
       const keys = visible();
       signature = keys.join(",");
@@ -125,6 +129,7 @@ function regionalLayer(map, ready, reportFailure, {toggle, id, load, features, l
     } catch (error) {
       if (signal.aborted) return;
       signature = undefined;
+      if (index && index.group !== group) draw([]);
       console.warn(id, error.message);
       reportFailure(true);
     }

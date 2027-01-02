@@ -93,7 +93,7 @@ function call(path, { user, method = "GET", body, headers = {} } = {}) {
 }
 
 test("weekly temperature and history require an approved account before any cache work", async () => {
-  for (const path of ["sst/v2/year/2025-07-14/3/0/5", "sst/v2/history/2025/10/516"]) {
+  for (const path of ["sst/v3/latest", "sst/v3/history/10/516", "sst/v2/year/2025-07-14/3/0/5", "sst/v2/history/2025/10/516"]) {
     assert.equal((await call(path)).status, 401);
     assert.equal((await call(path, { user:"guest" })).status, 403);
     assert.equal((await call(`${path}/extra`, { user:"alice" })).status, 400);

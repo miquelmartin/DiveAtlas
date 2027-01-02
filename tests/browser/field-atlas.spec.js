@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
-import { temperatureService } from "../../server/sst.js";
 import { firstMonday, week, weeksThrough } from "../../server/sst-snapshot.js";
 import { gzipSync } from "node:zlib";
 import { readFile, rm, writeFile } from "node:fs/promises";
@@ -180,9 +179,9 @@ test.describe("Regional crossings", () => {
     await page.locator("#field-layers").click();
     await page.locator("#field-land").click();
     await expect(toggle).not.toBeChecked();
-    await go([0,0], 3);
+    await go([2.17,41.38], 2.99);
     await toggle.check();
-    await expect(toggle).toHaveAccessibleDescription(/zoom 6/);
+    await expect(toggle).toHaveAccessibleDescription(/zoom 3/);
     expect(requests).toEqual([]);
     await go([2.17,41.38], 7.88);
     await expect.poll(visible).toBe(true);
@@ -203,6 +202,51 @@ test.describe("Regional crossings", () => {
     await expect.poll(visible).toBe(false);
     await expect(page.locator("#field-rivers")).not.toBeChecked();
   });
+
+  for (const [width,height] of [[1440,900],[390,844]]) {
+    test(`Ferry routes render Barcelona–Palma at zoom 3 with bounded requests (${width}px)`, async ({page}) => {
+      const requests = [];
+      page.on("request", r => {
+        if (/\/chart\/(ferry-routes|mountain-names)\//.test(r.url())) requests.push(r.url());
+      });
+      await open(page,width,height,[],[]);
+      const go = zoom => page.evaluate(zoom => {
+        chartUnderTest.jumpTo({center:[2.235,40.45],zoom});
+      },zoom);
+      const crossing = () => page.evaluate(() => {
+        const map = chartUnderTest, {x,y} = map.project([2.235,40.45]);
+        return !!map.getLayer("ferry-routes") && map.queryRenderedFeatures(
+          [[x-3,y-3],[x+3,y+3]], {layers:["ferry-routes"]},
+        ).some(f => f.id === 6755);
+      });
+      await go(3);
+      await page.locator("#field-layers").click();
+      await page.locator("#field-land").click();
+      await page.locator("#field-mountains").check();
+      expect(requests).toEqual([]);
+      const toggle = page.locator("#field-ferries");
+      await toggle.check();
+      await expect.poll(crossing, {timeout:15000}).toBe(true);
+      expect(requests.every(url => url.includes("/overview/"))).toBe(true);
+      expect(new Set(requests).size).toBe(requests.length);
+      expect(requests.length).toBeLessThanOrEqual(width === 390 ? 9 : 20);
+      await go(5.99);
+      await expect.poll(crossing).toBe(true);
+      expect(requests.every(url => url.includes("/overview/"))).toBe(true);
+      await go(6);
+      await expect.poll(() => page.evaluate(async () => {
+        const data = await chartUnderTest.getSource("ferry-routes").getData();
+        return data.features.find(f => f.id === 6755)?.geometry.coordinates.length;
+      })).toBe(38);
+      expect(requests.some(url => url.includes("/mountain-names/"))).toBe(true);
+      await go(2.99);
+      await expect.poll(crossing).toBe(false);
+      await go(3);
+      await expect.poll(crossing).toBe(true);
+      await toggle.uncheck();
+      await expect.poll(crossing).toBe(false);
+    });
+  }
 });
 
 test("Mountain names hands off regional summits to translated OSM detail without extrema", async ({page}) => {
@@ -1223,27 +1267,26 @@ async function mockImagery(page) {
   return state;
 }
 
-async function temperatureRoutes(page) {
-  const service = temperatureService();
-  const records = new Map();
-  const store = {
-    read: async key => records.get(key),
-    write: async (key,value) => { records.set(key,{value}); return "1"; },
-  };
+async function temperatureRoutes(page, coverage = {weekEnding:"2026-12-27"}) {
+  const expires = await page.evaluate(() => String(Date.now() + 6*3600000));
   await page.route("**/api/sst/**", async r => {
     const path = new URL(r.request().url()).pathname;
-    if (path.includes("/year/")) {
-      if (!path.includes("/2025-12-29/")) return r.fulfill({status:404});
-      const grid = new Int16Array(180 * 90).fill(220);
-      grid[66 * 180 + 11] = -9999;
-      return r.fulfill({body:gzipSync(grid),headers:{"X-SST-Status":"final","X-SST-Expires":"2000000000000"}});
-    }
-    const response = await service(path, store);
-    await r.fulfill(response);
+    if (path === "/api/sst/v3/latest") return r.fulfill({json:coverage});
+    const date = path.split("/year/")[1]?.split("/")[0];
+    const reading = {
+      "2026-12-21":156, "2026-12-28":151, "2026-07-13":277, "2025-12-29":220,
+      "2024-01-01":154, "2024-02-26":266, "2024-07-01":235,
+    }[date];
+    if (!reading) return r.fulfill({status:404});
+    // The inland viewport around 100° W, 40° N has no sea temperature.
+    const grid = new Int16Array(180 * 90).fill(path.endsWith("/3/5/5") ? -9999 : reading);
+    grid[66 * 180 + 11] = -9999;
+    await r.fulfill({body:gzipSync(grid),headers:{
+      "X-SST-Status":date.startsWith("2026-12") ? "preliminary" : "final","X-SST-Expires":expires}});
   });
 }
 
-test("Sea surface temperature blends weekly normals without changing depth or chart ink", async ({page}) => {
+test("Sea surface temperature blends the latest published week without changing depth or chart ink", async ({page}) => {
   await page.clock.setFixedTime(new Date(2027,0,2,12));
   const requests = [];
   page.on("request", r => { if (r.url().includes("/api/sst/")) requests.push(r); });
@@ -1263,16 +1306,18 @@ test("Sea surface temperature blends weekly normals without changing depth or ch
   expect(requests).toHaveLength(0);
   await toggle.check();
   await expect(value).toHaveText("≈15.6 °C");
-  await expect(page.locator("#field-sst-selection")).toHaveText("28 Dec–3 Jan");
+  await expect(page.locator("#field-sst-selection")).toHaveText("21–27 Dec");
+  await expect(page.locator("#field-sst-hint")).toContainText("Preliminary");
+  await expect(page.locator("#field-sst-panel")).not.toContainText("Typical");
   await expect(page.locator("#field-sst-key")).toHaveCount(0);
   await waitForChartTiles(page);
   const blended = await gpuPixel(page);
   for (const [i, channel] of [112,212,213].entries())
     expect(Math.abs(blended[i] - (base[i]*0.58 + channel*0.42))).toBeLessThanOrEqual(2);
   await expect(page.locator("#field-sounding")).toHaveText("≈−230 m");
-  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.filter(r => r.url().endsWith("/v3/latest"))).toHaveLength(1);
   for (const request of requests) {
-    expect(request.url()).toMatch(/\/api\/sst\/v2\/typical\/2026-12-28\/3\/\d\/\d$/);
+    expect(request.url()).toMatch(/\/api\/sst\/(v3\/latest|v2\/year\/2026-12-21\/3\/\d\/\d)$/);
     expect(request.headers().referer).toBeUndefined();
   }
   await page.locator("#field-colours").click();
@@ -1298,28 +1343,38 @@ test("Sea surface temperature blends weekly normals without changing depth or ch
   expect(await order()).toEqual([]);
 });
 
-test("Sea surface temperature rejects unavailable weeks and resets to Today", async ({page,context}) => {
-  await page.clock.setFixedTime(new Date(2027,0,2,12));
+test("Sea surface temperature follows published weeks through a delayed year rollover", async ({page,context}) => {
+  await page.clock.setFixedTime(new Date(2027,0,14,12));
   const dates = [];
   page.on("request", r => { if (r.url().includes("/year/")) dates.push(r.url().split("/year/")[1].split("/")[0]); });
   await mockChartSources(page);
   await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({body:Buffer.from(numeric(-15))}));
   await open(page,360,700,[],[]);
-  await temperatureRoutes(page);
+  const coverage = {weekEnding:"2026-12-27"};
+  await temperatureRoutes(page,coverage);
   await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:9});});
   await page.locator("#field-layers").click();
   await page.locator("#field-sea").click();
   const toggle = page.locator("#field-sst"), value = page.locator("#field-sst-value");
   const year = page.getByRole("slider",{name:"Year",exact:true});
+  const week = page.locator("#field-sst-week"), latest = page.locator("#field-sst-latest");
+  await page.route("**/api/sst/v3/latest", r => r.fulfill({status:503}), {times:1});
+  await toggle.click();
+  await expect(page.locator("#field-sst-hint")).toContainText("Latest week unavailable");
+  await expect(toggle).not.toBeChecked();
+  expect(dates).toEqual([]);
   await toggle.check();
-  await page.locator("#field-sst-typical").click();
-  await expect(page.locator("#field-sst-hint")).toContainText("Week not complete");
+  await expect(value).toHaveText("≈15.6 °C");
+  await expect(year).toHaveAttribute("max","2026");
+  await expect(year).toHaveValue("2026");
+  await expect(week).toHaveValue("52");
+  await expect(week).toHaveAttribute("max","52");
+  await week.press("Home");
   await year.fill("1981");
   await expect(page.locator("#field-sst-hint")).toContainText("7 Sep 1981");
-  expect(dates).toEqual([]);
   await year.fill("2026");
   await expect(value).toHaveText("≈22.0 °C");
-  expect([...new Set(dates)]).toEqual(["2025-12-29"]);
+  expect([...new Set(dates)]).toEqual(["2026-12-21","2025-12-29"]);
   await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.875,39.125],zoom:9});});
   await expect(value).toBeEmpty();
   await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:9});});
@@ -1327,9 +1382,22 @@ test("Sea surface temperature rejects unavailable weeks and resets to Today", as
   await year.fill("2025");
   await expect(page.locator("#field-chart-warning")).toContainText("temperature unavailable");
   await expect(value).toBeEmpty();
-  await page.getByRole("button",{name:"Today",exact:true}).click();
-  await expect(year).toHaveValue("2027");
+  await latest.click();
+  await expect(year).toHaveValue("2026");
+  await expect(week).toHaveValue("52");
   await expect(value).toHaveText("≈15.6 °C");
+  coverage.weekEnding = "2027-01-03";
+  await latest.click();
+  await expect(year).toHaveValue("2027");
+  await expect(year).toHaveAttribute("max","2027");
+  await expect(week).toHaveValue("1");
+  await expect(week).toHaveAttribute("aria-valuetext","28 Dec–3 Jan");
+  await expect(value).toHaveText("≈15.1 °C");
+  await year.fill("2026");
+  await toggle.uncheck();
+  await toggle.check();
+  await expect(year).toHaveValue("2027");
+  await expect(value).toHaveText("≈15.1 °C");
   await context.setOffline(true);
   await expect(value).toBeEmpty();
   await expect(toggle).toBeDisabled();
@@ -1351,7 +1419,8 @@ test("Sea surface temperature history compares and zooms all years from one cach
     await slow.promise;
     const grid = Int16Array.from({length:weeksThrough(Date.parse("2026-12-31"))}, (_,i) => {
       const d = new Date(firstMonday+i*week);
-      if (d.getUTCMonth() === 11 && d.getUTCDate() >= 26 || d.getUTCMonth() === 0) return -9999;
+      if (d.getUTCMonth() === 11 && d.getUTCDate() >= 26 || d.getUTCMonth() === 0 ||
+          d.toISOString().startsWith("2000-07-03")) return -9999;
       return d.getUTCMonth() === 6 ? 1000 + d.getUTCFullYear()%10 : 2400;
     });
     await route.fulfill({body:Buffer.from(grid.buffer),headers:{"X-SST-Expires":"2000000000000",
@@ -1371,16 +1440,31 @@ test("Sea surface temperature history compares and zooms all years from one cach
   const q = suffix => page.locator(`#field-history-${suffix}`);
   await expect(q("area")).toContainText("≈22 × 28 km");
   await expect(q("retry")).toBeVisible();
-  await expect(q("status")).toContainText("History unavailable");
+  await expect(q("comparison")).toHaveText("History unavailable");
   await q("retry").click();
   await expect(q("temperature")).toHaveText("Loading…");
   slow.resolve();
   await expect(q("temperature")).toHaveText("10.06 °C");
   await expect(q("date")).toHaveText("13–19 Jul · 2026");
-  await expect(q("chart")).toContainText("13–19 Jul");
+  await expect(q("tip")).toHaveText("13–19 Jul");
+  await expect(q("map")).toHaveAccessibleName(/NOAA grid cell at 39.125° latitude, 2.625° longitude/);
+  await expect(q("map")).not.toHaveAccessibleName(/unavailable/);
+  await expect(q("fade")).toHaveValue("80");
+  const oldest = q("chart").locator('[data-year="1981"]');
+  const faded = await oldest.getAttribute("stroke");
+  await q("current").click();
+  await expect(oldest).toHaveAttribute("opacity","0.2");
+  expect(await oldest.getAttribute("stroke")).not.toEqual(faded);
+  await q("fade").press("ArrowRight");
+  await expect(q("amount")).toHaveText("1%");
+  await q("strong").click();
+  await expect(oldest).toHaveAttribute("stroke",faded);
+  await expect(q("across")).toHaveAccessibleName("Compare 13–19 Jul across years");
   await expect(q("chart")).toContainText("Mar");
   await expect(q("chart")).not.toContainText("W29");
-  await expect(q("status")).toHaveText("46/46 years loaded · 1 missing this week");
+  await expect(q("comparison")).toContainText("10.00–10.09 °C across 45 years");
+  await expect(q("chart")).toHaveAccessibleDescription(/compare that week across years/);
+  await expect(page.locator("#field-history")).not.toContainText(/years loaded|Weeks through/);
   await expect(q("chart").locator("[data-year]")).toHaveCount(46);
   await expect(q("chart")).toContainText("24");
   for(let i=0;i<4;i++) await q("in").click();
@@ -1388,6 +1472,24 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(q("chart")).not.toContainText("24");
   await expect(q("chart")).toContainText("10.1");
   await expect(q("window")).toHaveText("6 Jul – 2 Aug");
+  await q("across").click();
+  await expect(q("fading")).toBeHidden();
+  await expect(q("window")).toHaveText("1981–2026");
+  await expect(q("chart").locator("[data-year]")).toHaveCount(0);
+  await expect(q("chart").locator("[data-week='29']")).toHaveCount(1);
+  await q("chart").press("ArrowLeft");
+  await expect(q("date")).toHaveText("14–20 Jul · 2025");
+  await expect(q("temperature")).toHaveText("10.05 °C");
+  await q("in").click();
+  await expect(q("window")).toHaveText("2003–2026");
+  await q("reset").click();
+  await q("chart").click({position:{x:33,y:105}});
+  await expect(q("tip")).toHaveText("1981");
+  await expect(q("temperature")).toHaveText("No data");
+  await q("chart").press("End");
+  await q("across").click();
+  await expect(q("window")).toHaveText("6 Jul – 2 Aug");
+  await expect(q("range")).toHaveText("13–19 Jul");
   await q("chart").click({position:{x:33,y:100}});
   await expect(q("range")).toHaveText("6–12 Jul");
   await q("chart").press("ArrowRight");
@@ -1409,7 +1511,7 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(q("range")).toHaveText("29 Dec–4 Jan");
   await expect(q("date")).toHaveText("29 Dec–4 Jan · 2025/26");
   await expect(q("temperature")).toHaveText("No data");
-  await expect(q("status")).toContainText("46 missing this week");
+  await expect(q("comparison")).toHaveText("29 Dec–4 Jan · No data");
   await expect(q("chart").locator("circle")).toHaveCount(0);
   await q("year").selectOption("2024");
   await q("week").fill("9");
@@ -1422,6 +1524,18 @@ test("Sea surface temperature history compares and zooms all years from one cach
   expect(await q("chart").innerHTML()).not.toMatch(/NaN|Infinity/);
   await q("week").press("End");
   await expect(q("range")).toHaveText("30 Dec–5 Jan");
+  await q("across").click();
+  await q("year").selectOption("2026");
+  await q("week").fill("52");
+  await expect(q("date")).toContainText("Preliminary");
+  await q("week").fill("28");
+  await q("year").selectOption("2000");
+  await expect(q("temperature")).toHaveText("No data");
+  const line = await q("chart").locator("[data-week='28']").getAttribute("d");
+  expect(line.match(/M/g)).toHaveLength(2);
+  await q("across").click();
+  await expect(q("year")).toHaveValue("2000");
+  await expect(q("range")).toHaveText("3–9 Jul");
   expect(await page.locator("#field-history").evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   expect(paths).toEqual(Array(2).fill("/api/sst/v3/history/10/516"));
   await page.keyboard.press("Escape");
@@ -1429,8 +1543,34 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(page.locator("#field-sst-week")).toHaveValue("29");
   await expect(page.locator("#field-sounding")).toHaveText("≈−508 m");
   await page.locator("#field-sst-history").click();
-  await expect(q("status")).toContainText("46/46 years loaded");
+  await expect(q("comparison")).toContainText("across 45 years");
   expect(paths).toHaveLength(2);
+});
+
+test("History locator wraps at the date line and never paints a failed coast as land", async ({page}) => {
+  await mockChartSources(page);
+  await open(page,390,844,[],[]);
+  const result = await page.evaluate(async () => {
+    const {drawLocator} = await import("/src/field-sst-locator.js");
+    const canvas = document.getElementById("field-history-map");
+    const ctx = canvas.getContext("2d"), tiles = [];
+    const signal = new AbortController().signal;
+    const ocean = {marineFootprintFor: async tile => {
+      tiles.push(tile);
+      return tile.x === 0;
+    }};
+    const pixel = x => [...ctx.getImageData(x,60,1,1).data];
+    await drawLocator(canvas,ocean,179.875,-.125,signal);
+    const west = pixel(30), east = pixel(290);
+    await drawLocator(canvas,{marineFootprintFor:async () => { throw Error("Unavailable"); }},179.875,-.125,signal);
+    return {tiles,west,east,unavailable:pixel(30),description:canvas.getAttribute("aria-label")};
+  });
+  expect(result.tiles).toHaveLength(4);
+  expect(new Set(result.tiles.map(t => t.x))).toEqual(new Set([127,0]));
+  expect(result.west).not.toEqual(result.east);
+  expect(result.unavailable).not.toEqual(result.west);
+  expect(result.unavailable).not.toEqual(result.east);
+  expect(result.description).toContain("Coast unavailable");
 });
 
 test("leaving a history cell cancels the single archive request", async ({page}) => {
@@ -1455,7 +1595,7 @@ test("leaving a history cell cancels the single archive request", async ({page})
 });
 
 test("Sea surface temperature changes weekly on mobile, including leap day, and persists beside depth", async ({page}) => {
-  await page.clock.setFixedTime(new Date(2024,1,29,12));
+  await page.clock.setFixedTime(new Date(2027,0,2,12));
   await mockChartSources(page);
   await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({body:Buffer.from(numeric(-125))}));
   await open(page,390,844,[],[]);
@@ -1465,6 +1605,8 @@ test("Sea surface temperature changes weekly on mobile, including leap day, and 
   await page.locator("#field-sea").click();
   await page.locator("#field-sst").check();
   const value = page.locator("#field-sst-value"), week = page.getByRole("slider",{name:"Week of year"});
+  await page.locator("#field-sst-year").fill("2024");
+  await week.fill("9");
   await expect(week).toHaveAttribute("aria-valuetext","26 Feb–3 Mar");
   await expect(value).toHaveText("≈26.6 °C");
   await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:7});});
