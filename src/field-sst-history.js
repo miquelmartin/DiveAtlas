@@ -58,11 +58,33 @@ function tint(age, fade) {
   };
 }
 
+function weeklyTrend(series, week) {
+  const observed = [...series].map(([year,line]) => [year,line[week-1]]).filter(([,t]) => Number.isFinite(t));
+  if (observed.length < 2) return null;
+  const meanYear = observed.reduce((sum,[year]) => sum+year,0) / observed.length;
+  const mean = observed.reduce((sum,[,t]) => sum+t,0) / observed.length;
+  let covariance = 0, variance = 0;
+  for (const [year,t] of observed) {
+    covariance += (year-meanYear) * (t-mean);
+    variance += (year-meanYear)**2;
+  }
+  const slope = covariance/variance;
+  return {first:observed[0][0], last:observed.at(-1)[0], slope, at:year => mean + slope*(year-meanYear)};
+}
+
 function draw(svg, series, year, week, {first, last}, across, fade) {
-  const width = svg.clientWidth, height = svg.clientHeight, bottom = height - 25;
+  const width = svg.clientWidth, height = svg.clientHeight, top = 51, bottom = height - 25;
   if (width <= left+right) return;
   const years = [...series.keys()];
   const weekly = years.map(a => series.get(a)[week-1]);
+  const trend = across && weeklyTrend(series, week);
+  const key = by("-trend");
+  key.hidden = !trend;
+  svg.setAttribute("aria-describedby", trend ? "field-history-help field-history-trend" : "field-history-help");
+  if (trend) {
+    const rate = +(trend.slope*10).toFixed(2);
+    key.textContent = `Trend ${rate > 0 ? "+" : ""}${rate.toFixed(2)} °C/decade`;
+  }
   const values = (across ? weekly.slice(first-firstYear,last-firstYear+1) :
     [...series.values()].flatMap(line => line.slice(first-1,last))).filter(Number.isFinite);
   const min = values.length ? Math.min(...values) : 0;
@@ -70,7 +92,7 @@ function draw(svg, series, year, week, {first, last}, across, fade) {
   const step = [.1,.2,.5,1,2,3,4,5,8,10].find(s => (max-min) / s <= 7);
   const lo = Math.floor(min / step) * step, hi = Math.max(lo + step, Math.ceil(max / step) * step);
   const x = n => left + (n-first) * (width-left-right) / (last-first);
-  const y = t => bottom - (t-lo) * (bottom-51) / (hi-lo);
+  const y = t => bottom - (t-lo) * (bottom-top) / (hi-lo);
   let markup = '<g fill="#526e65" font-size="11"><text x="5" y="30" font-weight="700">°C</text>';
   for (let t = lo; t <= hi+.001; t += step)
     markup += `<path d="M${left} ${y(t)}H${width-right}" stroke="#dce3d8"/><text x="26" y="${y(t)+4}" text-anchor="end">${+t.toFixed(1)}</text>`;
@@ -105,10 +127,20 @@ function draw(svg, series, year, week, {first, last}, across, fade) {
       else if (move && (n === last || line[i+1] == null)) d += "l0 0";
     }
     markup += `<path ${label} d="${d}" fill="none" stroke="${stroke}"
-      stroke-linejoin="round" stroke-linecap="round" stroke-width="${weight}" opacity="${opacity}"/>${points}`;
+      stroke-linejoin="round" stroke-linecap="round" stroke-width="${weight}" opacity="${opacity}"/>`;
+    return points;
   }
   if (across) {
-    plot(weekly, firstYear, `data-week="${week}"`, {stroke:"#15685f",weight:2.25,opacity:1});
+    const points = plot(weekly, firstYear, `data-week="${week}"`, {stroke:"#15685f",weight:2.25,opacity:1});
+    if (trend) {
+      const start = Math.max(first,trend.first), end = Math.min(last,trend.last);
+      if (start < end) {
+        markup += `<clipPath id="field-trend-clip"><rect x="${left}" y="${top-1}" width="${width-left-right}" height="${bottom-top+2}"/></clipPath>
+          <line class="field-trend-line" clip-path="url(#field-trend-clip)" x1="${x(start)}" y1="${y(trend.at(start))}"
+            x2="${x(end)}" y2="${y(trend.at(end))}" stroke-width="2" stroke-dasharray="7 5"/>`;
+      }
+    }
+    markup += points;
   } else if (years.length) {
     for (const a of years) if (a !== year)
       plot(series.get(a), 1, `data-year="${a}"`, tint((a-firstYear)/Math.max(1,years.length-1), fade));
@@ -173,7 +205,7 @@ export function temperatureHistory(signal, ocean) {
       by("-fixed").hidden = mode.querySelector("span").hidden = !across;
       mode.querySelector("path").setAttribute("d", across ? "M20 12H4m7-7-7 7 7 7" : "M3 3v17h18M6 15l5-6 4 3 6-8");
       by("-help").textContent = across ?
-        "Drag or use ← → to inspect a year. Each point uses the same numbered week; dates vary. Gaps mean no data." :
+        "Drag or use ← → to inspect a year. Each point uses the same numbered week; dates vary. Gaps mean no data. Trends use all available years." :
         "Drag or use ← → for dates, ↑ ↓ for year. Tap the chart icon beside the date to compare that week across years.";
       svg.setAttribute("aria-label", across ? "Highlighted year" : "Week of year, up and down change year");
     }

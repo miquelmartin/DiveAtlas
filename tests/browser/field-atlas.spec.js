@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
 import { firstMonday, week, weeksThrough } from "../../server/sst-snapshot.js";
+import { weekCalendar } from "../../src/field-sst-calendar.js";
 import { gzipSync } from "node:zlib";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
@@ -88,6 +89,11 @@ async function open(page, width, height, places, sequence, options) {
   return api;
 }
 
+async function enableSeaLevel(page) {
+  await page.locator("#field-sea").click();
+  await page.getByRole("switch", {name:"Sea level"}).check();
+}
+
 async function gpuPixel(page) {
   return page.evaluate(
     () =>
@@ -146,6 +152,7 @@ test("lake beds render and fit alongside terrain, retain lake-relative colours a
   await expect(page.locator("#field-terrain-window")).toBeVisible();
   await page.locator("#field-fit-depths").check();
   await expect(page.locator("#field-depth-window")).toHaveText("1 – 598 m");
+  await enableSeaLevel(page);
   await page.locator("#field-level-metres").fill("-310");
   await expect(reading).toHaveText("Actual: ≈−385 m");
   // The bed is at -311, not -385. A one metre change exposes it.
@@ -585,7 +592,7 @@ test("Layers keeps a chosen metre band through partial tiles, camera changes and
   await expect(toggle).not.toBeChecked();
   const thumb = () => toggle.evaluate(el => getComputedStyle(el, "::before").transform);
   expect(await thumb()).toBe("none");
-  for (const id of ["colours", "land", "sea", "geology", "contours", "hillshading", "extrema", "sea-level", "level-metres"]) {
+  for (const id of ["colours", "land", "sea", "geology", "contours", "hillshading", "extrema"]) {
     await page.keyboard.press("Tab");
     await expect(page.locator(`#field-${id}`)).toBeFocused();
   }
@@ -832,7 +839,7 @@ test("Roads and Rivers toggle independently above elevation without changing lak
   expect(roadsOnly[4]).toEqual(both[4]);
   await roads.uncheck();
   await rivers.check();
-  await page.locator("#field-colours").click();
+  await enableSeaLevel(page);
   for (const key of ["Home", "End"]) {
     await page.locator("#field-sea-level").press(key);
     await expect(page.locator("#field-rivers")).toBeDisabled();
@@ -841,9 +848,10 @@ test("Roads and Rivers toggle independently above elevation without changing lak
       return row.slice(1).every(p => p.every((c,i) => c === row[4][i]));
     }).toBe(true);
   }
-  await page.locator("#field-level-reset").click();
+  await page.locator("#field-level-toggle").uncheck();
   await expect.poll(pixels).toEqual(water);
   await page.locator("#field-land").click();
+  await expect(rivers).toBeEnabled();
   await rivers.uncheck();
   await page.evaluate(()=>{chartUnderTest.jumpTo({zoom:3});});
   await jumpToCoast();
@@ -924,14 +932,17 @@ test("Land elevation shares cached grids and contour control without changing ma
   const slider = page.getByRole("slider",{name:"Sea level"});
   const metres = page.locator("#field-level-metres");
   const depths = page.locator("#field-depth-window");
+  await enableSeaLevel(page);
   await metres.fill("-120");
   await expect(slider).toHaveValue("-120");
   await expect(depths).toHaveText("10 – 1,830 m");
+  await page.locator("#field-colours").click();
   await fitLand.check();
   await expect(ticks).toHaveText("0 – 7,120 m");
   const exposed = await row();
   expect(exposed[22]).toEqual([193,209,150]); // exactly -120 m
   expect(exposed[24]).toEqual([225,239,218]); // -130 m
+  await page.locator("#field-sea").click();
   await metres.fill("10");
   await expect(page.locator("#field-chart-warning")).toContainText("Simulated sea level +10 m");
   await expect(depths).toHaveText("10 – 1,960 m");
@@ -957,6 +968,8 @@ test("Land elevation shares cached grids and contour control without changing ma
   expect(dry[270]).not.toEqual(dry[48]);
   await expect(page.locator("#field-sounding")).toHaveText("Actual: ≈−1,060 m");
   await page.locator("#field-level-reset").click();
+  await expect(slider).toHaveValue("0");
+  await page.locator("#field-colours").click();
   await expect(page.locator("#field-fit-depths")).toBeChecked();
   await expect(page.locator("#field-depth-window")).toHaveText(range);
   await expect(fitLand).not.toBeChecked();
@@ -1021,7 +1034,9 @@ test("sea level fits follow simulated surfaces while folded and reload returns t
   await open(page,390,844,[],[]);
   await page.locator("#field-layers").click();
   const level = page.locator("#field-sea-level");
+  await enableSeaLevel(page);
   await level.press("End");
+  await page.locator("#field-colours").click();
   const fit = page.locator("#field-fit-depths");
   const output = page.locator("#field-depth-window");
   await expect(output).toHaveText("0 – 21,000 m");
@@ -1042,7 +1057,9 @@ test("sea level fits follow simulated surfaces while folded and reload returns t
   await camera(9,1.5);
   await expect(output).toHaveText("9,750 m");
   await expect.poll(()=>gpuPixel(page)).toEqual([225,239,218,255]);
+  await page.locator("#field-sea").click();
   await level.press("Home");
+  await page.locator("#field-colours").click();
   const ground = page.locator("#field-terrain-window");
   await expect(ground).toHaveText("0 – 21,000 m");
   await page.locator("#field-fit-terrain").check();
@@ -1055,6 +1072,7 @@ test("sea level fits follow simulated surfaces while folded and reload returns t
   await expect(fit).toBeChecked();
   await camera(9);
   await expect(ground).toHaveText("11,674.75 – 11,869.75 m");
+  await page.locator("#field-sea").click();
   await level.press("End");
   await camera(10);
   // The whole tile is mapped inland water. Colour its raw grid, not a sounding.
@@ -1067,9 +1085,12 @@ test("sea level fits follow simulated surfaces while folded and reload returns t
   await page.reload();
   await page.locator("#field-layers").click();
   await expect(level).toHaveValue("0");
+  await expect(page.locator("#field-level-toggle")).not.toBeChecked();
+  await expect(level).toBeHidden();
+  await page.locator("#field-colours").click();
   await expect(fit).not.toBeChecked();
   await expect(output).toHaveText("0 – 12,000 m");
-  await expect(page.getByRole("slider")).toHaveCount(6);
+  await expect(page.getByRole("slider")).toHaveCount(5);
   const rails = page.locator(".field-scale .field-band:visible");
   const [land, depth] = await rails.evaluateAll(elements=>elements.map(el=>{
     const {width,height}=el.getBoundingClientRect();
@@ -1332,12 +1353,12 @@ test("Sea surface temperature blends the latest published week without changing 
   await expect(value).toBeEmpty();
   await waitForChartTiles(page);
   expect(await gpuPixel(page)).toEqual(base);
+  await enableSeaLevel(page);
   await page.locator("#field-sea-level").press("ArrowRight");
   await expect(page.locator("#field-sst")).toBeDisabled();
   expect(await order()).toEqual([]);
-  await page.locator("#field-level-reset").click();
+  await page.locator("#field-level-toggle").uncheck();
   await expect.poll(order).toEqual(["field-sst","field-chart-ink"]);
-  await page.locator("#field-sea").click();
   await toggle.uncheck();
   await expect(value).toBeEmpty();
   expect(await order()).toEqual([]);
@@ -1423,6 +1444,12 @@ test("Sea surface temperature history compares and zooms all years from one cach
           d.toISOString().startsWith("2000-07-03")) return -9999;
       return d.getUTCMonth() === 6 ? 1000 + d.getUTCFullYear()%10 : 2400;
     });
+    for (let year=1981; year<=2026; year++) {
+      const i = (+weekCalendar(year).range(36).start-firstMonday)/week;
+      grid[i] = ({1990:1500,2000:1800,2020:1800})[year] ?? -9999;
+      grid[i+1] = year === 2020 ? 1700 : -9999;
+      grid[i+2] = 2200 - (year-1981)*3;
+    }
     await route.fulfill({body:Buffer.from(grid.buffer),headers:{"X-SST-Expires":"2000000000000",
       "X-SST-Latest":"2026-12-31","X-SST-Preliminary":"[2363]"}});
   });
@@ -1461,6 +1488,9 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(oldest).toHaveAttribute("stroke",faded);
   await expect(q("across")).toHaveAccessibleName("Compare 13–19 Jul across years");
   await expect(q("chart")).toContainText("Mar");
+  const trend = q("chart").locator(".field-trend-line");
+  await expect(trend).toHaveCount(0);
+  await expect(q("trend")).toBeHidden();
   await expect(q("chart")).not.toContainText("W29");
   await expect(q("comparison")).toContainText("10.00–10.09 °C across 45 years");
   await expect(q("chart")).toHaveAccessibleDescription(/compare that week across years/);
@@ -1477,6 +1507,31 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(q("window")).toHaveText("1981–2026");
   await expect(q("chart").locator("[data-year]")).toHaveCount(0);
   await expect(q("chart").locator("[data-week='29']")).toHaveCount(1);
+  await expect(trend).toBeVisible();
+  await q("week").fill("36");
+  await expect(q("trend")).toHaveText("Trend +0.86 °C/decade");
+  await expect(q("chart")).toHaveAccessibleDescription(/Trend \+0.86 °C\/decade/);
+  await expect(q("chart").locator("circle")).toHaveCount(3);
+  const endpoints = () => trend.evaluate(line => {
+    const w = line.ownerSVGElement.clientWidth-49;
+    return [line.x1.baseVal.value,line.x2.baseVal.value].map(x=>(x-33)/w);
+  });
+  const [start,end] = await endpoints();
+  expect(start).toBeCloseTo((1990-1981)/45);
+  expect(end).toBeCloseTo((2020-1981)/45);
+  await q("in").click();
+  await expect(q("trend")).toHaveText("Trend +0.86 °C/decade");
+  expect((await endpoints())[0]).toBe(0);
+  await q("reset").click();
+  await q("week").fill("37");
+  await expect(trend).toHaveCount(0);
+  await expect(q("trend")).toBeHidden();
+  await q("week").fill("38");
+  await expect(q("trend")).toHaveText("Trend -0.30 °C/decade");
+  expect(await trend.evaluate(line=>line.y1.baseVal.value < line.y2.baseVal.value)).toBe(true);
+  await q("week").fill("9");
+  await expect(q("trend")).toHaveText("Trend 0.00 °C/decade");
+  await q("week").fill("29");
   await q("chart").press("ArrowLeft");
   await expect(q("date")).toHaveText("14–20 Jul · 2025");
   await expect(q("temperature")).toHaveText("10.05 °C");
@@ -1489,6 +1544,8 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await q("chart").press("End");
   await q("across").click();
   await expect(q("window")).toHaveText("6 Jul – 2 Aug");
+  await expect(trend).toHaveCount(0);
+  await expect(q("trend")).toBeHidden();
   await expect(q("range")).toHaveText("13–19 Jul");
   await q("chart").click({position:{x:33,y:100}});
   await expect(q("range")).toHaveText("6–12 Jul");
@@ -1531,6 +1588,11 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await q("week").fill("28");
   await q("year").selectOption("2000");
   await expect(q("temperature")).toHaveText("No data");
+  for (const width of [320,1280]) {
+    await page.setViewportSize({width,height:800});
+    await expect(q("trend")).toBeInViewport();
+    expect(await page.locator("#field-history").evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+  }
   const line = await q("chart").locator("[data-week='28']").getAttribute("d");
   expect(line.match(/M/g)).toHaveLength(2);
   await q("across").click();
@@ -1688,10 +1750,12 @@ test("Satellite blends chart pixels under overlays and measurements, and release
     });
     chartUnderTest.triggerRepaint();
   }))).toBeGreaterThan(5);
+  await enableSeaLevel(page);
   await page.locator("#field-level-metres").fill("30");
   await expect(page.locator("#field-chart-warning")).toContainText("Photos show present-day geography");
   await expect(reading).toHaveText("Actual: ≈−2,960 m");
   await page.locator("#field-level-reset").click();
+  await page.locator("#field-colours").click();
   await page.locator("#field-contours").uncheck();
   expect(imagery.requests).toHaveLength(count);
   await slider.press("Home");
@@ -1848,9 +1912,11 @@ test("Satellite blends building footprints above terrain and restores them witho
   expect(await gpuPixel(page)).toEqual(photo);
   await slider.press("Home");
   await expect.poll(()=>gpuPixel(page)).toEqual(building);
+  await enableSeaLevel(page);
   await page.locator("#field-level-metres").fill("30");
   await expect.poll(()=>gpuPixel(page)).not.toEqual(building);
   await page.locator("#field-level-reset").click();
+  await page.locator("#field-colours").click();
   await expect.poll(()=>gpuPixel(page)).toEqual(building);
   imagery.status = 429;
   await slider.press("End");
@@ -1949,6 +2015,7 @@ test("Hillshading lights land and seabed across a tile edge without changing rea
   }));
   await expect(toggle).not.toBeChecked();
   const today = await sample();
+  await enableSeaLevel(page);
   for (const level of [0,-120,10,-12000,9000]) {
     await page.locator("#field-level-metres").fill(String(level));
     const before = await sample();
@@ -2785,7 +2852,7 @@ test("the centred Layers button folds independently of the keyboard-accessible q
   await tab.press("Enter");
   await expect(tray).toHaveAccessibleName("Colours");
   await expect(tray.locator("label:visible")).toHaveText(["Fit land to view","Fit to view","Satellite"]);
-  await expect(tray.getByRole("slider")).toHaveCount(6);
+  await expect(tray.getByRole("slider")).toHaveCount(5);
   await expect(page.locator("#field-terrain")).toHaveCount(0);
   await land.press("ArrowUp");
   await expect(page.locator("#field-mountains")).toBeFocused();
@@ -2796,7 +2863,7 @@ test("the centred Layers button folds independently of the keyboard-accessible q
   await sea.click();
   await expect(land).toHaveAttribute("aria-expanded","false");
   await expect(tray).toHaveAccessibleName("Sea");
-  await expect(tray.locator("label:visible")).toHaveText(["Undersea landmarks","Wrecks","Sea surface temperature"]);
+  await expect(tray.locator("label:visible")).toHaveText(["Undersea landmarks","Wrecks","Sea level","Sea surface temperature"]);
   await expect(tray.getByRole("slider")).toHaveCount(0);
   await page.locator("#field-close-tray").press("Enter");
   await expect(tray).toBeHidden();
@@ -2864,11 +2931,25 @@ test("expanded Layers fits a phone and keeps sea level reachable on short screen
   const panel = page.locator("#field-layer-options"), button = page.locator("#field-layers");
   const closed = await button.boundingBox();
   await button.click();
-  await expect(panel.getByRole("slider")).toHaveCount(6);
+  await expect(panel.getByRole("slider")).toHaveCount(5);
   expect(await panel.evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
   expect(await button.boundingBox()).toEqual(closed);
-  await page.setViewportSize({width:320,height:280});
+  await page.locator("#field-sea").click();
+  const toggle = panel.getByRole("switch", {name:"Sea level"});
+  await expect(toggle).not.toBeChecked();
+  await expect(page.locator("#field-level-controls")).toBeHidden();
+  await toggle.check();
   const level = panel.getByRole("slider", {name:"Sea level"});
+  await level.fill("-120");
+  await button.click();
+  await button.click();
+  await expect(level).toHaveValue("-120");
+  await toggle.uncheck();
+  await expect(page.locator("#field-level-controls")).toBeHidden();
+  await expect(page.locator("#field-chart-warning")).not.toContainText("Simulated sea level");
+  await toggle.check();
+  await expect(level).toHaveValue("0");
+  await page.setViewportSize({width:320,height:280});
   await level.press("ArrowRight");
   await expect(level).toBeFocused();
   await expect(level).toBeInViewport({ratio:1});

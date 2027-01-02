@@ -111,8 +111,9 @@ contour levels, source resolution or the other surface's colours.
 ### Sea level
 
 At 0 m the chart uses today's water masks and the scale settings described
-above. Drag **Sea level**, use the arrow keys or enter whole metres. **Reset**
-restores 0 m and the original scale settings. Reloading also starts at 0 m.
+above. Turn on **Layers → Sea → Sea level**, then drag the slider, use the
+arrow keys or enter whole metres. **Reset** or switching the simulation off
+restores 0 m and the original scale settings. Reloading starts with it off.
 
 Away from zero, a cell below the selected level uses the depth ramp; other
 cells use the land ramp. Each scale now measures metres from that level.

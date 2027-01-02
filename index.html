@@ -189,6 +189,22 @@
                     <label>Undersea landmarks<input id="field-landmarks" type="checkbox" role="switch" autocomplete="off"></label>
                     <label>Wrecks<input id="field-wreck-dives" type="checkbox" role="switch" aria-describedby="field-wreck-hint" autocomplete="off"></label>
                     <small class="visually-hidden" id="field-wreck-hint">Numbers count nearby mapped wrecks, not dives. Select a group to inspect it or zoom in. A pin does not imply diving access.</small>
+                    <div id="field-level-panel">
+                      <div class="field-between">
+                        <label>Sea level<input id="field-level-toggle" type="checkbox" role="switch" aria-controls="field-level-controls" autocomplete="off"></label>
+                        <span id="field-level-state" hidden>Today</span>
+                      </div>
+                      <div id="field-level-controls" hidden>
+                        <div id="field-level-band" class="field-band">
+                          <input id="field-sea-level" type="range" step="1" value="0" aria-label="Sea level" aria-describedby="field-level-hint" autocomplete="off">
+                        </div>
+                        <div class="field-level-entry">
+                          <input id="field-level-metres" type="number" step="1" value="0" required aria-label="Sea level in metres" aria-describedby="field-level-hint" autocomplete="off"> m
+                          <button type="button" id="field-level-reset">Reset</button>
+                        </div>
+                        <small id="field-level-hint">Elevation only. Readings stay real.</small>
+                      </div>
+                    </div>
                     <div id="field-sst-panel">
                       <div class="field-between">
                         <label>Sea surface temperature<input id="field-sst" type="checkbox" role="switch" aria-controls="field-sst-controls" aria-describedby="field-sst-hint" autocomplete="off"></label>
@@ -230,17 +246,6 @@
                     <small id="field-geology-hint">Select a map feature, or press Enter at map centre.</small>
                   </div>
                   <div id="field-colours-options" hidden>
-                    <div id="field-level-controls">
-                      <div class="field-band-heading"><strong>Sea level</strong><span id="field-level-state">Today</span></div>
-                      <div id="field-level-band" class="field-band">
-                        <input id="field-sea-level" type="range" step="1" value="0" aria-label="Sea level" aria-describedby="field-level-hint" autocomplete="off">
-                      </div>
-                      <div class="field-level-entry">
-                        <input id="field-level-metres" type="number" step="1" value="0" required aria-label="Sea level in metres" aria-describedby="field-level-hint" autocomplete="off"> m
-                        <button type="button" id="field-level-reset">Reset</button>
-                      </div>
-                      <small id="field-level-hint">Elevation only. Readings stay real.</small>
-                    </div>
                     <template id="field-colour-scale">
                       <div class="field-band-heading"><strong></strong><span></span></div>
                       <div class="field-band">
@@ -333,6 +338,7 @@
       </div>
       <div class="field-between field-history-key">
         <span id="field-history-tint">Older <i></i> Newer</span><strong id="field-history-fixed" hidden></strong>
+        <span id="field-history-trend" hidden></span>
         <b id="field-history-selected"></b>
       </div>
       <div class="field-history-plot">
@@ -459,7 +465,7 @@
           <p>Sea surface temperature: <a href="https://www.ncei.noaa.gov/products/optimum-interpolation-sst">NOAA daily OISST v2.1</a> (Huang et al.), 0.25° grid (≈28 km north–south).</p>
         </section>
         <section><h3>Map layers</h3>
-          <p><strong>Colours</strong> controls the land and depth scales. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. <strong>Sea level</strong> changes the colours only. Drag from dry seabed (−12,000 m) to a submerged world (+9,000 m), or enter whole metres. Reset returns to today’s shoreline at 0 m.</p>
+          <p><strong>Colours</strong> controls the land and depth scales. Drag either handle, or fit each scale to the view. Turn fit off to adjust the current limits. In <strong>Sea</strong>, turn on <strong>Sea level</strong> to simulate a different shoreline without changing readings. Drag from dry seabed (−12,000 m) to a submerged world (+9,000 m), or enter whole metres. Reset or switch it off to return to 0 m.</p>
           <p>Simulated colours and fits use height above or depth below the selected level. This compares grid elevations, not connected water or flooding. Grey means no displayed grid. Many lakes show surface heights, not beds. Rivers are hidden. Source datums differ. Readings, contours and markers stay real: negative metres show depths below the source datum or lake reference, positive metres show elevation. Contour labels with a + show elevation; unsigned labels show depth.</p>
           <p><strong>Hillshading</strong> lights land and seabed from the northwest, including at simulated sea levels. It emphasises slopes in the available grid without changing depths, elevations or contours. A darker slope is not necessarily deeper.</p>
           <p><strong>Satellite</strong> blends <a href="https://www.esri.com/">Esri World Imagery</a> with the chart. At 0% only the chart shows; at 100% photography replaces its colours. Overlays and readings stay on top. Photography shows present-day geography even at simulated sea levels. Capture dates vary; imagery is not live. Online only.</p>
