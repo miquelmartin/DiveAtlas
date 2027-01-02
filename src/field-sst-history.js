@@ -1,4 +1,4 @@
-import { day, firstAnalysis, isoDate, weekCalendar } from "./field-sst-calendar.js";
+import { day, firstAnalysis, weekCalendar } from "./field-sst-calendar.js";
 import { drawLocator } from "./field-sst-locator.js";
 import { publicChartCache } from "./public-chart-cache.js";
 
@@ -213,18 +213,11 @@ export function temperatureHistory(signal, ocean) {
       by("-date").textContent = date + (preliminary ? " · Preliminary" : "");
       by("-selected").textContent = `${year} selected`;
       const values = [...series.values()].map(line => line[week-1]).filter(Number.isFinite);
-      by("-comparison").textContent = `${title} · ` + (values.length ?
-        `${Math.min(...values).toFixed(2)}–${Math.max(...values).toFixed(2)} °C across ${values.length} ${values.length === 1 ? "year" : "years"}` :
-        "No complete values loaded");
+      by("-comparison").textContent = failed ? "History unavailable" : !archive ? "Loading…" :
+        `${title} · ` + (values.length ?
+          `${Math.min(...values).toFixed(2)}–${Math.max(...values).toFixed(2)} °C across ${values.length} ${values.length === 1 ? "year" : "years"}` :
+          "No data");
       retry.hidden = !failed;
-      const missing = series.size - values.length;
-      by("-status").textContent = [
-        `${series.size}/${years.length} years loaded`,
-        missing ? `${missing} missing this week` : "",
-        failed ? "History unavailable" : !archive ? "Loading…" : "",
-      ].filter(Boolean).join(" · ");
-      by("-progress").max = years.length;
-      by("-progress").value = series.size;
       svg.setAttribute("aria-valuemin", min);
       svg.setAttribute("aria-valuemax", max);
       svg.setAttribute("aria-valuenow", focus);
@@ -233,7 +226,6 @@ export function temperatureHistory(signal, ocean) {
     }
     async function load() {
       failed = false;
-      by("-source").textContent = "";
       update();
       try {
         archive = await cellHistory(cell,published,options.signal);
@@ -252,9 +244,6 @@ export function temperatureHistory(signal, ocean) {
           return value == null || value === -9999 ? null : value/100;
         }));
       }
-      const end = firstMonday + archive.temperatures.length*7*day-day;
-      const n = archive.preliminary.length;
-      by("-source").textContent = `Weeks through ${isoDate(end)}. Daily data through ${isoDate(archive.latest)}. ${n} preliminary ${n === 1 ? "week" : "weeks"}.`;
       update();
     }
     function select(a, w = week) {

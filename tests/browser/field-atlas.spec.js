@@ -1389,7 +1389,7 @@ test("Sea surface temperature history compares and zooms all years from one cach
   const q = suffix => page.locator(`#field-history-${suffix}`);
   await expect(q("area")).toContainText("≈22 × 28 km");
   await expect(q("retry")).toBeVisible();
-  await expect(q("status")).toContainText("History unavailable");
+  await expect(q("comparison")).toHaveText("History unavailable");
   await q("retry").click();
   await expect(q("temperature")).toHaveText("Loading…");
   slow.resolve();
@@ -1411,7 +1411,9 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(q("across")).toHaveAccessibleName("Compare 13–19 Jul across years");
   await expect(q("chart")).toContainText("Mar");
   await expect(q("chart")).not.toContainText("W29");
-  await expect(q("status")).toHaveText("46/46 years loaded · 1 missing this week");
+  await expect(q("comparison")).toContainText("10.00–10.09 °C across 45 years");
+  await expect(q("chart")).toHaveAccessibleDescription(/compare that week across years/);
+  await expect(page.locator("#field-history")).not.toContainText(/years loaded|Weeks through/);
   await expect(q("chart").locator("[data-year]")).toHaveCount(46);
   await expect(q("chart")).toContainText("24");
   for(let i=0;i<4;i++) await q("in").click();
@@ -1458,7 +1460,7 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(q("range")).toHaveText("29 Dec–4 Jan");
   await expect(q("date")).toHaveText("29 Dec–4 Jan · 2025/26");
   await expect(q("temperature")).toHaveText("No data");
-  await expect(q("status")).toContainText("46 missing this week");
+  await expect(q("comparison")).toHaveText("29 Dec–4 Jan · No data");
   await expect(q("chart").locator("circle")).toHaveCount(0);
   await q("year").selectOption("2024");
   await q("week").fill("9");
@@ -1490,7 +1492,7 @@ test("Sea surface temperature history compares and zooms all years from one cach
   await expect(page.locator("#field-sst-week")).toHaveValue("29");
   await expect(page.locator("#field-sounding")).toHaveText("≈−508 m");
   await page.locator("#field-sst-history").click();
-  await expect(q("status")).toContainText("46/46 years loaded");
+  await expect(q("comparison")).toContainText("across 45 years");
   expect(paths).toHaveLength(2);
 });
 

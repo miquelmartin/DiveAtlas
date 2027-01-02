@@ -317,7 +317,10 @@
       <header><h2 id="field-history-heading">Surface temperature history</h2>
         <small id="field-history-location"></small>
         <small id="field-history-area"></small>
-        <canvas id="field-history-map" width="328" height="196" role="img" aria-label="NOAA cell locator"></canvas>
+        <div class="field-history-locator">
+          <canvas id="field-history-map" width="328" height="196" role="img" aria-label="NOAA cell locator"></canvas>
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
+        </div>
         <button type="button" id="field-history-close" aria-label="Close history">×</button>
       </header>
       <div class="field-between field-history-summary">
@@ -333,6 +336,7 @@
         <b id="field-history-selected"></b>
       </div>
       <div class="field-history-plot">
+        <span id="field-history-help" hidden></span>
         <svg id="field-history-chart" role="slider" tabindex="0" aria-describedby="field-history-help"></svg>
         <div id="field-history-marker">
           <span id="field-history-tip"></span>
@@ -351,7 +355,10 @@
         </div>
       </div>
       <label class="field-between" for="field-history-week">Dates<input id="field-history-week" type="range" min="1" step="1"><output id="field-history-range"></output></label>
-      <div id="field-history-comparison"></div>
+      <div class="field-between field-history-result">
+        <span id="field-history-comparison" role="status"></span>
+        <button type="button" id="field-history-retry" hidden>Retry</button>
+      </div>
       <div id="field-history-fading">
         <label for="field-history-fade">Fade older years</label>
         <div class="field-history-step" role="group" aria-label="Fade presets">
@@ -361,13 +368,6 @@
         <input id="field-history-fade" type="range" min="0" max="100" value="80">
         <output id="field-history-amount" for="field-history-fade"></output>
       </div>
-      <progress id="field-history-progress" aria-label="History years loaded"></progress>
-      <div class="field-between"><small id="field-history-status" role="status"></small>
-        <button type="button" id="field-history-retry" hidden>Retry</button>
-      </div>
-      <p id="field-history-help"></p>
-      <small>NOAA OISST v2.1 · Monday–Sunday means since September 1981. <span id="field-history-source"></span>
-        Coastline © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> via VersaTiles.</small>
     </dialog>
     <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
       <section class="account-panel" aria-label="Microsoft account and cloud library">
