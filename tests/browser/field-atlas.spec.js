@@ -1378,7 +1378,7 @@ test("Sea surface temperature follows published weeks through a delayed year rol
   await page.locator("#field-sea").click();
   const toggle = page.locator("#field-sst"), value = page.locator("#field-sst-value");
   const year = page.getByRole("slider",{name:"Year",exact:true});
-  const week = page.locator("#field-sst-week"), latest = page.locator("#field-sst-latest");
+  const week = page.locator("#field-sst-week");
   await page.route("**/api/sst/v3/latest", r => r.fulfill({status:503}), {times:1});
   await toggle.click();
   await expect(page.locator("#field-sst-hint")).toContainText("Latest week unavailable");
@@ -1386,6 +1386,7 @@ test("Sea surface temperature follows published weeks through a delayed year rol
   expect(dates).toEqual([]);
   await toggle.check();
   await expect(value).toHaveText("≈15.6 °C");
+  await expect(page.locator("#field-sst-panel").getByRole("button")).toHaveText(["History"]);
   await expect(year).toHaveAttribute("max","2026");
   await expect(year).toHaveValue("2026");
   await expect(week).toHaveValue("52");
@@ -1403,12 +1404,14 @@ test("Sea surface temperature follows published weeks through a delayed year rol
   await year.fill("2025");
   await expect(page.locator("#field-chart-warning")).toContainText("temperature unavailable");
   await expect(value).toBeEmpty();
-  await latest.click();
+  await toggle.uncheck();
+  await toggle.check();
   await expect(year).toHaveValue("2026");
   await expect(week).toHaveValue("52");
   await expect(value).toHaveText("≈15.6 °C");
   coverage.weekEnding = "2027-01-03";
-  await latest.click();
+  await toggle.uncheck();
+  await toggle.check();
   await expect(year).toHaveValue("2027");
   await expect(year).toHaveAttribute("max","2027");
   await expect(week).toHaveValue("1");

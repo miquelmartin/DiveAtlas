@@ -12,7 +12,7 @@ Contour lines use the source grid's depth interval, not the selected colour limi
 
 ### Sea surface temperature
 
-Enabling the overlay or pressing **Latest** reads the last complete Sunday from the published archive (`GET /api/sst/v3/latest`). This sets the year and week and limits the sliders to published coverage, regardless of the device date. Week 1 contains 1 January. A complete week crossing New Year opens in the year of its Sunday.
+Enabling the overlay reads the last complete Sunday from the published archive (`GET /api/sst/v3/latest`). This sets the year and week and limits the sliders to published coverage, regardless of the device date. Week 1 contains 1 January. A complete week crossing New Year opens in the year of its Sunday.
 
 Each Monday–Sunday mean uses seven daily [NOAA NCEI OISST v2.1](https://www.ncei.noaa.gov/products/optimum-interpolation-sst) analyses (Huang et al., [doi:10.25921/RE9P-PT57](https://doi.org/10.25921/RE9P-PT57)). The first complete week starts 7 September 1981. A missing day leaves a gap. The crosshair always samples the native cell, even when the map shows aggregates of valid cells at low zoom. The chart mask excludes land and inland water. Native gaps stay transparent. The map rounds to 0.1 °C; blue and red saturate at 0 and 32 °C without clipping readings.
 

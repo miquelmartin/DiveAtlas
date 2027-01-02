@@ -9,7 +9,7 @@ const by = name => document.getElementById(`field-sst${name}`);
 
 export function fieldSST(map, scheme, rasters, ocean, band, changed) {
   const toggle = by(""), hint = by("-hint"), value = by("-value"), slider = by("-week");
-  const year = by("-year"), reset = by("-latest");
+  const year = by("-year");
   const listeners = new AbortController(), options = { signal: listeners.signal };
   const surface = surfaceTiles();
   const history = temperatureHistory(listeners.signal, ocean);
@@ -165,7 +165,7 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
     toggle.disabled = !navigator.onLine || !!band.level;
     message = "";
     if (!navigator.onLine || map.getContainer().inert) toggle.checked = false;
-    if (!toggle.checked || event?.target === reset) published = null;
+    if (!toggle.checked) published = null;
     by("-controls").hidden = !published || toggle.disabled;
     by("-history").hidden = by("-controls").hidden;
     if (by("-controls").hidden) history.close();
@@ -191,7 +191,6 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
     changed();
   }
   toggle.addEventListener("change", update, options);
-  reset.addEventListener("click", update, options);
   year.addEventListener("input", update, options);
   slider.addEventListener("input", update, options);
   document.addEventListener("visibilitychange", update, options);
