@@ -194,7 +194,6 @@ test.describe("Regional crossings", () => {
     await page.reload();
     await page.waitForFunction(() => window.chartUnderTest?.getLayer("field-bathymetry"), null, { timeout: 10000 });
     await page.locator("#field-layers").click();
-    await page.locator("#field-land").click();
     await expect(toggle).toBeChecked();
     await context.setOffline(true);
     await go([2.17,41.38], 7.88);
@@ -315,7 +314,7 @@ test("a missing Gazetteer snapshot leaves the chart usable and can be retried", 
   await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({ layers: ["landmarks"] }).length)).toBeGreaterThan(0);
 });
 
-test("Layers restores only overlays on reload and browser restart, not in a fresh profile", async ({ playwright, page: fresh, baseURL }, info) => {
+test("Layers remembers its group across reloads but only overlays across browser restarts", async ({ playwright, page: fresh, baseURL }, info) => {
   const profile = info.outputPath("browser-profile");
   const launch = () => playwright.chromium.launchPersistentContext(profile, { baseURL, serviceWorkers: "block" });
   const data = numeric(-1), cells = new Float32Array(data, 0, 256*256);
@@ -339,8 +338,10 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await page.getByRole("button", { name:"Layers", exact:true }).click();
   };
   const toggle = (page, name) => page.getByRole("switch", { name });
-  async function checkRestored(page) {
+  async function checkRestored(page, group) {
     await menu(page);
+    await expect(page.locator("#field-layer-tray")).toHaveAccessibleName(group);
+    if (group !== "Colours") await page.locator("#field-colours").click();
     await expect(page.locator("#field-terrain")).toHaveCount(0);
     await expect(page.locator("#field-terrain-window")).toBeVisible();
     await expect(toggle(page, "Fit land to view")).not.toBeChecked();
@@ -391,12 +392,13 @@ test("Layers restores only overlays on reload and browser restart, not in a fres
     await page.locator("#field-sea").click();
     await toggle(page, "Undersea landmarks").check();
     await page.reload();
-    await checkRestored(page);
+    await checkRestored(page, "Sea");
+    await page.locator("#field-sea").click();
     await context.close();
     context = await launch();
     page = context.pages()[0];
     await setup(page);
-    await checkRestored(page);
+    await checkRestored(page, "Colours");
     await toggle(page, "Contour lines").uncheck();
     await page.reload();
     await menu(page);
@@ -426,10 +428,11 @@ for (const unavailable of [false, true]) {
   test(`Layers stays usable with ${unavailable ? "blocked" : "malformed"} browser preferences`, async ({ page }) => {
     await page.addInitScript(blocked => {
       if (blocked) {
-        Object.defineProperty(window, "localStorage", {
+        for (const key of ["localStorage", "sessionStorage"]) Object.defineProperty(window, key, {
           get() { throw new DOMException("Storage blocked", "SecurityError"); },
         });
       } else {
+        sessionStorage.setItem("diveatlas-last-layer-group", "field-layers");
         localStorage.setItem("diveatlas-layer-landmarks", "{");
         localStorage.setItem("diveatlas-layer-contours", '"true"');
       }
@@ -445,6 +448,9 @@ for (const unavailable of [false, true]) {
     await expect(landmarks).not.toBeChecked();
     await landmarks.check();
     await expect.poll(() => page.evaluate(() => chartUnderTest.queryRenderedFeatures({layers:["landmarks"]}).length)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await page.locator("#field-layers").press("Enter");
+    await expect(landmarks).toBeChecked();
   });
 }
 
@@ -1577,7 +1583,7 @@ test("Sea surface temperature changes weekly on mobile, including leap day, and 
   await expect(value).toBeVisible();
   await expect(page.locator("#field-sounding")).toHaveText("≈−125 m");
   await page.locator("#field-layers").click();
-  await page.locator("#field-sea").click();
+  await expect(week).toHaveAttribute("aria-valuetext","1–7 Jul");
   await week.press("End");
   await page.locator("#field-sst").uncheck();
   await page.waitForTimeout(250);
@@ -2647,7 +2653,6 @@ test("Geology loads independent plate and volcano catalogues on demand and inspe
   await expect(details).toContainText("79.7 mm/year");
   await go([178.478,-35.745],7);
   await page.locator("#field-layers").click();
-  await page.locator("#field-geology").click();
   await page.locator("#field-volcanoes").check();
   await visible("volcanoes");
   await centre.click();
@@ -2657,7 +2662,6 @@ test("Geology loads independent plate and volcano catalogues on demand and inspe
   await expect(details.locator("a")).toHaveAttribute("href","https://volcano.si.edu/volcano.cfm?vn=241130");
   await context.setOffline(true);
   await page.locator("#field-layers").click();
-  await page.locator("#field-geology").click();
   await page.locator("#field-volcanoes").uncheck();
   await expect(details).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>!!chartUnderTest.getSource("plates"))).toBe(true);
@@ -2757,9 +2761,57 @@ test("the centred Layers button folds independently of the keyboard-accessible q
   await tab.click();
   await expect(page.locator("#field-layer-options")).toBeHidden();
   await tab.click();
-  await expect(page.locator("#field-terrain-window")).toBeVisible();
+  await expect(tray).toHaveAccessibleName("Sea");
+  await land.press("ArrowUp");
   await page.locator("#field-plus").click();
   await expect(tab).toHaveAttribute("aria-expanded","false");
+  await tab.press("Enter");
+  await expect(tray).toHaveAccessibleName("Land");
+});
+
+test.describe("Touch Layers", () => {
+  test.use({ hasTouch: true });
+  test("quick and tray switches sit just left of their clickable labels", async ({page}) => {
+    await open(page,320,568,[],[]);
+    const panel = page.locator("#field-layer-options");
+    await page.locator("#field-layers").tap();
+    await panel.getByText("Hillshading", {exact:true}).tap({position:{x:50,y:20}});
+    const hillshading = panel.getByRole("switch", {name:"Hillshading"});
+    await expect(hillshading).toBeChecked();
+    await hillshading.press("Space");
+    await expect(hillshading).not.toBeChecked();
+    for (const width of [280,320,390,1280]) {
+      await page.setViewportSize({width,height:740});
+      for (const group of ["colours","land","sea","geology"]) {
+        const button = panel.locator(`#field-${group}`);
+        if (await button.getAttribute("aria-expanded") !== "true") await button.tap();
+        const misplaced = await panel.getByRole("switch").evaluateAll(switches => switches.filter(control => {
+          const label = control.labels[0], box = label.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents([...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE));
+          const text = range.getBoundingClientRect(), toggle = control.getBoundingClientRect();
+          const gap = text.left - toggle.right;
+          return gap < 3 || gap > 12 || toggle.left < 0 || text.right > innerWidth ||
+            text.right > box.right + 1 || text.top < box.top - 1 || text.bottom > box.bottom + 1;
+        }).map(control => control.id));
+        expect(misplaced, `${group} at ${width}px`).toEqual([]);
+      }
+    }
+  });
+
+  test("tapping the map or collapsing the active group keeps the last tray", async ({page}) => {
+    await open(page,390,680,[],[]);
+    const layers = page.locator("#field-layers"), geology = page.locator("#field-geology");
+    await layers.tap();
+    await geology.tap();
+    await geology.tap();
+    await expect(page.locator("#field-layer-tray")).toBeHidden();
+    await page.locator("#field-map .maplibregl-canvas").tap({position:{x:90,y:160}});
+    await expect(layers).toHaveAttribute("aria-expanded","false");
+    await layers.tap();
+    await expect(geology).toHaveAttribute("aria-expanded","true");
+    await expect(page.locator("#field-plates")).toBeVisible();
+  });
 });
 
 test("expanded Layers fits a phone and keeps sea level reachable on short screens", async ({page}) => {
