@@ -137,7 +137,8 @@ for (const upgrade of [false, true]) {
       expect(assets).toEqual(expect.arrayContaining(["/src/field-profile.js", "/src/statistics-chart.js", "/src/view-model.js"]));
       expect(assets).toEqual(expect.arrayContaining(["/src/field-depth-band.js", "/src/field-contours.js",
         "/src/field-contour-worker.js", "/src/field-hillshade.js", "/src/field-imagery.js", "/src/field-chart-tiles.js", "/src/field-regional.js", "/src/field-extrema.js",
-        "/src/field-geology.js", "/src/field-earthquakes.js", "/src/field-sst.js", "/src/field-sst-normals.js"]));
+        "/src/field-geology.js", "/src/field-earthquakes.js", "/src/field-sst.js", "/src/field-sst-normals.js",
+        "/src/field-sst-calendar.js", "/src/field-sst-history.js"]));
       expect(assets.filter(p => retired.includes(p))).toEqual([]);
       expect(requests.filter(p => retired.includes(p))).toEqual([]);
       await expect(page.locator("#field-access, #field-centres, a[href*='dive-facilities']")).toHaveCount(0);

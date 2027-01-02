@@ -645,7 +645,8 @@ export function attachChart(map, status, { deferDetail = false, onInitialView } 
     warning.hidden = !message;
     const sample = lastSample && readoutAt ? `Last pan sample: ${readout}` : readout;
     const details = (band.level ? "Simulation affects colours only. " : "") +
-      (sample || message || "No centre reading yet.");
+      (sample || message || "No centre reading yet.") +
+      (sst.reading ? ` · Weekly sea surface average ${sst.reading}` : "");
     if (status.textContent !== details) status.textContent = details;
     const label = centreLabel ? `${band.level ? "Actual: " : ""}${lastSample ? "Last: " : ""}${centreLabel}` : panning ? "—" : "";
     if (sounding.textContent !== label) sounding.textContent = label;

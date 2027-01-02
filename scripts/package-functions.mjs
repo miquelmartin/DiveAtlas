@@ -12,7 +12,7 @@ for (const file of await readdir("server")) {
   if (file.endsWith(".js")) await cp(resolve("server", file), resolve(output, "server", file));
 }
 await mkdir(resolve(output, "src"));
-for (const file of ["backup.js", "config.js", "db.js", "utils.js"]) {
+for (const file of ["backup.js", "config.js", "db.js", "utils.js", "field-sst-calendar.js"]) {
   await cp(resolve("src", file), resolve(output, "src", file));
 }
 await mkdir(resolve(output, "public"));

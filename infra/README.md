@@ -131,6 +131,14 @@ After opt-in, the browser reads MapServer `copyrightText` for [interactive attri
 
 Camera zoom 22 corresponds to Esri level 23 (256 px tiles). Above level 12 the browser checks MapServer `tilemap` coverage in shared blocks, then requests the finest available tile for each visible area. Neighbouring tiles reuse the same parent image when magnified. Coverage and images are held in memory only while Satellite is active. The scale reports the served tile spacing at the centre, not the resolution of the original acquisition.
 
+## Weekly surface temperature
+
+No registration, extra resource, scheduled job or backfill is required. Package the app normally (including `jsfive` and the checked-in NOAA normals). Functions need outbound HTTPS to `www.ncei.noaa.gov`, `noaa-cdr-sea-surface-temp-optimum-interpolation-pds.s3.amazonaws.com` and `upwell.pfeg.noaa.gov`, plus the existing conditional reads/writes to `libraries`. The decoder and its notices are installed by `npm ci --omit=dev`.
+
+On a miss `server/sst-worker.js` builds exactly the requested week. It reads packaged daily normals or downloads seven OISST files (~11 MB, three at a time), validates the date and grid, then emits 85 gzip tiles in one shared JSON blob (~0.45 MB Typical, ~0.69 MB analysis). No source NetCDF is retained. An ordinary cold build costs one cache read and two writes, plus NOAA traffic and Functions execution; 100 distinct analysis weeks use roughly 69 MB of stored results. Actual charges depend on the account's rates and traffic. Two concurrent builds and two separate annual cell queries per Node process are allowed. Conditional blob claims coalesce concurrent misses across instances. A point miss fetches ~16 KB from NOAA, not 52 world grids. Cold point requests may take minutes (165 s upstream timeout, below Azure's 230 s HTTP limit).
+
+Entries under `libraries/public-chart/sst/v2/` refresh on demand: six hours for preliminary weeks, one day for recent point series, one year for older or final results. Failed loads back off for 15 seconds. For a targeted prewarm or rebuild request the affected Monday's z0 tile through the authenticated API; invalidate the affected cached blob and restart warm workers first if forcing a rebuild. Change the API/cache version on incompatible format or algorithm changes and bump the service worker. To reclaim disused blobs, optionally merge a block-blob lifecycle rule for **only** `libraries/public-chart/sst/v2/` (e.g. 365 days after modification); expiry is enforced independently of cleanup. Never apply chart retention to library snapshots or originals.
+
 ## Frontend API contract
 
 All API responses are `Cache-Control: no-store`; no CORS origins are enabled.
@@ -149,6 +157,8 @@ Every cookie-authenticated mutation requires an exact matching `Origin` and
 | `POST /api/admin/invitations` | Owner only, `{}`; return `{token,expiresAt}` once |
 | `POST /api/admin/access` | Owner only, `{userId,status:"denied"}`; revoke an admitted user |
 | `GET /api/library` | Approved/owner only: `{backup,revision}` and `ETag` |
+| `GET /api/sst/v2/{mode}/{YYYY-MM-DD}/{z}/{x}/{y}` | Approved/owner only. `typical` or `year`, Monday UTC. Equal-angle 180×90 gzip int16 LE, tenths °C, −9999 missing. 2^z tiles per side, 0–3; origin 0° E, 90° S. `X-SST-Status` and `X-SST-Expires` (Unix ms). |
+| `GET /api/sst/v2/history/{year}/{column}/{row}` | Approved/owner only. Native zero-based cell (1440×720); `{firstMonday,temperatures}` with one °C value or null per calendar week. |
 | `PUT /api/library` | Approved/owner only: `{backup}`, exact prior `If-Match`; return `{revision}` and `ETag` |
 | `PATCH /api/library/mappings` | Approved/owner only: `{upsert,remove}` (mapping rows and keys), exact prior `If-Match` and `X-DiveAtlas-Account`; return `{revision}` and `ETag`. The server still reads and conditionally replaces the snapshot blob. |
 | `POST /api/sources/begin` | Approved/owner only, `If-Match`; ensure a private original-file container and return the revision to use for this batch |

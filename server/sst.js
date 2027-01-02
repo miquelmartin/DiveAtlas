@@ -1,0 +1,151 @@
+import { Worker } from "node:worker_threads";
+import { setTimeout as pause } from "node:timers/promises";
+import { SST_EDITION } from "../src/config.js";
+import { day, firstAnalysis, isoDate, weekCalendar } from "../src/field-sst-calendar.js";
+import { HttpError } from "./library.js";
+
+const hour = 3600000;
+const unavailable = () => new HttpError(503, "sst_unavailable", "Temperature unavailable. Try again later.");
+const invalid = () => new HttpError(400, "invalid_sst", "Choose an available week or chart cell.");
+
+function buildWeek(start, normals) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./sst-worker.js", import.meta.url), { workerData: { start, normals } });
+    const timer = setTimeout(() => worker.terminate(), 80000);
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", () => {
+      clearTimeout(timer);
+      reject(unavailable());
+    });
+  });
+}
+
+// A point query never requests map tiles or runs a global week build. The
+// final-only ERDDAP record can have gaps, so join by date, not row number.
+export async function pointYear(year, x, y, request = fetch) {
+  const calendar = weekCalendar(year);
+  const first = +calendar.range(1).start, last = +calendar.range(calendar.count).end;
+  // In early January the first day may be newer than the last final analysis.
+  // Include a short lead-in so ERDDAP can still return a valid (gapped) year.
+  const from = Math.max(Math.min(first, Math.floor(Date.now() / day) * day - 60 * day), firstAnalysis);
+  const stop = last > Date.now() - 60 * day ? "last" : `(${isoDate(last)}T12:00:00Z)`;
+  const query = `sst[(${isoDate(from)}T12:00:00Z):1:${stop}][0][${y}][${x}]`;
+  const url = "https://upwell.pfeg.noaa.gov/erddap/griddap/oisst_rclone.csv?" + encodeURIComponent(query);
+  // Annual cell subsets can take over 90 s. Stay below Azure's 230 s HTTP limit.
+  const response = await request(url, { signal: AbortSignal.timeout(165000), redirect: "error" });
+  if (!response.ok) throw unavailable();
+  const csv = await response.text();
+  const rows = csv.trim().split(/\r?\n/);
+  if (rows[0] !== "time,depth,latitude,longitude,sst" || rows.length < 3 || rows.length > 450) throw unavailable();
+  const values = new Map();
+  for (const row of rows.slice(2)) {
+    const [date, depth, lat, lon, t] = row.split(",");
+    const time = Date.parse(date) - day / 2;
+    if (!Number.isInteger(time / day) || +depth !== 0 || +lat !== y / 4 - 89.875 || +lon !== x / 4 + 0.125)
+      throw unavailable();
+    if (t && +t >= -3 && +t <= 45) values.set(time, Math.round(+t * 100));
+  }
+  const temperatures = Array.from({ length: calendar.count }, (_, i) => {
+    const start = first + i * 7 * day;
+    let sum = 0;
+    for (let d = 0; d < 7; d++) {
+      const t = values.get(start + d * day);
+      if (t === undefined) return null;
+      sum += t;
+    }
+    return Math.round(sum / 7) / 100;
+  });
+  return { firstMonday: isoDate(first), temperatures, transferred: Buffer.byteLength(csv) };
+}
+
+export function temperatureService({ build = buildWeek, history = pointYear } = {}) {
+  const pending = new Map(), hot = new Map();
+  let builds = 0, queries = 0;
+
+  // Claim a miss using the same conditional blob writes as the library.
+  // A crashed builder's claim expires; another instance can then take over.
+  async function resolve(store, name, load, point) {
+    const deadline = Date.now() + (point ? 180000 : 85000);
+    while (Date.now() < deadline) {
+      const saved = await store.read(name);
+      if (saved?.value.until > Date.now()) {
+        if (saved.value.failed) throw unavailable();
+        return saved.value;
+      }
+      if (saved?.value.busy > Date.now()) {
+        await pause(point ? 3000 : 750);
+        continue;
+      }
+      if (point ? queries >= 2 : builds >= 2)
+        throw new HttpError(429, "sst_busy", "Temperature service busy. Try again shortly.");
+      if (point) queries++; else builds++;
+      try {
+        let revision;
+        try {
+          revision = await store.write(name, { busy: Date.now() + (point ? 185000 : 90000) }, saved?.revision ?? "0");
+        } catch (error) {
+          if (error.code === "stale_revision") continue;
+          throw error;
+        }
+        let data;
+        try {
+          data = await load();
+        } catch (error) {
+          await store.write(name, { failed: true, until: Date.now() + 15000 }, revision);
+          throw error;
+        }
+        const lifetime = point && +new Date(data.firstMonday) + 450 * day > Date.now() ? day :
+          data.preliminary ? 6 * hour : 365 * day;
+        const value = { ...data, until: Date.now() + lifetime };
+        await store.write(name, value, revision);
+        return value;
+      } finally {
+        if (point) queries--; else builds--;
+      }
+    }
+    throw unavailable();
+  }
+
+  function cached(store, key, load, point = false) {
+    const name = `public-chart/sst/v2/${key}.json`;
+    if (hot.get(name)?.until > Date.now()) return hot.get(name);
+    if (!pending.has(name)) {
+      const job = resolve(store, name, load, point).then(value => {
+        hot.set(name, value);
+        if (hot.size > 6) hot.delete(hot.keys().next().value);
+        return value;
+      }).finally(() => pending.delete(name));
+      pending.set(name, job);
+    }
+    return pending.get(name);
+  }
+
+  return async (path, store) => {
+    const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    const point = /^\/api\/sst\/v2\/history\/(\d{4})\/(\d{1,4})\/(\d{1,3})$/.exec(path);
+    if (point) {
+      const [year, x, y] = point.slice(1).map(Number);
+      if (year < 1981 || year > new Date().getUTCFullYear() || x >= 1440 || y >= 720) throw invalid();
+      const { firstMonday, temperatures } = await cached(store, `point/${year}/${x}/${y}`,
+        () => history(year, x, y), true);
+      return { status: 200, headers, jsonBody: { firstMonday, temperatures } };
+    }
+    const tile = /^\/api\/sst\/v2\/(typical|year)\/(\d{4}-\d\d-\d\d)\/([0-3])\/([0-7])\/([0-7])$/.exec(path);
+    if (!tile) throw invalid();
+    const [, mode, date, z, x, y] = tile;
+    const start = Date.parse(date), normals = mode === "typical";
+    if (new Date(start).getUTCDay() !== 1 || isoDate(start) !== date ||
+        +x >= 2 ** z || +y >= 2 ** z || start < Date.UTC(1980, 11, 26) ||
+        start > Date.UTC(new Date().getUTCFullYear() + 1, 0, 1) ||
+        (!normals && (start < firstAnalysis || start + 7 * day > Date.now()))) throw invalid();
+    const key = normals ? `${SST_EDITION}/${date.slice(5)}-${isoDate(start + 6 * day).slice(5)}` : date;
+    const { tiles, preliminary, until } = await cached(store, key, () => build(start, normals));
+    return {
+      status: 200, body: Buffer.from(tiles[`${z}/${x}/${y}`], "base64"),
+      headers: { ...headers, "Content-Type": "application/gzip",
+        "X-SST-Status": normals ? "typical" : preliminary ? "preliminary" : "final",
+        "X-SST-Expires": String(until) },
+    };
+  };
+}

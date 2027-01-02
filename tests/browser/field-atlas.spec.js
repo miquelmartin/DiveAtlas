@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { mockCloud } from "./cloud-api.js";
+import { temperatureService } from "../../server/sst.js";
+import { weekCalendar, isoDate } from "../../src/field-sst-calendar.js";
+import { gzipSync } from "node:zlib";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { bathymetryGrids, numericTileURL, tileAt } from "../../src/field-bathymetry.js";
 import { numeric, oceanPolygon, oceanTile, summitTile, vectorLayer } from "../fixtures/ocean-grid.js";
@@ -1214,56 +1217,57 @@ async function mockImagery(page) {
   return state;
 }
 
-async function mockSST(page) {
-  const state = { requests: [], day: new Date(Date.now() - 86400000).toISOString().slice(0,10) };
-  const tile = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 256;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "rgb(255, 180, 0)";
-    ctx.fillRect(0,0,128,256);
-    return canvas.toDataURL().split(",")[1];
+async function temperatureRoutes(page) {
+  const service = temperatureService();
+  const records = new Map();
+  const store = {
+    read: async key => records.get(key),
+    write: async (key,value) => { records.set(key,{value}); return "1"; },
+  };
+  await page.route("**/api/sst/**", async r => {
+    const path = new URL(r.request().url()).pathname;
+    if (path.includes("/year/")) {
+      if (!path.includes("/2025-12-29/")) return r.fulfill({status:404});
+      const grid = new Int16Array(180 * 90).fill(220);
+      grid[66 * 180 + 11] = -9999;
+      return r.fulfill({body:gzipSync(grid),headers:{"X-SST-Status":"final","X-SST-Expires":"2000000000000"}});
+    }
+    const response = await service(path, store);
+    await r.fulfill(response);
   });
-  await page.route("https://gibs.earthdata.nasa.gov/**", async route => {
-    const request = route.request(), url = request.url();
-    state.requests.push({url, headers:request.headers()});
-    const day = url.includes("/default/default/") ? state.day : state.tileDay ?? state.day;
-    return route.fulfill({contentType:"image/png",body:Buffer.from(tile,"base64"),headers:{
-      "Access-Control-Expose-Headers":"Layer-Time-Actual", "Layer-Time-Actual":`${day}T00:00:00Z`,
-    }});
-  });
-  return state;
 }
 
-test("Sea surface temperature pins NASA's date, masks gaps and leaves depth and chart ink independent", async ({page}) => {
-  const sst = await mockSST(page);
+test("Sea surface temperature blends weekly normals without changing depth or chart ink", async ({page}) => {
+  await page.clock.setFixedTime(new Date(2027,0,2,12));
+  const requests = [];
+  page.on("request", r => { if (r.url().includes("/api/sst/")) requests.push(r); });
   await mockImagery(page);
   await mockChartSources(page);
   await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({body:Buffer.from(numeric(-230))}));
   await open(page,1080,740,[],[]);
-  const go = lng => page.evaluate(lng => { chartUnderTest.jumpTo({center:[lng,0.4],zoom:9}); },lng);
-  await go(0.4);
+  await temperatureRoutes(page);
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:9});});
   await waitForChartTiles(page);
   const base = await gpuPixel(page);
-  const key = page.locator("#field-sst-key"), value = page.locator("#field-sst-value");
+  const value = page.locator("#field-sst-value");
   await page.locator("#field-layers").click();
   await page.locator("#field-sea").click();
   const toggle = page.getByRole("switch",{name:"Sea surface temperature"});
   await expect(toggle).not.toBeChecked();
-  expect(sst.requests).toHaveLength(0);
+  expect(requests).toHaveLength(0);
   await toggle.check();
-  await expect(value).toHaveText("≈23.9 °C");
-  await expect(page.locator("#field-sst-date")).toHaveText(
-    new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeZone:"UTC"}).format(Date.parse(sst.day)));
+  await expect(value).toHaveText("≈15.6 °C");
+  await expect(page.locator("#field-sst-selection")).toHaveText("28 Dec–3 Jan");
+  await expect(page.locator("#field-sst-key")).toHaveCount(0);
   await waitForChartTiles(page);
   const blended = await gpuPixel(page);
-  for (const [i, channel] of [255,180,0].entries())
-    expect(Math.abs(blended[i] - (base[i]*0.2 + channel*0.8))).toBeLessThanOrEqual(1);
+  for (const [i, channel] of [112,212,213].entries())
+    expect(Math.abs(blended[i] - (base[i]*0.58 + channel*0.42))).toBeLessThanOrEqual(2);
   await expect(page.locator("#field-sounding")).toHaveText("≈−230 m");
-  expect(sst.requests.some(r=>r.url.endsWith(`/${sst.day}/GoogleMapsCompatible_Level7/7/63/64.png`))).toBe(true);
-  for (const {url,headers} of sst.requests) {
-    expect(headers.referer ?? headers.cookie ?? headers.authorization).toBeUndefined();
-    expect(url).not.toMatch(/\?|0\.4/);
+  expect(requests.length).toBeGreaterThan(0);
+  for (const request of requests) {
+    expect(request.url()).toMatch(/\/api\/sst\/v2\/typical\/2026-12-28\/3\/\d\/\d$/);
+    expect(request.headers().referer).toBeUndefined();
   }
   await page.locator("#field-colours").click();
   await page.locator("#field-imagery").check();
@@ -1273,101 +1277,159 @@ test("Sea surface temperature pins NASA's date, masks gaps and leaves depth and 
   expect(await order()).toEqual(["field-imagery","field-sst","field-chart-ink"]);
   await page.locator("#field-imagery").uncheck();
   expect(await order()).toEqual(["field-sst","field-chart-ink"]);
-  await go(2);
-  await expect(value).toHaveText("No data");
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[-100,40],zoom:9});});
+  await expect(value).toBeEmpty();
   await waitForChartTiles(page);
   expect(await gpuPixel(page)).toEqual(base);
   await page.locator("#field-sea-level").press("ArrowRight");
-  await expect(key).toBeHidden();
+  await expect(page.locator("#field-sst")).toBeDisabled();
   expect(await order()).toEqual([]);
   await page.locator("#field-level-reset").click();
-  await expect(key).toBeVisible();
+  await expect.poll(order).toEqual(["field-sst","field-chart-ink"]);
   await page.locator("#field-sea").click();
   await toggle.uncheck();
-  await expect(key).toBeHidden();
+  await expect(value).toBeEmpty();
   expect(await order()).toEqual([]);
 });
 
-test("Sea surface temperature refuses stale or substituted analysis dates and can retry on mobile", async ({page,context}) => {
-  const sst = await mockSST(page);
+test("Sea surface temperature rejects unavailable weeks and resets to Today", async ({page,context}) => {
+  await page.clock.setFixedTime(new Date(2027,0,2,12));
+  const dates = [];
+  page.on("request", r => { if (r.url().includes("/year/")) dates.push(r.url().split("/year/")[1].split("/")[0]); });
   await mockChartSources(page);
   await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({body:Buffer.from(numeric(-15))}));
   await open(page,360,700,[],[]);
-  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[0.4,0.4],zoom:9});});
+  await temperatureRoutes(page);
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:9});});
   await page.locator("#field-layers").click();
   await page.locator("#field-sea").click();
-  const toggle = page.locator("#field-sst"), key = page.locator("#field-sst-key");
-  const day = sst.day;
-  sst.day = "2005-01-01";
+  const toggle = page.locator("#field-sst"), value = page.locator("#field-sst-value");
+  const year = page.getByRole("slider",{name:"Year",exact:true});
   await toggle.check();
+  await page.locator("#field-sst-typical").click();
+  await expect(page.locator("#field-sst-hint")).toContainText("Week not complete");
+  await year.fill("1981");
+  await expect(page.locator("#field-sst-hint")).toContainText("7 Sep 1981");
+  expect(dates).toEqual([]);
+  await year.fill("2026");
+  await expect(value).toHaveText("≈22.0 °C");
+  expect([...new Set(dates)]).toEqual(["2025-12-29"]);
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.875,39.125],zoom:9});});
+  await expect(value).toBeEmpty();
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:9});});
+  await expect(value).toHaveText("≈22.0 °C");
+  await year.fill("2025");
   await expect(page.locator("#field-chart-warning")).toContainText("temperature unavailable");
-  await expect(key).toBeHidden();
-  sst.day = day;
-  sst.tileDay = new Date(Date.now() - 2*86400000).toISOString().slice(0,10);
-  await page.getByRole("button",{name:"Latest"}).click();
-  await expect.poll(()=>sst.requests.some(r=>r.url.includes(`/${day}/`))).toBe(true);
-  await expect(page.locator("#field-chart-warning")).toContainText("temperature unavailable");
-  await expect(key).toBeHidden();
-  sst.tileDay = day;
-  await page.getByRole("button",{name:"Latest"}).click();
-  await expect(page.locator("#field-sst-value")).toHaveText("≈23.9 °C");
-  await expect(key).toBeInViewport({ratio:1});
-  const box = await key.boundingBox();
-  expect(box.y+box.height).toBeLessThan((await page.locator("#field-layer-tray").boundingBox()).y);
+  await expect(value).toBeEmpty();
+  await page.getByRole("button",{name:"Today",exact:true}).click();
+  await expect(year).toHaveValue("2027");
+  await expect(value).toHaveText("≈15.6 °C");
   await context.setOffline(true);
-  await expect(key).toBeHidden();
+  await expect(value).toBeEmpty();
   await expect(toggle).toBeDisabled();
   await expect(page.locator("#field-sounding")).toHaveText("≈−15 m");
 });
 
-test("Sea surface temperature maps NOAA monthly and daily normals, including leap day, without changing the depth", async ({page}) => {
-  const sst = await mockSST(page);
+test("Sea surface temperature history progressively compares the same week without loading more maps", async ({page}) => {
+  await page.clock.setFixedTime(new Date(2027,0,2,12));
   await mockChartSources(page);
-  await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({body:Buffer.from(numeric(-125))}));
+  await page.route("**/ImageServer/exportImage?*", r => r.fulfill({body:Buffer.from(numeric(-508))}));
   await open(page,390,844,[],[]);
-  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:7});});
+  await temperatureRoutes(page);
+  const paths = [];
+  page.on("request", r => { if (r.url().includes("/api/sst/")) paths.push(new URL(r.url()).pathname); });
+  const slow = Promise.withResolvers();
+  let fail = true;
+  await page.route("**/api/sst/v2/history/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    const year = +path.split("/").at(-3);
+    if (year === 2025) await slow.promise;
+    if (year === 2024 && fail) return route.fulfill({status:503});
+    const calendar = weekCalendar(year);
+    const temperatures = Array.from({length:calendar.count}, (_,i) => i === 0 ? null : 10 + year%10 + i/10);
+    await route.fulfill({json:{firstMonday:isoDate(calendar.range(1).start), temperatures}});
+  });
+  await page.evaluate(() => {chartUnderTest.jumpTo({center:[2.625,39.125],zoom:8});});
   await page.locator("#field-layers").click();
   await page.locator("#field-sea").click();
   await page.locator("#field-sst").check();
-  const key = page.locator("#field-sst-key"), value = page.locator("#field-sst-value");
-  await expect(key).toContainText("NASA JPL");
+  await page.locator("#field-sst-week").fill("29");
+  await expect(page.locator("#field-sst-value")).toContainText("°C");
   await waitForChartTiles(page);
-  const requests = sst.requests.length;
-  await page.getByRole("button",{name:"Monthly",exact:true}).click();
-  const month = page.getByRole("slider",{name:"Month",exact:true});
-  await month.press("Home");
-  await expect(key).toContainText("January avg");
-  await expect(key).toContainText("1991–2020");
-  await expect(key).toContainText("NOAA OISST");
-  await expect(value).toHaveText("≈14.9 °C");
+  expect(paths.some(path => path.includes("/history/"))).toBe(false);
+  await expect(page.locator("#field-sst-history")).toBeInViewport({ratio:1});
+  paths.length = 0;
+  await page.locator("#field-sst-history").click();
+  const q = suffix => page.locator(`#field-history-${suffix}`);
+  await expect(q("temperature")).toHaveText("18.80 °C");
+  await expect(q("date")).toHaveText("13–19 Jul · 2026");
+  await expect(q("retry")).toBeVisible();
+  await q("prev").click();
+  await expect(q("temperature")).toHaveText("Loading…");
+  slow.resolve();
+  await expect(q("temperature")).toHaveText("17.80 °C");
+  await expect(q("date")).toHaveText("14–20 Jul · 2025");
+  await expect(q("number")).toHaveText("29");
+  fail = false;
+  await q("retry").click();
+  await expect(q("chart").locator("[data-year]")).toHaveCount(3);
+  await q("chart").press("ArrowUp");
+  await expect(q("chart").locator("[data-year='2026']")).toHaveAttribute("stroke","#bc471e");
+  const opacities = await q("chart").locator("[data-year]").evaluateAll(lines=>lines.map(line=>+line.getAttribute("opacity")));
+  expect(opacities[0]).toBeLessThan(opacities[1]);
+  await q("chart").press("ArrowLeft");
+  await expect(q("number")).toHaveText("28");
+  await q("chart").click({position:{x:33,y:100}});
+  await expect(q("number")).toHaveText("1");
+  await expect(q("temperature")).toHaveText("No data");
+  await expect(q("chart").locator("circle")).toHaveCount(0);
+  await q("year").selectOption("1999");
+  await expect(q("chart").locator("[data-year='1999']")).toHaveCount(1);
+  expect(paths).toHaveLength(5);
+  for (const path of paths) expect(path).toMatch(/^\/api\/sst\/v2\/history\/\d{4}\/10\/516$/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#field-history")).not.toBeVisible();
+  await expect(page.locator("#field-sst-week")).toHaveValue("29");
+  await expect(page.locator("#field-sounding")).toHaveText("≈−508 m");
+});
+
+test("Sea surface temperature changes weekly on mobile, including leap day, and persists beside depth", async ({page}) => {
+  await page.clock.setFixedTime(new Date(2024,1,29,12));
+  await mockChartSources(page);
+  await page.route("**/ImageServer/exportImage?*", r=>r.fulfill({body:Buffer.from(numeric(-125))}));
+  await open(page,390,844,[],[]);
+  await temperatureRoutes(page);
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[-110.875,-4.375],zoom:7});});
+  await page.locator("#field-layers").click();
+  await page.locator("#field-sea").click();
+  await page.locator("#field-sst").check();
+  const value = page.locator("#field-sst-value"), week = page.getByRole("slider",{name:"Week of year"});
+  await expect(week).toHaveAttribute("aria-valuetext","26 Feb–3 Mar");
+  await expect(value).toHaveText("≈26.6 °C");
+  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[2.625,39.125],zoom:7});});
+  await week.press("Home");
+  await expect(value).toHaveText("≈15.4 °C");
   await waitForChartTiles(page);
   const january = await gpuPixel(page);
-  for (let i=0;i<6;i++) await month.press("ArrowRight");
-  await expect(key).toContainText("July avg");
-  await expect(value).toHaveText("≈24.7 °C");
+  await week.fill("10");
+  await week.fill("20");
+  await week.fill("27");
+  await expect(week).toHaveAttribute("aria-valuetext","1–7 Jul");
+  await expect(value).toHaveText(/≈23\.\d °C/);
   await waitForChartTiles(page);
   expect(await gpuPixel(page)).not.toEqual(january);
-  await page.getByRole("button",{name:"Daily",exact:true}).click();
-  const day = page.getByRole("slider",{name:"Day of month"});
-  await month.press("Home");
-  await day.press("Home");
-  await expect(key).toContainText("1 January avg");
-  await expect(value).toHaveText("≈15.6 °C");
-  await day.press("ArrowRight");
-  await expect(value).toHaveText("≈15.5 °C");
-  await day.press("End");
-  await month.press("ArrowRight");
-  await expect(key).toContainText("29 February avg");
-  await expect(value).toHaveText("≈14.2 °C");
+  const reading = page.locator("#field-readings");
+  const box = await reading.boundingBox();
+  expect(box.y+box.height).toBeLessThan((await page.locator(".field-scale-row").boundingBox()).y);
+  await page.keyboard.press("Escape");
+  await expect(value).toBeVisible();
   await expect(page.locator("#field-sounding")).toHaveText("≈−125 m");
-  expect((await key.boundingBox()).y + (await key.boundingBox()).height).toBeLessThan((await page.locator("#field-reticle").boundingBox()).y);
-  expect(sst.requests).toHaveLength(requests);
-  await page.evaluate(()=>{chartUnderTest.jumpTo({center:[-100,40],zoom:7});});
-  await expect(value).toHaveText("No data");
-  await month.press("End");
+  await page.locator("#field-layers").click();
+  await page.locator("#field-sea").click();
+  await week.press("End");
   await page.locator("#field-sst").uncheck();
   await page.waitForTimeout(250);
-  await expect(key).toBeHidden();
+  await expect(value).toBeEmpty();
   expect(await page.evaluate(()=>!!chartUnderTest.getSource("field-sst"))).toBe(false);
 });
 
