@@ -1486,7 +1486,7 @@ test("Sea surface temperature changes weekly on mobile, including leap day, and 
   await expect(value).toBeVisible();
   await expect(page.locator("#field-sounding")).toHaveText("≈−125 m");
   await page.locator("#field-layers").click();
-  await page.locator("#field-sea").click();
+  await expect(week).toHaveAttribute("aria-valuetext","1–7 Jul");
   await week.press("End");
   await page.locator("#field-sst").uncheck();
   await page.waitForTimeout(250);
