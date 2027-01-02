@@ -463,7 +463,6 @@
 #field-sst-controls .field-band { margin: 0 12px; height: 30px; }
 #field-sst-controls .field-band::before { background: var(--field-accent); height: 4px; top: calc(50% - 2px); }
 #field-sst-controls .field-band input { pointer-events: auto; cursor: ew-resize; }
-.field-screen #field-sst-latest { min-height: 30px; padding: 0 8px; font-size: 12px; color: var(--field-accent); }
 #field-sst-history {
   display: flex;
   flex: none;
