@@ -49,11 +49,55 @@ export function ferryTiles({ elements, osm3s, remark }) {
   return { index, cells };
 }
 
+// Douglas-Peucker in Mercator degrees: less than 0.3 px of error even at zoom 6.
+function overviewLine(line) {
+  const points = line.map(([x,y]) => [x, Math.asinh(Math.tan(y*Math.PI/180))*180/Math.PI]);
+  const result = [line[0]];
+  function simplify(first, last) {
+    const [x,y] = points[first], dx = points[last][0]-x, dy = points[last][1]-y;
+    const length2 = dx*dx + dy*dy;
+    let farthest = -1, error = .003 ** 2;
+    for (let i=first+1; i<last; i++) {
+      const u = points[i][0]-x, v = points[i][1]-y;
+      const t = length2 ? Math.max(0, Math.min(1, (u*dx + v*dy)/length2)) : 0;
+      const distance = (u-t*dx)**2 + (v-t*dy)**2;
+      if (distance > error) { farthest = i; error = distance; }
+    }
+    if (farthest < 0) result.push(line[last]);
+    else {
+      simplify(first, farthest);
+      simplify(farthest, last);
+    }
+  }
+  simplify(0, line.length-1);
+  if (result.length === 2 && result[0][0] === result[1][0] && result[0][1] === result[1][1]) return line;
+  return result;
+}
+
+export function ferryOverview(cells) {
+  const overview = new Map(), paths = new Map(), size = 30;
+  for (const [key, rows] of cells) {
+    const group = "overview/" + key.split("_").map(n => Math.floor(n*span/size)).join("_");
+    if (!overview.has(group)) overview.set(group, new Map());
+    for (const [id, line] of rows) {
+      if (!paths.has(id)) paths.set(id, overviewLine(line));
+      overview.get(group).set(id, paths.get(id));
+    }
+  }
+  const index = { span: size, cells: [...overview.keys()].sort() };
+  return { index, cells: overview };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , input, output] = process.argv;
   const { index, cells } = ferryTiles(JSON.parse(await readFile(input, "utf8")));
   await mkdir(output);
   for (const [key, rows] of cells) await writeFile(join(output, `${key}.json`), JSON.stringify(rows) + "\n");
   await writeFile(join(output, "index.json"), JSON.stringify(index) + "\n");
+  const overview = ferryOverview(cells);
+  await mkdir(join(output, "overview"));
+  for (const [key, rows] of overview.cells)
+    await writeFile(join(output, `${key}.json`), JSON.stringify([...rows].sort(([a],[b]) => a-b)) + "\n");
+  await writeFile(join(output, "overview", "index.json"), JSON.stringify(overview.index) + "\n");
   console.log(`${index.ways} ways, ${index.segments} unique segments in ${cells.size} cells`);
 }
