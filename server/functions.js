@@ -6,6 +6,8 @@ import { createApi } from "./api.js";
 import { MicrosoftAuth } from "./auth.js";
 import { HttpError } from "./library.js";
 import { BlobStore } from "./storage.js";
+import { containerName } from "./sst-snapshot.js";
+import { refreshSnapshot } from "./sst-refresh.js";
 import { serveStatic } from "./static.js";
 
 let auth;
@@ -30,8 +32,18 @@ function configureStore() {
     ? new ManagedIdentityCredential({ clientId: process.env.AZURE_CLIENT_ID })
     : new DefaultAzureCredential();
   const service = new BlobServiceClient(LIBRARY_STORAGE_URL, credential);
-  return new BlobStore(service.getContainerClient("libraries"), service);
+  const library = new BlobStore(service.getContainerClient("libraries"), service);
+  library.sst = new BlobStore(service.getContainerClient(containerName), service);
+  return library;
 }
+
+app.timer("refreshSST", {
+  schedule: "0 15 5,17 * * *",
+  handler: async (_,context) => {
+    const result = await refreshSnapshot(loadStore().sst);
+    context.log("SST archive",result);
+  },
+});
 
 function configureAccess() {
   const { OWNER_TENANT_ID, OWNER_OBJECT_ID } = process.env;

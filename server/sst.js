@@ -3,6 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { SST_EDITION } from "../src/config.js";
 import { day, firstAnalysis, isoDate, weekCalendar } from "../src/field-sst-calendar.js";
 import { HttpError } from "./library.js";
+import { firstMonday, prefix, preliminaryWeeks, readPoint, validateSnapshot, week, weekKey } from "./sst-snapshot.js";
 
 const hour = 3600000;
 const unavailable = (code = "sst_unavailable") => new HttpError(503, code, "Temperature unavailable. Try again later.");
@@ -98,6 +99,35 @@ export async function pointYear(year, x, y, request = fetch) {
 export function temperatureService({ build = buildWeek, history = pointYear } = {}) {
   const pending = new Map(), hot = new Map();
   let builds = 0, queries = 0;
+  let current, refreshAt = 0;
+
+  async function snapshot(store) {
+    if (Date.now() >= refreshAt) {
+      const saved = await store.sst?.read(`${prefix}/current.json`);
+      if (store.sst && !saved) throw unavailable("sst_snapshot_missing");
+      current = saved ? validateSnapshot(saved.value) : null;
+      refreshAt = Date.now() + 60000;
+    }
+    return current;
+  }
+
+  async function archiveWeek(store, start, archive) {
+    if (start < firstMonday || start+6*day > Date.parse(archive.latest))
+      throw unavailable("sst_not_published");
+    const key = `${prefix}/weeks/${weekKey(start,archive.pending)}.json`;
+    if (hot.get(key)?.until > Date.now()) return hot.get(key);
+    if (!pending.has(key)) {
+      pending.set(key, store.read(key).then(saved => {
+        if (!saved) throw unavailable("sst_snapshot_missing");
+        const preliminary = preliminaryWeeks(archive).includes((start-firstMonday)/week);
+        const value = {...saved.value, preliminary, until:Date.now() + (preliminary ? 6*hour : 365*day)};
+        hot.set(key,value);
+        if (hot.size > 6) hot.delete(hot.keys().next().value);
+        return value;
+      }).finally(() => pending.delete(key)));
+    }
+    return pending.get(key);
+  }
 
   // Claim a miss using the same conditional blob writes as the library.
   // A crashed builder's claim expires; another instance can then take over.
@@ -159,10 +189,35 @@ export function temperatureService({ build = buildWeek, history = pointYear } = 
 
   return async (path, store) => {
     const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    const full = /^\/api\/sst\/v3\/history\/(\d{1,4})\/(\d{1,3})$/.exec(path);
+    if (full) {
+      const [,x,y] = full.map(Number);
+      if (x >= 1440 || y >= 720) throw invalid();
+      const archive = await snapshot(store);
+      if (!archive) throw unavailable("sst_snapshot_missing");
+      const body = await readPoint(store.sst,archive,x,y);
+      return {status:200,body,headers:{...headers,"Content-Type":"application/octet-stream",
+        "X-SST-Expires":String(Date.now()+6*hour),"X-SST-Latest":archive.latest,
+        "X-SST-Preliminary":JSON.stringify(preliminaryWeeks(archive))}};
+    }
     const point = /^\/api\/sst\/v2\/history\/(\d{4})\/(\d{1,4})\/(\d{1,3})$/.exec(path);
     if (point) {
       const [year, x, y] = point.slice(1).map(Number);
       if (year < 1981 || year > new Date().getUTCFullYear() || x >= 1440 || y >= 720) throw invalid();
+      const archive = await snapshot(store);
+      if (archive) {
+        const data = await readPoint(store.sst,archive,x,y);
+        const calendar = weekCalendar(year), start = +calendar.range(1).start;
+        const preliminary = preliminaryWeeks(archive);
+        const temperatures = Array.from({length:calendar.count},(_,i) => {
+          const index = (start-firstMonday)/week+i;
+          if (index < 0 || index >= data.length/2 || preliminary.includes(index)) return null;
+          const t = data.readInt16LE(index*2);
+          return t === -9999 ? null : t/100;
+        });
+        return {status:200,headers:{...headers,"X-SST-Expires":String(Date.now()+6*hour)},
+          jsonBody:{firstMonday:isoDate(start),temperatures}};
+      }
       const { firstMonday, temperatures, until } = await cached(store, `point/${year}/${x}/${y}`,
         () => history(year, x, y), true);
       return { status: 200, headers: { ...headers, "X-SST-Expires": String(until) }, jsonBody: { firstMonday, temperatures } };
@@ -176,7 +231,9 @@ export function temperatureService({ build = buildWeek, history = pointYear } = 
         start > Date.UTC(new Date().getUTCFullYear() + 1, 0, 1) ||
         (!normals && (start < firstAnalysis || start + 7 * day > Date.now()))) throw invalid();
     const key = normals ? `${SST_EDITION}/${date.slice(5)}-${isoDate(start + 6 * day).slice(5)}` : date;
-    const { tiles, preliminary, until } = await cached(store, key, () => build(start, normals));
+    const archive = !normals && await snapshot(store);
+    const { tiles, preliminary, until } = archive ? await archiveWeek(store.sst,start,archive) :
+      await cached(store, key, () => build(start, normals));
     return {
       status: 200, body: Buffer.from(tiles[`${z}/${x}/${y}`], "base64"),
       headers: { ...headers, "Content-Type": "application/gzip",

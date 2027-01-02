@@ -4,6 +4,8 @@ import { gunzipSync } from "node:zlib";
 import { pointYear, temperatureService } from "../sst.js";
 import { HttpError } from "../library.js";
 import { day, isoDate, weekCalendar } from "../../src/field-sst-calendar.js";
+import { bandCells, cells, firstMonday, prefix, validateSnapshot, week, weeksThrough } from "../sst-snapshot.js";
+import { refreshSnapshot } from "../sst-refresh.js";
 
 function storage() {
   const records = new Map();
@@ -22,6 +24,68 @@ function storage() {
 const tile = "/api/sst/v2/year/2025-07-14/3/0/5";
 const point = "/api/sst/v2/history/2025/10/516";
 const example = {tiles:{"3/0/5":"AQI=", "3/1/5":"AwQ="}, preliminary:true};
+
+function archive() {
+  const latest = "2024-01-14", base = weeksThrough(Date.parse(latest))-2;
+  const snapshot = validateSnapshot({version:3,latest,base,pending:["2024-01-05"],
+    bands:Array.from({length:cells/bandCells},(_,i)=>String(i).padStart(64,"0")),
+    segments:[{hash:"f".repeat(64),count:2}]});
+  const store = storage();
+  store.records.set(`${prefix}/current.json`,{value:snapshot,revision:"1"});
+  return {store,snapshot};
+}
+
+test("a full cell uses two exact ranges; isolated provisional weeks do not mark later data preliminary", async () => {
+  const {store,snapshot} = archive();
+  const serve = temperatureService({history:assert.fail,build:assert.fail});
+  const cell = 516*1440+10, reads = [];
+  store.readRange = async (key,offset,length) => {
+    reads.push([key,offset,length]);
+    if (key.endsWith(snapshot.segments[0].hash)) return Buffer.from(Int16Array.of(2030,-9999).buffer);
+    return Buffer.alloc(length);
+  };
+  const result = await serve("/api/sst/v3/history/10/516",{sst:store});
+  assert.deepEqual(reads,[
+    [`${prefix}/points/${snapshot.bands[51]}`,cell%bandCells*snapshot.base*2,snapshot.base*2],
+    [`${prefix}/points/${snapshot.segments[0].hash}`,cell*4,4],
+  ]);
+  assert.equal(result.body.readInt16LE(result.body.length-4),2030);
+  assert.equal(result.body.readInt16LE(result.body.length-2),-9999);
+  assert.deepEqual(JSON.parse(result.headers["X-SST-Preliminary"]),[snapshot.base]);
+  for (const [date,flags,status] of [["2024-01-01","0000100","preliminary"],["2024-01-08","0000000","final"]]) {
+    store.records.set(`${prefix}/weeks/${date}-${flags}.json`,{value:example});
+    const tile = await serve(`/api/sst/v2/year/${date}/3/0/5`,{sst:store});
+    assert.equal(tile.headers["X-SST-Status"],status);
+    assert.deepEqual(tile.body,Buffer.from([1,2]));
+  }
+  await assert.rejects(serve("/api/sst/v2/year/2024-01-15/3/0/5",{sst:store}),{code:"sst_not_published"});
+  await assert.rejects(serve("/api/sst/v3/history/1440/516",{sst:store}),{code:"invalid_sst"});
+});
+
+test("refresh only checks pending and unseen dates; incomplete weeks and failed publication preserve the previous index", async () => {
+  const {store,snapshot} = archive();
+  const names = [], staged = new Map();
+  store.container = {getBlobClient:key=>({exists:async()=>staged.has(key)})};
+  store.putImmutable = async (key,bytes) => staged.set(key,bytes);
+  const download = async name => { names.push(name); return null; };
+  const time = Date.parse("2024-01-16");
+  assert.deepEqual(await refreshSnapshot(store,download,time),{changed:false,latest:"2024-01-14"});
+  assert.deepEqual(names,["20240105.nc","20240115.nc","20240115_preliminary.nc"]);
+  staged.set(`${prefix}/daily/20240115.nc`,Buffer.alloc(1));
+  const write = store.write;
+  store.write = async () => {throw Error("lost publication race");};
+  await assert.rejects(refreshSnapshot(store,download,time),/lost publication race/);
+  assert.equal((await store.read(`${prefix}/current.json`)).value,snapshot);
+  store.write = write;
+  assert.equal((await refreshSnapshot(store,download,time)).weeks,0);
+  const next = (await store.read(`${prefix}/current.json`)).value;
+  assert.equal(next.latest,"2024-01-15");
+  assert.deepEqual(next.segments,snapshot.segments);
+  assert.equal(firstMonday+(next.base+2)*week,time-day);
+  names.length = 0;
+  await refreshSnapshot(store,download,time);
+  assert.deepEqual(names,["20240105.nc"]);
+});
 
 test("only complete Monday weeks, valid grid cells and native or coarser tiles are allowed", async () => {
   const serve = temperatureService();

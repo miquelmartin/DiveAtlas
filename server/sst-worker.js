@@ -35,23 +35,28 @@ async function daily(time) {
     }
     const bytes = await response.arrayBuffer();
     transferred += bytes.byteLength;
-    const file = new File(bytes, date);
-    const sst = file.get("sst"), lat = file.get("lat").value, lon = file.get("lon").value;
-    if (file.get("time").value[0] !== (time - Date.UTC(1978, 0, 1)) / day ||
-        sst.shape.join(",") !== "1,1,720,1440" || sst.dtype !== "<i2" ||
-        lat[0] !== -89.875 || lat[719] !== 89.875 || lon[0] !== 0.125 || lon[1439] !== 359.875)
-      throw Error("Unexpected NOAA date or grid");
-    return { values: sst.value, preliminary: url.endsWith("_preliminary.nc") };
+    return { values: decodeAnalysis(bytes, time), preliminary: url.endsWith("_preliminary.nc") };
   }
   throw Error(`NOAA analysis missing for ${date}`);
 }
 
-async function analysis(start) {
+export function decodeAnalysis(bytes, time) {
+  const file = new File(bytes, new Date(time).toISOString());
+  const sst = file.get("sst"), lat = file.get("lat").value, lon = file.get("lon").value;
+  if (file.get("time").value[0] !== (time - Date.UTC(1978, 0, 1)) / day ||
+      sst.shape.join(",") !== "1,1,720,1440" || sst.dtype !== "<i2" ||
+      lat.length !== 720 || lon.length !== 1440 ||
+      lat.some((v,i) => v !== i/4 - 89.875) || lon.some((v,i) => v !== i/4 + .125))
+    throw Error("Unexpected NOAA date or grid");
+  return sst.value;
+}
+
+export async function analysis(start, read = daily) {
   const sum = new Int32Array(cells);
   let next = 0, preliminary = false;
   async function accumulate() {
     while (next < 7) {
-      const data = await daily(start + next++ * day);
+      const data = await read(start + next++ * day);
       preliminary ||= data.preliminary;
       // OISST v2.1 stores signed hundredths of °C with -999 for missing.
       for (let i = 0; i < cells; i++) {
@@ -64,7 +69,8 @@ async function analysis(start) {
   }
   await Promise.all([accumulate(), accumulate(), accumulate()]);
   const grid = Int16Array.from(sum, t => t === -99999 ? -9999 : Math.round(t / 70));
-  return { grid, preliminary };
+  const history = Int16Array.from(sum, t => t === -99999 ? -9999 : Math.round(t / 7));
+  return { grid, history, preliminary };
 }
 
 async function typical(start) {
@@ -102,7 +108,7 @@ async function typical(start) {
 
 // Equal-angle tiles preserve the source cells, including polar rows and the
 // Greenwich seam. Coarser levels average valid cells from the native grid.
-function pyramid(grid) {
+export function pyramid(grid) {
   const tiles = {};
   for (let z = 0; z <= 3; z++) {
     const n = 2 ** z, step = 8 / n;
@@ -123,6 +129,8 @@ function pyramid(grid) {
   return tiles;
 }
 
-const { start, normals } = workerData;
-const { grid, preliminary } = await (normals ? typical(start) : analysis(start));
-parentPort.postMessage({ tiles: pyramid(grid), preliminary, transferred });
+if (parentPort && workerData?.start !== undefined) {
+  const { start, normals } = workerData;
+  const { grid, preliminary } = await (normals ? typical(start) : analysis(start));
+  parentPort.postMessage({ tiles: pyramid(grid), preliminary, transferred });
+}

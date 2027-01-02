@@ -15,6 +15,24 @@ export class BlobStore {
     this.service = service;
   }
 
+  readRange(name, offset, length) {
+    return this.container.getBlobClient(name).downloadToBuffer(offset, length);
+  }
+
+  async putImmutable(name, data) {
+    const blob = this.container.getBlockBlobClient(name);
+    const hash = createHash("sha256").update(data).digest("hex");
+    try {
+      await blob.uploadData(data, {conditions:{ifNoneMatch:"*"},metadata:{hash},
+        blobHTTPHeaders:{blobContentMD5:createHash("md5").update(data).digest()}});
+    } catch (error) {
+      if (!isPrecondition(error)) throw error;
+      const saved = await blob.getProperties();
+      if (saved.metadata?.hash !== hash || saved.contentLength !== data.length)
+        throw Error(`Conflicting immutable data: ${name}`);
+    }
+  }
+
   async read(name) {
     try {
       const response = await this.container.getBlobClient(name).download();
