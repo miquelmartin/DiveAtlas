@@ -104,7 +104,7 @@ export function extremeMarkers(map, load, reportFailure) {
   const layers = document.getElementById("field-layers");
   const controls = document.querySelectorAll(".field-brand, .field-actions, .field-utilities, .field-maptools, " +
     ".field-scale-row, #field-notice, #field-explore, #field-layers, #field-chart-warning, " +
-    "#field-reticle, #field-sounding");
+    "#field-reticle, #field-readings");
   const markers = [0, 1].map(() => {
     const node = document.getElementById("field-extreme-template").content.firstElementChild.cloneNode(true);
     node.hidden = true;

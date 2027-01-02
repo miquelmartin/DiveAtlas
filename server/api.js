@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { emptyBackup, HttpError, normalizeBackup } from "./library.js";
 import { patchMappings } from "../src/utils.js";
+import { temperatureService } from "./sst.js";
 
 export const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -17,6 +18,7 @@ function requiredRevision(request) {
 }
 
 export function createApi({ loadAccess, auth, origin, log = console.error }) {
+  const temperature = temperatureService();
   if (!origin || new URL(origin).origin !== origin || typeof loadAccess !== "function") {
     throw new Error("An exact application origin and access configuration are required");
   }
@@ -121,6 +123,7 @@ export function createApi({ loadAccess, auth, origin, log = console.error }) {
       if (!["approved", "owner"].includes(access.status)) {
         throw new HttpError(403, "invitation_required", "An invitation from the owner is required to use the library");
       }
+      if (method === "GET" && path.startsWith("/api/sst/")) return await temperature(path, store);
       if (path === "/api/sources/begin" && method === "POST") {
         return respond(200, { revision: await store.beginArchive(session.user.id, requiredRevision(request)) });
       }

@@ -2,10 +2,8 @@
 import calendar
 import gzip
 import hashlib
-import json
 from pathlib import Path
 import sys
-import xml.etree.ElementTree as ET
 
 import h5py
 import numpy as np
@@ -56,14 +54,3 @@ for month in range(1, 13):
     save(f"{month}.gz", mean)
     save(f"{month}-days.gz", delta.transpose(1, 2, 0))
     start = end
-
-palette = ET.parse(source / "GHRSST_Sea_Surface_Temperature.xml")
-entries = palette.findall('.//ColorMap[@units="°C"]/Entries/ColorMapEntry[@transparent="false"]')
-rows = []
-for entry in entries:
-    lo, hi = entry.attrib["value"][1:-1].split(",")
-    rgb = [int(channel) for channel in entry.attrib["rgb"].split(",")]
-    rows.append([None if lo == "-INF" else float(lo), *rgb])
-if len(rows) != 215 or rows[1][0] != 0 or rows[-1][0] != 32 or hi != "+INF":
-    raise ValueError("Unexpected GIBS palette")
-(output / "colours.json").write_text(json.dumps(rows, separators=(",", ":")) + "\n", encoding="ascii")
