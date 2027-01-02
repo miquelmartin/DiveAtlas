@@ -819,6 +819,14 @@ export function createFieldAtlas() {
     control.addEventListener("change", () => { preference.enabled = control.checked; });
   }
   const tray = by("layer-tray"), layerGroups = options.querySelectorAll(".field-groups button");
+  const groupKey = "diveatlas-last-layer-group";
+  let lastGroup = by("colours");
+  try {
+    const saved = sessionStorage.getItem(groupKey);
+    lastGroup = [...layerGroups].find(group => group.id === saved) ?? lastGroup;
+  } catch (error) {
+    console.warn("Cannot read the last Layers group", error);
+  }
   function showGroup(button) {
     for (const group of layerGroups) {
       group.setAttribute("aria-expanded", String(group === button));
@@ -826,6 +834,14 @@ export function createFieldAtlas() {
     }
     tray.hidden = !button;
     if (!button) return;
+    if (button !== lastGroup) {
+      lastGroup = button;
+      try {
+        sessionStorage.setItem(groupKey, button.id);
+      } catch (error) {
+        console.warn("Cannot save the last Layers group", error);
+      }
+    }
     tray.setAttribute("aria-labelledby", button.id);
     tray.scrollTop = 0;
   }
@@ -846,7 +862,7 @@ export function createFieldAtlas() {
     options.hidden = !open;
     layers.setAttribute("aria-expanded", String(open));
     layers.title = open ? "Fold layers" : "Layers";
-    showGroup(open ? by("colours") : null);
+    showGroup(open ? lastGroup : null);
   }
   layers.onclick = () => showLayers(options.hidden);
   function dismissLayers(event) {
