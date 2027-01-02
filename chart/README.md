@@ -55,7 +55,9 @@ The same generator writes [recorded.json](mountain-names/v1-20261219/recorded.js
 
 ### Optional ferry routes
 
-Worldwide ways tagged `route=ferry`, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived database is available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/): credit the contributors and share adapted databases under the same terms. Download [index.json](ferry-routes/v1-20261219/index.json) and each `<cell>.json` beside it for the keys in `cells`. Each row is `[path ID, [[longitude, latitude], …]]`; keep each ID once. Complete paths are repeated in the 5° cells touched by their segment bounds. The chart requests only visible indexed cells, from zoom 6, via the public chart cache.
+Worldwide ways tagged `route=ferry`, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived database is available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/): credit the contributors and share adapted databases under the same terms. Download [index.json](ferry-routes/v1-20261219/index.json) and each `<cell>.json` beside it for the keys in `cells`. Each row is `[path ID, [[longitude, latitude], …]]`; keep each ID once. Complete paths are repeated in the 5° cells touched by their segment bounds.
+
+From zoom 3 until zoom 6 the chart uses a [30° overview](ferry-routes/v1-20261219/overview/index.json) with the same path IDs and simplified geometry. Its cell keys are relative to the edition root. From zoom 6 it uses the original 5° cells. Both levels request only visible indexed cells via the public chart cache.
 
 The 2026-12-19T16:03:39Z snapshot contains 31,248 ways and 541,751 unique undirected segments. Ways may be parts of several routes. Relation-only geometry without the way tag is omitted; separate near-parallel paths are not merged. These are not sailing directions, schedules or live traffic.
 

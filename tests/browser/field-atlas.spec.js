@@ -179,9 +179,9 @@ test.describe("Regional crossings", () => {
     await page.locator("#field-layers").click();
     await page.locator("#field-land").click();
     await expect(toggle).not.toBeChecked();
-    await go([0,0], 3);
+    await go([2.17,41.38], 2.99);
     await toggle.check();
-    await expect(toggle).toHaveAccessibleDescription(/zoom 6/);
+    await expect(toggle).toHaveAccessibleDescription(/zoom 3/);
     expect(requests).toEqual([]);
     await go([2.17,41.38], 7.88);
     await expect.poll(visible).toBe(true);
@@ -202,6 +202,51 @@ test.describe("Regional crossings", () => {
     await expect.poll(visible).toBe(false);
     await expect(page.locator("#field-rivers")).not.toBeChecked();
   });
+
+  for (const [width,height] of [[1440,900],[390,844]]) {
+    test(`Ferry routes render Barcelona–Palma at zoom 3 with bounded requests (${width}px)`, async ({page}) => {
+      const requests = [];
+      page.on("request", r => {
+        if (/\/chart\/(ferry-routes|mountain-names)\//.test(r.url())) requests.push(r.url());
+      });
+      await open(page,width,height,[],[]);
+      const go = zoom => page.evaluate(zoom => {
+        chartUnderTest.jumpTo({center:[2.235,40.45],zoom});
+      },zoom);
+      const crossing = () => page.evaluate(() => {
+        const map = chartUnderTest, {x,y} = map.project([2.235,40.45]);
+        return !!map.getLayer("ferry-routes") && map.queryRenderedFeatures(
+          [[x-3,y-3],[x+3,y+3]], {layers:["ferry-routes"]},
+        ).some(f => f.id === 6755);
+      });
+      await go(3);
+      await page.locator("#field-layers").click();
+      await page.locator("#field-land").click();
+      await page.locator("#field-mountains").check();
+      expect(requests).toEqual([]);
+      const toggle = page.locator("#field-ferries");
+      await toggle.check();
+      await expect.poll(crossing, {timeout:15000}).toBe(true);
+      expect(requests.every(url => url.includes("/overview/"))).toBe(true);
+      expect(new Set(requests).size).toBe(requests.length);
+      expect(requests.length).toBeLessThanOrEqual(width === 390 ? 9 : 20);
+      await go(5.99);
+      await expect.poll(crossing).toBe(true);
+      expect(requests.every(url => url.includes("/overview/"))).toBe(true);
+      await go(6);
+      await expect.poll(() => page.evaluate(async () => {
+        const data = await chartUnderTest.getSource("ferry-routes").getData();
+        return data.features.find(f => f.id === 6755)?.geometry.coordinates.length;
+      })).toBe(38);
+      expect(requests.some(url => url.includes("/mountain-names/"))).toBe(true);
+      await go(2.99);
+      await expect.poll(crossing).toBe(false);
+      await go(3);
+      await expect.poll(crossing).toBe(true);
+      await toggle.uncheck();
+      await expect.poll(crossing).toBe(false);
+    });
+  }
 });
 
 test("Mountain names hands off regional summits to translated OSM detail without extrema", async ({page}) => {
