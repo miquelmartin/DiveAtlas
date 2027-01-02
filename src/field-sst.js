@@ -13,10 +13,19 @@ export function fieldSST(map, scheme, rasters, ocean, band, changed) {
   const listeners = new AbortController(), options = { signal: listeners.signal };
   const surface = surfaceTiles();
   const history = temperatureHistory(listeners.signal);
+  let historyCell;
   by("-history").addEventListener("click", () => {
     const { lng, lat } = map.getCenter();
-    history.open(surfaceCell(tileAt(lng, lat, 7)), year.valueAsNumber, slider.valueAsNumber);
+    historyCell = surfaceCell(tileAt(lng, lat, 7));
+    history.open(historyCell, year.valueAsNumber, slider.valueAsNumber);
   }, options);
+  document.getElementById("field-history").addEventListener("close", () => { historyCell = null; }, options);
+  map.on("move", () => {
+    if (!historyCell) return;
+    const { lng, lat } = map.getCenter();
+    const { col, r } = surfaceCell(tileAt(lng, lat, 7));
+    if (col !== historyCell.col || r !== historyCell.r) history.close();
+  });
   let useNormals = true, activation, sampling, timer, installed = false, message = "";
   toggle.checked = false;
 

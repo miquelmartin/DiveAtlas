@@ -328,13 +328,14 @@
       </div>
       <div class="field-between field-history-key"><span>Older</span><i></i><span>Newer</span><b id="field-history-selected"></b></div>
       <svg id="field-history-chart" role="slider" tabindex="0" aria-label="Week of year, up and down change year" aria-valuemin="1"></svg>
-      <label class="field-between" for="field-history-week">Week of year<input id="field-history-week" type="range" min="1" step="1"><output id="field-history-number"></output></label>
+      <label class="field-between" for="field-history-week">Dates<input id="field-history-week" type="range" min="1" step="1"><output id="field-history-range"></output></label>
       <div id="field-history-comparison"></div>
+      <progress id="field-history-progress" aria-label="History years loaded"></progress>
       <div class="field-between"><small id="field-history-status" role="status"></small>
         <button type="button" id="field-history-retry" hidden>Retry</button>
       </div>
-      <p>Drag to compare a week across years. Use ← → for week and ↑ ↓ for year. Choosing a year adds its line without changing the map.</p>
-      <small>NOAA OISST v2.1 · 0.25° cell · Monday–Sunday means. Week 1 includes 1 January. Final analyses can lag the map by several weeks. Gaps are not estimates.</small>
+      <p>Drag to compare a week across years. Use ← → for dates and ↑ ↓ to highlight a year. New locations can take several minutes to load.</p>
+      <small>NOAA OISST v2.1 · 0.25° cell · Monday–Sunday means since September 1981. Dates shown are for the highlighted year. Final data can lag the map by several weeks.</small>
     </dialog>
     <dialog id="field-account-dialog" class="field-dialog" aria-labelledby="field-account-heading"><header><h2 id="field-account-heading">Account</h2><button type="button" aria-label="Close account">×</button></header>
       <section class="account-panel" aria-label="Microsoft account and cloud library">

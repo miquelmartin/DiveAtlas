@@ -83,6 +83,7 @@ test("history requests just one cell and returns compact weekly values without f
   const history = (year,x,y) => pointYear(year,x,y,request);
   for (let i=0; i<2; i++) {
     const result = await temperatureService({history,build:assert.fail})(point,store);
+    assert.equal(+result.headers["X-SST-Expires"], [...store.records.values()][0].value.until);
     assert.equal(result.jsonBody.firstMonday, "2024-12-30");
     assert.deepEqual(result.jsonBody.temperatures.slice(0,3), [13,null,null]);
     assert.ok(JSON.stringify(result.jsonBody).length < 512);

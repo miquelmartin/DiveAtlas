@@ -163,9 +163,9 @@ export function temperatureService({ build = buildWeek, history = pointYear } = 
     if (point) {
       const [year, x, y] = point.slice(1).map(Number);
       if (year < 1981 || year > new Date().getUTCFullYear() || x >= 1440 || y >= 720) throw invalid();
-      const { firstMonday, temperatures } = await cached(store, `point/${year}/${x}/${y}`,
+      const { firstMonday, temperatures, until } = await cached(store, `point/${year}/${x}/${y}`,
         () => history(year, x, y), true);
-      return { status: 200, headers, jsonBody: { firstMonday, temperatures } };
+      return { status: 200, headers: { ...headers, "X-SST-Expires": String(until) }, jsonBody: { firstMonday, temperatures } };
     }
     const tile = /^\/api\/sst\/v2\/(typical|year)\/(\d{4}-\d\d-\d\d)\/([0-3])\/([0-7])\/([0-7])$/.exec(path);
     if (!tile) throw invalid();
