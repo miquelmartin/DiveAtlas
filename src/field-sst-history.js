@@ -21,11 +21,11 @@ function decode(bytes) {
   return {temperatures,latest,preliminary};
 }
 
-async function cellHistory(cell, signal) {
+async function cellHistory(cell, published, signal) {
   const path = `v3/history/${cell.col}/${cell.r}`, key = `sst:${path}`;
   const cached = await publicChartCache.read(key, bytes => new DataView(bytes).getFloat64(0) > Date.now() && decode(bytes));
   signal.throwIfAborted();
-  if (cached.value) return cached.value;
+  if (cached.value && cached.value.latest >= published) return cached.value;
   const response = await fetch(new URL(`../api/sst/${path}`, import.meta.url), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
     referrerPolicy: "no-referrer", redirect: "error", cache: "no-store",
@@ -42,6 +42,7 @@ async function cellHistory(cell, signal) {
   new Uint16Array(bytes,18,flags.length).set(flags);
   new Uint8Array(bytes,18+flags.length*2).set(new Uint8Array(data));
   const result = decode(bytes);
+  if (result.latest < published) throw Error("Temperature history is behind the published week");
   await publicChartCache.write(key, bytes, cached.epoch, Date.now());
   return result;
 }
@@ -132,11 +133,9 @@ export function temperatureHistory(signal, ocean) {
   by("-close").addEventListener("click", close, {signal});
   signal.addEventListener("abort", close, {once:true});
 
-  function open(cell, selected, week) {
+  function open(cell, selected, week, published) {
     const controller = new AbortController(), options = { signal: controller.signal };
-    const now = Date.now();
-    let lastYear = new Date(now).getFullYear();
-    if (+weekCalendar(lastYear).range(1).end + day > now) lastYear--;
+    const lastYear = published.getUTCFullYear();
     const series = new Map();
     const longitude = (cell.col >= 720 ? cell.col-1440 : cell.col) * .25 + .125, latitude = cell.r * .25 - 89.875;
     by("-location").textContent = `${Math.abs(latitude).toFixed(3)}° ${latitude < 0 ? "S" : "N"}, ${Math.abs(longitude).toFixed(3)}° ${longitude < 0 ? "W" : "E"} · NOAA cell centre`;
@@ -146,7 +145,6 @@ export function temperatureHistory(signal, ocean) {
     picker.replaceChildren();
     for (let a = lastYear; a >= firstYear; a--) picker.add(new Option(a,a));
     let year = selected, count = 53, failed = false, archive;
-    if (+weekCalendar(year).range(week).end + day > now) year--;
     const years = Array.from({length:lastYear-firstYear+1}, (_,i) => firstYear+i);
     const dates = {zoom:0, first:1, spans:[26,13,7,4]};
     const annual = {zoom:0, first:firstYear, spans:[24,12,6,4]};
@@ -238,7 +236,7 @@ export function temperatureHistory(signal, ocean) {
       by("-source").textContent = "";
       update();
       try {
-        archive = await cellHistory(cell,options.signal);
+        archive = await cellHistory(cell,published,options.signal);
       } catch {
         if (options.signal.aborted) return;
         failed = true;

@@ -34,7 +34,7 @@ async function load(path, signal) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
   });
   const status = response.headers.get("X-SST-Status"), until = Number(response.headers.get("X-SST-Expires"));
-  if (!response.ok || !["typical","final","preliminary"].includes(status) || !(until > Date.now()))
+  if (!response.ok || !["final","preliminary"].includes(status) || !(until > Date.now()))
     throw Error(`SST unavailable (${response.status})`);
   const bytes = await response.arrayBuffer(), grid = await decode(bytes);
   signal.throwIfAborted();
@@ -57,8 +57,8 @@ export function surfaceCell({z,x,y,u,v}) {
 
 export function surfaceTiles() {
   const cache = sharedCache(48);
-  return (start, typical) => {
-    const base = `v2/${typical ? "typical" : "year"}/${isoDate(start)}`;
+  return start => {
+    const base = `v2/year/${isoDate(start)}`;
     function get(z,x,y,signal) {
       const path = `${base}/${z}/${x}/${y}`;
       return cache.get(path, signal, s => load(path, s));

@@ -133,7 +133,7 @@ Camera zoom 22 corresponds to Esri level 23 (256 px tiles). Above level 12 the b
 
 ## Weekly surface temperature
 
-Use a **private `sst` container** in the same Standard LRS account. The existing Functions identity has account-scoped blob access. The initial publisher needs authorized data-plane access only to `sst` (Azure CLI login, no account keys). Do not grant public access or apply library retention policies. Keep the existing packaged 1991–2020 normals and on-demand `libraries/public-chart/sst/v2/` cache for Typical.
+Use a **private `sst` container** in the same Standard LRS account. The existing Functions identity has account-scoped blob access. The initial publisher needs authorized data-plane access only to `sst` (Azure CLI login, no account keys). Do not grant public access or apply library retention policies. Keep the existing packaged 1991–2020 normals and on-demand `libraries/public-chart/sst/v2/` cache for older clients. Current clients read the last complete week from the published manifest.
 
 Bootstrap on a 64-bit little-endian build host with Node 24, `npm ci`, at least 45 GB free and 12 GB available RAM. Run from the repository root. The ignored `.sst-cache` holds resumable NetCDF inputs (NOAA public AWS mirror and NCEI), complete weeks, and transposed history. Inspect the reported missing dates: only unpublished trailing days are acceptable. Substitute the last consecutive NOAA date and verified account endpoint. Do not run a separate build concurrently against the same files.
 
